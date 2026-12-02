@@ -1,0 +1,51 @@
+{
+  "productName": "Smart Jelly",
+  "version": "0.1.0",
+  "identifier": "ai.smartjelly.mobile",
+  "build": {
+    "frontendDist": "../dist",
+    "beforeBuildCommand": "node scripts/page.mjs"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "Smart Jelly",
+        "backgroundColor": "#E9EEFB"
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "connect-src": "ipc: http://ipc.localhost https://jellysync-proxy.jellysync.workers.dev",
+        "img-src": "'self' data:",
+        "style-src": "'self' 'unsafe-inline'",
+        "media-src": "'self' blob: data:",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'",
+        "frame-src": "'none'"
+      },
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "iOS": {
+      "minimumSystemVersion": "15.0"
+    },
+    "android": {
+      "minSdkVersion": 26
+    }
+  }
+}

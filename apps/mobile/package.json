@@ -1,0 +1,14 @@
+{
+  "name": "smart-jelly-mobile",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "page": "node scripts/page.mjs",
+    "native": "node scripts/native.mjs",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

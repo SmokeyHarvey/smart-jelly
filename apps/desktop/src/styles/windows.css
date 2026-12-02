@@ -1,0 +1,4 @@
+/* Windows only, under the mark main.tsx sets. The Mac window keeps its close
+   buttons over the sidebar, so the sidebar starts 40px down; a Windows window
+   has its own title bar above the page, and that gap would be empty. */
+:root[data-os="windows"] .signature-shell .sidebar.cg-sidebar { padding-top: 14px; }

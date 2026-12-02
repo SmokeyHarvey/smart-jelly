@@ -1,0 +1,155 @@
+# Builds and tests Smart Jelly for Windows on a real Windows machine.
+# Nothing here publishes: the installer is kept with the run, to download.
+# Runs only when asked, for a release: the installer build is long, so
+# pushes never start it.
+#
+# Signing uses Azure Artifact Signing. Whose account it is comes from this
+# repository's settings (Settings > Secrets and variables > Actions), never
+# from this file:
+#   Variables: AZURE_SIGNING_ENDPOINT (the account's regional address),
+#              AZURE_SIGNING_ACCOUNT, AZURE_SIGNING_PROFILE (the
+#              certificate profile)
+#   Secrets:   AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET
+name: windows
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      # The memory index's build needs the protobuf compiler, which a
+      # fresh Windows machine does not have.
+      - uses: arduino/setup-protoc@v3
+        with: { repo-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: ". -> target" }
+      - name: Screens
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npx tsc --noEmit -p .
+      # Built, not run: on Windows the test program needs the app's own
+      # manifest, which only the app itself is given, so it cannot start
+      # (run of 2026-11-20). The tests themselves run on the Mac.
+      - name: Engine tests build
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --lib --no-run
+
+  # Signs one tiny program, in a few minutes and with the signing tool's
+  # own words on screen. The installer waits for this: the first try
+  # built for two hours and only then found that signing failed, with
+  # the reason swallowed (run of 2026-11-20).
+  sign-check:
+    runs-on: windows-latest
+    env:
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+      AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+      AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+    steps:
+      # Said before anything is built: which settings are missing.
+      - name: Signing settings
+        shell: pwsh
+        run: |
+          $missing = @('AZURE_SIGNING_ENDPOINT', 'AZURE_SIGNING_ACCOUNT', 'AZURE_SIGNING_PROFILE', 'AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET') | Where-Object { -not [Environment]::GetEnvironmentVariable($_) }
+          if ($missing) { throw "Signing is not set up. Add these under Settings > Secrets and variables > Actions: $($missing -join ', ')" }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { cache-all-crates: true, cache-on-failure: true, key: signing-tool, workspaces: "probe -> target" }
+      - name: Signing tool
+        # The restored cache can say the tool is installed while its program
+        # is gone; cargo then skips it and the signing step cannot run it
+        # (2026-11-28: "failed to run artifact-signing-cli" after a 16 minute
+        # build). So it is installed again whenever the program is missing.
+        run: |
+          cargo install artifact-signing-cli --locked
+          if (-not (Get-Command artifact-signing-cli -ErrorAction SilentlyContinue)) { cargo install artifact-signing-cli --locked --force }
+          if (-not (Get-Command artifact-signing-cli -ErrorAction SilentlyContinue)) { throw "the signing tool is not installed" }
+      - name: Sign one small program
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force probe | Out-Null
+          Set-Content probe/hello.rs 'fn main() { println!("hello"); }'
+          rustc probe/hello.rs -o probe/hello.exe
+          artifact-signing-cli -e $env:AZURE_SIGNING_ENDPOINT -a $env:AZURE_SIGNING_ACCOUNT -c $env:AZURE_SIGNING_PROFILE -d "Smart Jelly" probe/hello.exe
+          if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+          $s = Get-AuthenticodeSignature probe/hello.exe
+          "{0} ({1})" -f $s.Status, $s.SignerCertificate.Subject
+          if ($s.Status -ne 'Valid') { throw "the signature is not valid" }
+
+  # The installer people download, signed so Windows shows the publisher
+  # and no "unknown publisher" notice. Its own job: a failing test must
+  # not hide whether the installer builds and signs.
+  installer:
+    needs: sign-check
+    runs-on: windows-latest
+    env:
+      # No debug tables in the installer's build: they are stripped at
+      # the end anyway, and writing them is a large part of two hours.
+      CARGO_PROFILE_RELEASE_DEBUG: "false"
+      CARGO_INCREMENTAL: "0"
+      # The build machine's sign-in to the signing account (repo secrets),
+      # and which account and profile it signs with (repo variables).
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+      AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+      AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      # The memory index's build needs the protobuf compiler, which a
+      # fresh Windows machine does not have.
+      - uses: arduino/setup-protoc@v3
+        with: { repo-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: Swatinem/rust-cache@v2
+        # Kept even when a later step fails: the build is the two hours.
+        with: { workspaces: ". -> target", key: installer, cache-on-failure: true }
+      - name: Signing tool
+        # The restored cache can say the tool is installed while its program
+        # is gone; cargo then skips it and the signing step cannot run it
+        # (2026-11-28: "failed to run artifact-signing-cli" after a 16 minute
+        # build). So it is installed again whenever the program is missing.
+        run: |
+          cargo install artifact-signing-cli --locked
+          if (-not (Get-Command artifact-signing-cli -ErrorAction SilentlyContinue)) { cargo install artifact-signing-cli --locked --force }
+          if (-not (Get-Command artifact-signing-cli -ErrorAction SilentlyContinue)) { throw "the signing tool is not installed" }
+      # The signing command is written here from the repository's
+      # variables, so no account is named in the source.
+      - name: Installer
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          $sign = @{ bundle = @{ windows = @{ signCommand = @{ cmd = 'artifact-signing-cli'; args = @('-e', $env:AZURE_SIGNING_ENDPOINT, '-a', $env:AZURE_SIGNING_ACCOUNT, '-c', $env:AZURE_SIGNING_PROFILE, '-d', 'Smart Jelly Pro', '%1') } } } }
+          $sign | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8NoBOM "$env:RUNNER_TEMP/signed.conf.json"
+          npm ci
+          npx tauri build --config "$env:RUNNER_TEMP/signed.conf.json"
+      # The helper other AI apps talk to sits beside the app, not inside
+      # the installer yet, so it is signed on its own.
+      - name: Sign the helper
+        shell: pwsh
+        run: artifact-signing-cli -e $env:AZURE_SIGNING_ENDPOINT -a $env:AZURE_SIGNING_ACCOUNT -c $env:AZURE_SIGNING_PROFILE -d "Smart Jelly" target/release/jellysync-mcp.exe
+      - name: Check the signatures
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem target/release/bundle/nsis/*.exe) + @(Get-Item target/release/jellysync-mcp.exe)
+          foreach ($f in $files) {
+            $s = Get-AuthenticodeSignature $f.FullName
+            "{0}: {1} ({2})" -f $f.Name, $s.Status, $s.SignerCertificate.Subject
+            if ($s.Status -ne 'Valid') { throw "$($f.Name) is not signed" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-jelly-windows
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/jellysync-mcp.exe

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en" class="notch-page">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Jelly status</title>
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <!-- The animated Jelly, as a custom element. Loaded here rather than
+         imported by React so the WebGL element registers once, outside the
+         component tree, and React only ever sets attributes on it. -->
+    <script type="module" src="/jelly-anim.js"></script>
+    <script type="module" src="/src/notch-main.tsx"></script>
+  </body>
+</html>

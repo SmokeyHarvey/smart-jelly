@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Smart Jelly needs microphone access to hear you when you talk to Jelly through the voice overlay.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Smart Jelly uses on-device speech recognition to understand what you say to Jelly. Audio is transcribed locally and never leaves your Mac.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Smart Jelly listens to meeting audio so it can take notes for you. Without this, macOS hands Smart Jelly a silent stream instead of refusing, so meeting notes would appear to run while hearing nothing.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Smart Jelly saves notes to Apple Notes when you ask, and reads your recent notes when you ask it to find your to-dos.</string>
+</dict>
+</plist>

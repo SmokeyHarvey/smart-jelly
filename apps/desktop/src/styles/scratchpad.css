@@ -1,0 +1,352 @@
+/* The scratchpad -- the sticky-note window (`sticky.html`).
+
+   An off-white card, not a notepad. This was cream paper with pencil-blue
+   ruling, a coral margin rule and a Marker Felt heading; it read as a prop
+   rather than as something to work from, and the handwriting face made a
+   drafted reply harder to scan than the reply itself (user's call,
+   2026-09-24). What replaced it is plain: one warm off-white ground, a
+   real type scale, and space doing the work the ruling used to.
+
+   Deliberately single-theme. This window carries its own ground and its
+   own ink, so it reads the same on a light or a dark desktop; a card that
+   flipped with the system would be a different object each morning.
+
+   This window is transparent (see `lib.rs`'s sticky builder), so its page
+   layers must not paint. theme.css puts `--page-plane` on all three, which
+   would draw a solid rectangle behind the card's rounded corners and its
+   shadow -- the same "unwanted rectangle" the voice overlay hit on
+   2026-09-04. Repeated here because the scratchpad does not load app.css. */
+html.overlay-page,
+html.overlay-page body,
+html.overlay-page #root {
+  background: transparent !important;
+}
+
+:root {
+  --pad-paper: #fbfaf8;
+  --pad-edge: #f4f2ee;
+  --pad-line: #e6e3dc;
+  --pad-ink: #23211e;
+  --pad-ink-soft: #6b675f;
+  --pad-accent: #c0532e;
+  --pad-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+}
+
+.pad {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  box-sizing: border-box;
+  background: var(--pad-paper);
+  color: var(--pad-ink);
+  font-family: var(--pad-font);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow:
+    0 12px 36px rgba(35, 30, 22, 0.2),
+    0 0 0 1px rgba(35, 30, 22, 0.07);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ------------------------------------------------------------- header */
+
+.pad-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px 11px 16px;
+  background: var(--pad-edge);
+  border-bottom: 1px solid var(--pad-line);
+}
+.pad-title {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--pad-ink-soft);
+  /* A long note title wraps rather than pushing the ✕ off the card. */
+  overflow-wrap: anywhere;
+}
+.pad-close {
+  flex: 0 0 auto;
+  border: 0;
+  background: none;
+  color: var(--pad-ink-soft);
+  font-size: 13px;
+  line-height: 1;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.pad-close:hover {
+  color: var(--pad-accent);
+  background: rgba(192, 83, 46, 0.1);
+}
+
+/* --------------------------------------------------------- the sheet */
+
+/* `min-height: 0` is the load-bearing line. A column flex item defaults to
+   `min-height: auto`, which refuses to shrink below its content -- so
+   `overflow-y: auto` never engaged, the sheet grew past the card, and
+   `.pad`'s own `overflow: hidden` sliced the text off mid-sentence with
+   the footer sitting on top of it (reported 2026-09-24). */
+.pad-sheet {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.pad-sheet::-webkit-scrollbar {
+  width: 9px;
+}
+.pad-sheet::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.16);
+  border-radius: 99px;
+  border: 3px solid var(--pad-paper);
+}
+.pad-sheet::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.pad-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--pad-ink-soft);
+  font-size: 13px;
+}
+
+/* ------------------------------------------------------------ content */
+
+/* The card reads top to bottom in the order the help is used: the point
+   (headline), a lead-in if the model wrote one, then the list -- numbered
+   when the order matters, bulleted when it does not -- then anything to
+   send as a quoted block. No "what Jelly already knows" and no source
+   citations: those live in the Tasks pane and the saved note. Before
+   2026-09-27 the facts came first and the plan sat below the fold. */
+
+/* The one sentence the card exists to deliver. */
+.pad-lede {
+  margin: 0 0 8px;
+  font-size: 15.5px;
+  line-height: 1.4;
+  font-weight: 650;
+  letter-spacing: -0.008em;
+  color: var(--pad-ink);
+  text-wrap: balance;
+}
+.pad-lede:last-child {
+  margin-bottom: 0;
+}
+
+/* One line leading into the list. */
+.pad-intro {
+  margin: 0 0 14px;
+  color: var(--pad-ink-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.pad-lede + .pad-list,
+.pad-lede + .pad-drafts {
+  margin-top: 16px;
+}
+
+/* ---- the list */
+
+/* The browser's own numbering, so a screen reader counts along, sized
+   to hang in the gutter rather than push the title in. */
+.pad-list {
+  margin: 0;
+  padding: 0 0 0 26px;
+  list-style: decimal;
+}
+.pad-list-points {
+  list-style: disc;
+  padding-left: 22px;
+}
+.pad-step {
+  margin: 0;
+  padding: 0 0 0 4px;
+  line-height: 1.5;
+}
+.pad-step + .pad-step {
+  margin-top: 12px;
+}
+.pad-step::marker {
+  color: var(--pad-ink-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pad-step-title {
+  font-weight: 560;
+  color: var(--pad-ink);
+  overflow-wrap: anywhere;
+}
+.pad-step-body {
+  margin-top: 2px;
+  color: var(--pad-ink-soft);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* ---- drafts */
+
+.pad-drafts {
+  margin: 0;
+}
+
+/* An eyebrow, separated by a hairline rather than by the blank space it
+   used to rely on -- at this width a label and the text under it read as
+   one paragraph without something between them. */
+.pad-label {
+  margin: 0 0 10px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--pad-line);
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.11em;
+  color: var(--pad-ink-soft);
+}
+
+/* A drafted reply is meant to be read as the thing that will be sent, so
+   it sits in its own quoted block rather than running on as prose. */
+.pad-draft {
+  margin: 0;
+  padding: 12px 12px 10px 14px;
+  background: var(--pad-edge);
+  border: 1px solid var(--pad-line);
+  border-left: 3px solid rgba(192, 83, 46, 0.55);
+  border-radius: 9px;
+}
+.pad-draft + .pad-draft {
+  margin-top: 12px;
+}
+.pad-draft-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--pad-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pad-draft-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+.pad-copy {
+  flex: 0 0 auto;
+  border: 1px solid var(--pad-line);
+  border-radius: 6px;
+  background: var(--pad-paper);
+  padding: 3px 9px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--pad-accent);
+  cursor: pointer;
+}
+.pad-copy:hover {
+  background: rgba(192, 83, 46, 0.08);
+  border-color: rgba(192, 83, 46, 0.35);
+}
+
+/* ------------------------------------------------------------- footer */
+
+.pad-foot {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 14px;
+  background: var(--pad-edge);
+  border-top: 1px solid var(--pad-line);
+}
+/* The one action on the card: solid coral, like `.task-work-btn.primary`
+   in the main window. Never a mint fill. */
+.pad-save {
+  border: 1px solid var(--pad-accent);
+  border-radius: 8px;
+  background: var(--pad-accent);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 620;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+.pad-save:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.pad-save:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.pad button:focus-visible {
+  outline: 2px solid var(--pad-accent);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------ Ember glass
+
+   White glass in the main window's neutrals (it was the warm Ember off-white) over the window's own
+   frosted material (`frost` in lib.rs), so the desktop shows through,
+   blurred. The card fills its window exactly -- the window material has
+   the same 16px corners -- and the window hugs the card
+   (`resize_sticky`). No CSS shadow: it would be clipped at the window
+   edge. One solid action in the app's action colour (sky; it was the orange). Light only, whatever the system
+   theme. */
+:root {
+  --pad-paper: rgba(255, 255, 255, 0.74);
+  --pad-edge: rgba(255, 255, 255, 0.38);
+  --pad-line: rgba(0, 0, 0, 0.09);
+  --pad-ink: #0d0d0d;
+  --pad-ink-soft: #5f5f64;
+  --pad-accent: #346fee;
+}
+.pad {
+  height: auto;
+  max-height: 100vh;
+  border-radius: 16px;
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  box-shadow: none;
+}
+.pad-head { cursor: grab; user-select: none; -webkit-user-select: none; }
+.pad-head:active { cursor: grabbing; }
+.pad-close:hover { color: var(--pad-ink); background: rgba(0, 0, 0, 0.06); }
+.pad-step::marker { color: var(--pad-ink-soft); }
+.pad-draft { background: rgba(240, 240, 241, 0.66); border: 0; border-left: 3px solid var(--pad-accent); border-radius: 12px; }
+.pad-copy { border-radius: 14px; border-color: rgba(0, 0, 0, 0.12); background: rgba(255, 255, 255, 0.6); color: var(--pad-ink); padding: 4px 11px; }
+.pad-copy:hover { background: rgba(255, 255, 255, 0.85); border-color: rgba(0, 0, 0, 0.19); }
+.pad-foot { background: transparent; }
+.pad-save { border: 0; border-radius: 16px; background: var(--pad-accent); padding: 8px 15px; font-weight: 600; box-shadow: 0 2px 8px rgba(52, 111, 238, 0.28); }
+.pad-save:hover:not(:disabled) { filter: none; background: #2b66e0; }
+.pad button:focus-visible { outline-color: #5f5f64; }
+
+/* The six-dot grip: this panel can be picked up (drag the header). */
+.grip { flex: none; display: inline-grid; grid-template-columns: repeat(2, 3px); gap: 2px; margin-right: 2px; opacity: .8; }
+.grip i { width: 3px; height: 3px; border-radius: 2px; background: #aeaeb2; }
+.pad-head { justify-content: flex-start; gap: 9px; }
+.pad-title { flex: 1; min-width: 0; }
+
+/* "Sounds like you" on a piece or a reply (voice-match.css, shared with the
+   main window): the chip's tokens in this card's own ink. */
+.pad {
+  --cg-text: var(--pad-ink);
+  --cg-text-2: var(--pad-ink-soft);
+  --cg-text-3: #8e8e93;
+  --cg-line: var(--pad-line);
+  --cg-line-strong: rgba(0, 0, 0, 0.14);
+  --cg-hover: rgba(0, 0, 0, 0.05);
+  --cg-overdue: #c2410c;
+}
+.pad-draft-foot .vm-chip { margin-left: 0; margin-right: auto; }
+.pad-drafts .vm-why { margin-top: 12px; }

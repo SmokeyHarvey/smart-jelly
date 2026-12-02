@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window, the voice overlay window, and the mail-triage popover window, and the notch status window",
+  "windows": ["main", "overlay", "popover", "notch", "sticky", "card", "quickask", "look"],
+  "permissions": [
+    "core:default",
+    "opener:default"
+  ]
+}

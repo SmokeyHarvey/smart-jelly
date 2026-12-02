@@ -1,0 +1,358 @@
+/* The meeting helper's card (`card.html`).
+
+   Translucent dark glass, bottom-right of the screen, over the call. Its
+   one job is to be readable in two seconds and then get out of the way:
+   an eyebrow that says what kind of card it is before a word is read, a
+   two-sentence body, a "say" line when there is one, and the sources it
+   rests on in small type. The kind's colour is the app's own: mint for
+   recall, lilac for verify, coral for a possible answer and a live answer,
+   cream for push back.
+
+   Off-white since 2026-09-30: the dark glass read
+   as a different product from the app beside it. Each accent is its deeper
+   "text" shade, so it holds contrast on paper. Deliberately single-theme:
+   the same card over any call, whatever the app's own theme. */
+
+html.overlay-page,
+html.overlay-page body,
+html.overlay-page #root {
+  background: transparent !important;
+}
+
+:root {
+  --hc-ink: #1d2421;
+  --hc-muted: #5b6760;
+  --hc-glass: rgba(251, 250, 246, 0.97);
+  --hc-line: #d9ded6;
+  --hc-mint: #27865a;
+  --hc-lilac: #8d5bd6;
+  --hc-coral: #d04919;
+  --hc-cream: #97701d;
+  --hc-blue: #3d7caa;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  color: var(--hc-ink);
+}
+
+#root {
+  padding: 8px;
+}
+
+.hcard {
+  --hc-accent: var(--hc-mint);
+  /* Its own ink: theme.css gives #root the light theme's dark text, and a
+     body with no colour of its own inherited it -- dark on dark glass on
+     the "not raised" and "before this call" cards (found 2026-09-30). */
+  color: var(--hc-ink);
+  box-sizing: border-box;
+  padding: 15px 17px 11px;
+  border-radius: 18px;
+  /* Still glass, but glass you can read through rather than glass you
+     read THROUGH to the call behind it. A heavier blur with more
+     saturation keeps the translucency legible over a bright shared
+     screen, which 0.76 alpha over an 18px blur did not (2026-09-26). */
+  background: color-mix(in srgb, var(--hc-glass) var(--hc-opacity, 100%), transparent);
+  backdrop-filter: blur(30px) saturate(150%);
+  -webkit-backdrop-filter: blur(30px) saturate(150%);
+  border: 1px solid var(--hc-line);
+  box-shadow:
+    0 18px 50px rgba(29, 36, 33, 0.22),
+    0 2px 6px rgba(29, 36, 33, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  animation: hcard-in 220ms ease-out;
+}
+.hcard.is-verify { --hc-accent: var(--hc-lilac); }
+.hcard.is-answer { --hc-accent: var(--hc-coral); }
+.hcard.is-pushback {
+  --hc-accent: var(--hc-cream);
+  background: rgba(252, 247, 236, 0.98);
+  border-color: rgba(151, 112, 29, 0.35);
+}
+.hcard.is-assist { --hc-accent: var(--hc-coral); }
+.hcard.is-prep { --hc-accent: var(--hc-mint); }
+.hcard.is-notraised { --hc-accent: var(--hc-cream); }
+
+@keyframes hcard-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hcard { animation: none; }
+}
+
+.hcard-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--hc-accent);
+}
+.hcard-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hc-accent);
+  flex: none;
+}
+.hcard-kind { flex: 1; min-width: 0; }
+.hcard-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--hc-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.hcard-close:hover { color: var(--hc-ink); background: rgba(29, 36, 33, 0.06); }
+
+/* The card's own heading. It used to run on inside the eyebrow beside
+   the kind, at eyebrow size, which left the card with no first line the
+   eye could land on. */
+.hcard-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 640;
+  line-height: 1.32;
+  letter-spacing: -0.012em;
+  color: var(--hc-ink);
+  text-wrap: balance;
+}
+
+.hcard-body {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.58;
+  white-space: pre-line;
+}
+/* When there is a line to say, the body is the REASON for it -- set back
+   so the eye reaches the quote first and this second. */
+.hcard-body.is-reason {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--hc-muted);
+}
+
+/* The thing to actually say, set as the quote it is. */
+.hcard-say {
+  margin: 0;
+  padding: 10px 12px 10px 13px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--hc-accent) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--hc-accent) 34%, transparent);
+  font-size: 14.5px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--hc-ink);
+}
+.hcard-say-label {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--hc-accent);
+  margin-bottom: 4px;
+}
+.hcard-say-text { display: block; }
+
+/* The evidence, folded. Open it and it is a real list; closed it costs
+   one line and says how much there is. */
+.hcard-why { font-size: 11.5px; color: var(--hc-muted); }
+.hcard-why > summary {
+  cursor: pointer;
+  list-style: none;
+  color: var(--hc-muted);
+  padding: 2px 0;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.hcard-why > summary::-webkit-details-marker { display: none; }
+.hcard-why > summary::before {
+  content: "›";
+  display: inline-block;
+  margin-right: 6px;
+  transition: transform 140ms ease;
+}
+.hcard-why[open] > summary::before { transform: rotate(90deg); }
+.hcard-why > summary:hover { color: var(--hc-ink); }
+.hcard-why ul {
+  margin: 6px 0 0;
+  padding: 0 0 0 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.hcard-why li { line-height: 1.5; }
+.hcard-why li::marker { color: var(--hc-accent); }
+
+.hcard-agenda {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.hcard-link {
+  flex: 1;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--hc-muted);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+.hcard-link:hover { color: var(--hc-ink); }
+.hcard-agenda-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  padding: 6px 10px;
+  resize: none;
+  line-height: 1.4;
+  border-radius: 8px;
+  border: 1px solid var(--hc-line);
+  background: #ffffff;
+  color: var(--hc-ink);
+  font: inherit;
+  font-size: 13px;
+}
+.hcard-agenda-input:focus { outline: none; border-color: var(--hc-accent); }
+.hcard-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 0;
+  background: var(--hc-ink);
+  color: #ffffff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.hcard-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+.hcard-hint {
+  font-size: 11px;
+  color: #8a958e;
+}
+
+/* The eyebrow's controls: "N more" waiting, ↑ earlier / ↓ latest, ✕. */
+.hcard-count { letter-spacing: 0.02em; font-weight: 500; text-transform: none; color: var(--hc-muted); }
+.hcard-more {
+  flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px;
+  background: rgba(227, 189, 108, 0.18); border: 1px solid rgba(151, 112, 29, 0.35); color: var(--hc-cream);
+  font: inherit; font-size: 11px; font-weight: 650; letter-spacing: 0; text-transform: none; cursor: pointer;
+}
+.hcard-icon {
+  flex: none; width: 26px; height: 26px; border-radius: 8px; border: 1px solid var(--hc-line); background: transparent;
+  color: var(--hc-muted); font: inherit; font-size: 12px; letter-spacing: 0; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.hcard-icon:hover { color: var(--hc-ink); background: rgba(29, 36, 33, 0.05); }
+
+/* A live answer (meeting_assist): per question a headline with where it
+   came from, a line or two, and a line to say. */
+.hcard-answer { display: flex; flex-direction: column; gap: 10px; max-height: 360px; overflow-y: auto; }
+.hcard-sec { display: flex; flex-direction: column; gap: 6px; }
+.hcard-sec + .hcard-sec { padding-top: 10px; border-top: 1px solid var(--hc-line); }
+.hcard-sec-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.hcard-sec-head h3 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.3; }
+.hcard-origin-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 10.5px; font-weight: 650; white-space: nowrap; }
+.hcard-origin-chip.is-general,
+.hcard-origin-chip.is-suggestion { border: 1px solid #c3cbc4; color: #4f5c55; }
+.hcard-origin-chip.is-memory { background: rgba(189, 160, 231, 0.18); border: 1px solid rgba(141, 91, 214, 0.35); color: var(--hc-lilac); }
+.hcard-origin-chip.is-web { background: rgba(143, 185, 215, 0.2); border: 1px solid rgba(61, 124, 170, 0.35); color: var(--hc-blue); }
+.hcard-line { margin: 0; font-size: 13px; line-height: 1.45; color: #3a4640; display: flex; gap: 7px; }
+.hcard-line::before { content: "•"; color: #9aa59e; }
+.hcard.is-assist .hcard-say { --hc-accent: var(--hc-mint); font-size: 13.5px; padding: 8px 10px; }
+.hcard-writing { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--hc-muted); }
+.hcard-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--hc-coral); animation: hcard-pulse 1s ease-in-out infinite; }
+.hcard-writing.is-web .hcard-pulse { background: var(--hc-blue); }
+@keyframes hcard-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .hcard-pulse { animation: none; } }
+.hcard-srcs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11.5px; color: var(--hc-muted); }
+.hcard-src {
+  display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 999px;
+  border: 1px solid rgba(61, 124, 170, 0.35); background: transparent; color: var(--hc-blue); font: inherit; font-size: 11.5px; cursor: pointer;
+}
+
+/* Quick actions and a typed question, under every card in a call. */
+.hcard-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.hcard-chip {
+  height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--hc-line); background: #ffffff;
+  color: var(--hc-ink); font: inherit; font-size: 12px; cursor: pointer;
+}
+.hcard-chip:hover { border-color: #b7c1b9; }
+.hcard-ask { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 12px; border-radius: 11px; border: 1px solid var(--hc-line); background: #ffffff; }
+.hcard-ask:focus-within { border-color: var(--hc-coral); }
+.hcard-ask input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--hc-ink); font: inherit; font-size: 13px; outline: none; }
+.hcard-ask input::placeholder { color: #8a958e; }
+.hcard-key { font-size: 10.5px; color: var(--hc-muted); padding: 2px 6px; border-radius: 6px; border: 1px solid var(--hc-line); }
+
+/* ------------------------------------------------ Ember glass
+
+   White glass over the window's own frosted material (`frost` in
+   lib.rs), in the main window's neutrals since 2026-11-03 (it was the warm Ember off-white). The card fills its
+   window -- same 18px corners as the material -- so the old 8px margin
+   and the CSS shadow go: both would show as a halo of blur outside the
+   card. Kinds keep their own mark: the action colour, sky
+   (it was the orange), for recall, answers, live answers and the prep
+   before a call; lilac for verify, amber for push back. No green. */
+:root {
+  --hc-ink: #0d0d0d;
+  --hc-muted: #5f5f64;
+  --hc-glass: rgba(255, 255, 255, 0.74);
+  --hc-line: rgba(0, 0, 0, 0.1);
+  --hc-mint: #346fee;
+  --hc-coral: #346fee;
+  --hc-lilac: #7c5cc4;
+  --hc-cream: #a16207;
+  --hc-blue: #2f6f9f;
+}
+#root { padding: 0; }
+.hcard {
+  border-radius: 18px;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  border-color: rgba(0, 0, 0, 0.09);
+}
+.hcard.is-prep { --hc-accent: #346fee; }
+.hcard.is-pushback { background: rgba(252, 243, 226, 0.78); border-color: rgba(161, 98, 7, 0.3); }
+.hcard-eyebrow { cursor: grab; user-select: none; -webkit-user-select: none; margin: -15px -17px 0; padding: 11px 12px 9px 14px; border-bottom: 1px solid var(--hc-line); background: rgba(255, 255, 255, 0.32); border-radius: 18px 18px 0 0; }
+.hcard-eyebrow:active { cursor: grabbing; }
+.hcard-say { background: rgba(240, 240, 241, 0.7); border: 0; border-left: 3px solid var(--hc-accent); }
+.hcard-say-label { color: var(--hc-muted); }
+.hcard.is-assist .hcard-say { --hc-accent: #346fee; }
+.hcard-line { color: #333333; }
+.hcard-line::before { color: #aeaeb2; }
+.hcard-origin-chip.is-general,
+.hcard-origin-chip.is-suggestion { border-color: rgba(0, 0, 0, 0.15); color: #5f5f64; }
+.hcard-chip { border-radius: 15px; height: 28px; background: rgba(255, 255, 255, 0.55); border-color: rgba(0, 0, 0, 0.12); }
+.hcard-chip:hover { border-color: rgba(0, 0, 0, 0.22); background: rgba(255, 255, 255, 0.8); }
+.hcard-ask { border-radius: 17px; background: rgba(255, 255, 255, 0.55); border-color: rgba(0, 0, 0, 0.12); }
+.hcard-ask:focus-within { border-color: rgba(0, 0, 0, 0.29); }
+.hcard-ask input::placeholder, .hcard-hint { color: #8e8e8e; }
+.hcard-icon { border-color: rgba(0, 0, 0, 0.1); }
+.hcard-icon:hover, .hcard-close:hover { background: rgba(0, 0, 0, 0.05); }
+.hcard-more { background: rgba(161, 98, 7, 0.1); border-color: rgba(161, 98, 7, 0.3); }
+
+/* The six-dot grip: this panel can be picked up (drag the header). */
+.grip { flex: none; display: inline-grid; grid-template-columns: repeat(2, 3px); gap: 2px; margin-right: 2px; opacity: .8; }
+.grip i { width: 3px; height: 3px; border-radius: 2px; background: #aeaeb2; }

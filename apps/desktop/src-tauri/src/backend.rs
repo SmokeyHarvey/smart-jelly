@@ -1,0 +1,647 @@
+//! Where a model call goes, and what it authenticates with.
+//!
+//! Two modes, one seam:
+//!
+//! * **Hosted** — the reader signed in, we hold a session token, and calls
+//!   go to our proxy, which holds the provider keys. This is what ships.
+//! * **Direct** — a developer set a provider key in the environment, so
+//!   calls go straight there. Not reachable from the UI.
+//!
+//! Both end up as `Bearer <something>` on a POST, which is why this fits
+//! behind one function instead of forking every call site. The difference
+//! is only the host and which secret goes in the header.
+//!
+//! There is no bring-your-own-key path any more. Nobody installing this
+//! should have to own an OpenAI account to use it, and a second way in
+//! meant a second way to be misconfigured: two credential states, two
+//! failure messages, and a Settings field that most readers would never
+//! fill in correctly.
+//!
+//! `OPENAI_API_KEY` in the environment still works, and is deliberately
+//! NOT the old BYOK feature wearing a hat -- it is a developer escape
+//! hatch for running against the provider directly without signing in,
+//! and nothing in the UI sets it. The voice (Deepgram) has no such hatch:
+//! it is reachable only through the proxy.
+
+use crate::deliberation::DeliberationError;
+use std::sync::{Mutex, OnceLock};
+
+/// The deployed proxy. Overridable with `JELLY_PROXY_URL` so a dev build
+/// can point at `http://localhost:8787` without a rebuild.
+const DEFAULT_PROXY: &str = "https://jellysync-proxy.jellysync.workers.dev";
+const STAGING_PROXY: &str = "https://jellysync-proxy-staging.jellysync.workers.dev";
+
+fn proxy_base() -> String {
+    // The env var stays as a developer override for pointing at a local
+    // `wrangler dev`. The default follows the build: a staging binary
+    // must not be able to reach production by being launched oddly.
+    if let Ok(v) = std::env::var("JELLY_PROXY_URL") {
+        let v = v.trim().trim_end_matches('/').to_string();
+        if !v.is_empty() {
+            return v;
+        }
+    }
+    match crate::storage::build_env() {
+        Some("staging") => STAGING_PROXY.to_string(),
+        _ => DEFAULT_PROXY.to_string(),
+    }
+}
+
+/// The session token from signing in, cached the same way the BYOK keys
+/// are: read from the database once at startup, updated when it changes.
+fn session_cache() -> &'static Mutex<Option<String>> {
+    static CACHE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// `signin.rs` needs the same resolution; one copy, not two that drift.
+pub fn proxy_base_public() -> String {
+    proxy_base()
+}
+
+pub fn set_session_token(token: Option<String>) {
+    *session_cache().lock().unwrap() = token.filter(|t| !t.trim().is_empty());
+}
+
+pub fn session_token() -> Option<String> {
+    session_cache().lock().unwrap().clone()
+}
+
+/// Whether calls currently go through our proxy rather than direct.
+pub fn is_hosted() -> bool {
+    session_token().is_some()
+}
+
+/// The voice agent's WebSocket, which is not a POST and so does not go
+/// through `route`. The token rides in the query string: every WebSocket
+/// client can set one, not every one can set headers.
+pub fn agent_ws_url() -> Option<String> {
+    let token = session_token()?;
+    let base = proxy_base().replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
+    Some(format!("{base}/v1/agent?token={}", urlencode(&token)))
+}
+
+/// Deepgram's streaming transcription for meeting notes, relayed by the
+/// proxy. `query` is the listen configuration (model, language, encoding,
+/// sample rate, diarization) already URL-encoded; the proxy keeps only
+/// the parameters it allows. `None` when the reader is not signed in:
+/// there is no direct URL and no BYOK path, so the notetaker falls back
+/// to the chunked cloud pass or, failing that, the on-device recogniser.
+pub fn listen_ws_url(query: &str) -> Option<String> {
+    let token = session_token()?;
+    let base = proxy_base().replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
+    Some(format!("{base}/v1/listen?token={}&{query}", urlencode(&token)))
+}
+
+pub(crate) fn urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The proxy said this session is no longer good.
+///
+/// `was_hosted` must be whether THIS request went through the proxy, not
+/// whether the app is hosted now. Those differ: a request can be in flight
+/// against the provider directly while the reader signs in, and then its
+/// 401 -- which is about a provider key, nothing to do with us -- arrives
+/// to find `is_hosted()` true and throws away a session that was seconds
+/// old. That happened live on 2026-09-21, and the log said "the proxy
+/// rejected our session" about a 401 the proxy never saw.
+pub fn session_rejected(was_hosted: bool) {
+    if !was_hosted && own_openai_key().is_some() {
+        note_own_key_refused("openai", "the key was refused (HTTP 401)");
+    }
+    if was_hosted && session_token().is_some() {
+        eprintln!("[backend] the proxy rejected our session; signed out");
+        set_session_token(None);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Endpoint {
+    Chat,
+    Embeddings,
+    Transcribe,
+    /// TypeSafe's Jev: typed judgements. Proxy-only -- there is no
+    /// direct URL and no BYOK path, so a reader who is not signed in
+    /// simply gets no judgement, and nothing new joins the egress list.
+    Judge,
+    /// Aura-2 text-to-speech, for what Jelly says outside a live
+    /// conversation. Proxy-only for the same reason as `Judge`: a reader
+    /// who is not signed in gets the system voice instead.
+    Speak,
+    /// Chat Completions, streamed and metered as it goes (the meeting
+    /// helper's live answers).
+    ChatStream,
+    /// The Responses API, for the hosted web_search tool.
+    Responses,
+}
+
+impl Endpoint {
+    fn proxy_path(self) -> &'static str {
+        match self {
+            Endpoint::Chat => "/v1/chat/completions",
+            Endpoint::Embeddings => "/v1/embeddings",
+            Endpoint::Transcribe => "/v1/audio/transcriptions",
+            Endpoint::Judge => "/v1/systemone",
+            Endpoint::Speak => "/v1/speak",
+            Endpoint::ChatStream => "/v1/chat/stream",
+            Endpoint::Responses => "/v1/responses",
+        }
+    }
+}
+
+/// Where this call goes and what authenticates it.
+///
+/// Signed in is the only path a reader can reach. `direct_url`/`direct_key`
+/// are the developer escape hatch: they are used only when an environment
+/// key is set, which nothing in the app does.
+///
+/// With neither, the error names the fix. "no OpenAI key" was the right
+/// message when the reader was expected to supply one; now the reader is
+/// expected to sign in, and telling them about an API key would send them
+/// looking for a setting that no longer exists.
+pub fn route(
+    endpoint: Endpoint,
+    direct_url: &str,
+    direct_key: Result<String, DeliberationError>,
+) -> Result<Routed, DeliberationError> {
+    // The reader's own key first: with one, nothing goes through the relay.
+    if endpoint == Endpoint::Speak {
+        if let Some(k) = active_deepgram_key() {
+            return Ok(Routed { url: DEEPGRAM_SPEAK_URL.to_string(), bearer: k, hosted: false, scheme: "Token" });
+        }
+        if using_own_keys() {
+            return Err(DeliberationError(voice_unavailable_reason().unwrap_or("the voice is off").to_string()));
+        }
+    } else if endpoint != Endpoint::Judge && using_own_keys() {
+        if let Some(k) = own_openai_key() {
+            return Ok(Routed { url: direct_url.to_string(), bearer: k, hosted: false, scheme: "Bearer" });
+        }
+    }
+    if let Some(token) = session_token() {
+        return Ok(Routed {
+            url: format!("{}{}", proxy_base(), endpoint.proxy_path()),
+            bearer: token,
+            hosted: true,
+            scheme: "Bearer",
+        });
+    }
+    match direct_key {
+        Ok(k) => Ok(Routed { url: direct_url.to_string(), bearer: k, hosted: false, scheme: "Bearer" }),
+        Err(_) => Err(DeliberationError(
+            "not signed in -- open Settings and sign in to let Jelly think".to_string(),
+        )),
+    }
+}
+
+/// Where one call is going, and whether that is us.
+///
+/// `hosted` travels with the request rather than being read back from
+/// global state when the response lands, because by then it may have
+/// changed -- see `session_rejected`.
+#[derive(Debug)]
+pub struct Routed {
+    pub url: String,
+    pub bearer: String,
+    pub hosted: bool,
+    /// "Bearer" for our relay and OpenAI, "Token" for Deepgram.
+    pub scheme: &'static str,
+}
+
+/// The lock every test that sets or depends on the session takes.
+#[cfg(test)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    tests::lock()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Serialised: the cache is process-global, so two tests mutating it
+    /// concurrently would read each other's writes.
+    pub(super) fn lock() -> std::sync::MutexGuard<'static, ()> {
+        static L: OnceLock<Mutex<()>> = OnceLock::new();
+        L.get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn without_a_session_an_environment_key_still_reaches_the_provider() {
+        let _g = lock();
+        set_session_token(None);
+        let r = route(Endpoint::Chat, "https://api.openai.com/v1/chat/completions", Ok("sk-mine".into())).unwrap();
+        assert_eq!(r.url, "https://api.openai.com/v1/chat/completions");
+        assert_eq!(r.bearer, "sk-mine");
+        assert!(!r.hosted, "a direct call must not be marked hosted");
+    }
+
+    #[test]
+    fn with_a_session_it_calls_the_proxy_and_never_sends_a_provider_key() {
+        let _g = lock();
+        set_session_token(Some("session-abc".into()));
+        let r = route(Endpoint::Chat, "https://api.openai.com/v1/chat/completions", Ok("sk-mine".into())).unwrap();
+        assert!(r.url.ends_with("/v1/chat/completions"), "{}", r.url);
+        assert!(!r.url.contains("api.openai.com"), "hosted calls must not go direct: {}", r.url);
+        assert_eq!(r.bearer, "session-abc", "the provider key must never leave the machine when hosted");
+        assert!(r.hosted);
+        set_session_token(None);
+    }
+
+    /// Signed in, so a missing provider key is irrelevant -- the whole
+    /// point of hosting is that the reader does not need one.
+    #[test]
+    fn a_signed_in_reader_does_not_need_a_key_of_their_own() {
+        let _g = lock();
+        set_session_token(Some("session-abc".into()));
+        let got = route(Endpoint::Embeddings, "https://api.openai.com/v1/embeddings",
+                        Err(DeliberationError("no key".into())));
+        assert!(got.is_ok(), "a signed-in reader hit the 'no key' error");
+        set_session_token(None);
+    }
+
+    /// Neither a session nor an environment key: the message has to send
+    /// the reader to sign-in, not to an API-key field that is gone.
+    /// The live bug: a direct call's 401 must not sign the reader out of a
+    /// session it never touched.
+    #[test]
+    fn a_direct_calls_401_does_not_clear_a_hosted_session() {
+        let _g = lock();
+        set_session_token(Some("fresh-session".into()));
+        session_rejected(false); // the failing call went to the provider
+        assert_eq!(session_token().as_deref(), Some("fresh-session"));
+        session_rejected(true);  // this one really was ours
+        assert!(session_token().is_none());
+    }
+
+    #[test]
+    fn signed_out_with_no_key_says_to_sign_in() {
+        let _g = lock();
+        set_session_token(None);
+        let err = route(Endpoint::Chat, "https://unused", Err(DeliberationError("no OpenAI key".into())))
+            .unwrap_err();
+        assert!(err.0.contains("sign in"), "{}", err.0);
+        assert!(!err.0.to_lowercase().contains("api key"), "sends the reader to a field that no longer exists: {}", err.0);
+    }
+
+    #[test]
+    fn every_endpoint_maps_to_a_route_the_proxy_actually_serves() {
+        let _g = lock();
+        set_session_token(Some("t".into()));
+        // These strings are the contract with the proxy's ROUTES table
+        // (jellysync-proxy/src/proxy.ts). A typo here is a 404 at runtime
+        // on a path nothing tests.
+        for (ep, want) in [
+            (Endpoint::Chat, "/v1/chat/completions"),
+            (Endpoint::Embeddings, "/v1/embeddings"),
+            (Endpoint::Transcribe, "/v1/audio/transcriptions"),
+            (Endpoint::Judge, "/v1/systemone"),
+            (Endpoint::Speak, "/v1/speak"),
+            (Endpoint::ChatStream, "/v1/chat/stream"),
+            (Endpoint::Responses, "/v1/responses"),
+        ] {
+            let r = route(ep, "https://unused", Ok("k".into())).unwrap();
+            assert!(r.url.ends_with(want), "{ep:?} -> {}, wanted suffix {want}", r.url);
+        }
+        set_session_token(None);
+    }
+}
+
+// ---- the reader's own keys ----------------------------------------------------
+//
+// With a key of their own (own keys lift all limits),
+// a request goes straight from this Mac to the provider and nothing passes
+// through our relay. The OpenAI key wins over the hosted session for every
+// OpenAI call; a Deepgram key does the same for the voice and the live
+// transcript. Loaded once from the Keychain at startup (`lib.rs`), set
+// again on save (`commands::set_own_openai_key`). A refused key is told to
+// the reader, never quietly replaced by the relay (`own_key_refused`).
+
+#[derive(Default)]
+struct OwnKeys {
+    openai: Option<String>,
+    deepgram: Option<String>,
+    /// The model the reader chose for their own key, leaked once so it
+    /// can stand in for the `&'static str` the rest of the app passes
+    /// around. A few bytes per change of mind.
+    model: Option<&'static str>,
+    /// Which key was last refused, and what the provider said.
+    refused: Option<(String, String)>,
+    /// The reader chose Smart Jelly's relay in Billing although keys are
+    /// saved: the keys stay, the relay is used, the
+    /// plan counts. Flip it back and the keys take over again.
+    prefer_relay: bool,
+}
+
+fn own_keys() -> &'static Mutex<OwnKeys> {
+    static K: OnceLock<Mutex<OwnKeys>> = OnceLock::new();
+    K.get_or_init(|| Mutex::new(OwnKeys::default()))
+}
+
+pub fn set_own_openai_key(key: Option<String>) {
+    let mut k = own_keys().lock().unwrap();
+    k.openai = key.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    k.refused = None;
+}
+
+/// None while an AI app on this computer thinks (`own_engine.rs`): the
+/// key is kept, and nothing is sent with it until they choose it again.
+pub fn own_openai_key() -> Option<String> {
+    if crate::own_engine::chosen().is_some() {
+        return None;
+    }
+    own_keys().lock().unwrap().openai.clone()
+}
+
+/// The saved key, in use or not, for Settings to show it is there.
+pub fn own_openai_key_kept() -> Option<String> {
+    own_keys().lock().unwrap().openai.clone()
+}
+
+pub fn own_openai_key_saved() -> bool {
+    own_openai_key_kept().is_some()
+}
+
+pub fn set_own_deepgram_key(key: Option<String>) {
+    let mut k = own_keys().lock().unwrap();
+    k.deepgram = key.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    k.refused = None;
+}
+
+pub fn own_deepgram_key() -> Option<String> {
+    own_keys().lock().unwrap().deepgram.clone()
+}
+
+pub fn set_own_model(model: Option<String>) {
+    let model = model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+    own_keys().lock().unwrap().model = model.map(|m| &*Box::leak(m.into_boxed_str()));
+}
+
+pub fn own_model() -> Option<&'static str> {
+    own_keys().lock().unwrap().model
+}
+
+pub fn set_prefer_relay(on: bool) {
+    own_keys().lock().unwrap().prefer_relay = on;
+}
+
+pub fn prefer_relay() -> bool {
+    own_keys().lock().unwrap().prefer_relay
+}
+
+/// Whether the reader's own OpenAI key is in use -- the one fact the
+/// daily usage row carries about this, so the admin can count.
+pub fn using_own_keys() -> bool {
+    if crate::own_engine::chosen().is_some() {
+        return false;
+    }
+    let k = own_keys().lock().unwrap();
+    k.openai.is_some() && !k.prefer_relay
+}
+
+/// The Deepgram key in use, if the reader's own keys are in use at all.
+pub(crate) fn active_deepgram_key() -> Option<String> {
+    let k = own_keys().lock().unwrap();
+    if k.prefer_relay {
+        return None;
+    }
+    k.deepgram.clone()
+}
+
+/// Whether anything that needs Deepgram -- talking to Jelly, meeting
+/// notes, the live helper, Jelly's spoken replies -- can run. On the
+/// reader's own keys it needs their own Deepgram key: those features stay
+/// off rather than quietly using the relay. On the
+/// relay it needs the session.
+pub fn voice_available() -> bool {
+    if using_own_keys() {
+        return active_deepgram_key().is_some();
+    }
+    session_token().is_some()
+}
+
+/// Why the voice is off, for the person: `None` when it is on.
+pub fn voice_unavailable_reason() -> Option<&'static str> {
+    if voice_available() {
+        return None;
+    }
+    if using_own_keys() && crate::own_ai::server_off() {
+        // No account, so no relay to offer.
+        Some("Talking to Jelly, meeting notes and the live helper need a Deepgram key. Add one in Settings › How Jelly thinks.")
+    } else if using_own_keys() {
+        Some("Talking to Jelly, meeting notes and the live helper need a Deepgram key while you use your own keys. Add one in Settings › How Jelly thinks, or switch to Smart Jelly's relay there.")
+    } else {
+        Some(crate::own_ai::or_account("The voice needs sign-in."))
+    }
+}
+
+pub fn note_own_key_refused(provider: &str, what: &str) {
+    eprintln!("[backend] the reader's own {provider} key was refused: {what}");
+    own_keys().lock().unwrap().refused = Some((provider.to_string(), what.to_string()));
+}
+
+pub fn own_key_refused() -> Option<(String, String)> {
+    own_keys().lock().unwrap().refused.clone()
+}
+
+pub const DEEPGRAM_AGENT_URL: &str = "wss://agent.deepgram.com/v1/agent/converse";
+pub const DEEPGRAM_LISTEN_URL: &str = "wss://api.deepgram.com/v1/listen";
+pub const DEEPGRAM_SPEAK_URL: &str = "https://api.deepgram.com/v1/speak";
+#[cfg(test)]
+pub const OPENAI_CHAT_URL: &str = "https://api.openai.com/v1/chat/completions";
+
+/// A socket to open: the URL, and the `Authorization` value when the
+/// provider wants one in a header (Deepgram does; our relay reads the
+/// token from the URL).
+pub struct WsTarget {
+    pub url: String,
+    pub auth: Option<String>,
+}
+
+/// The voice agent's socket: Deepgram directly with the reader's own key,
+/// else our relay with the session.
+pub fn agent_ws() -> Option<WsTarget> {
+    if let Some(k) = active_deepgram_key() {
+        return Some(WsTarget { url: DEEPGRAM_AGENT_URL.to_string(), auth: Some(format!("Token {k}")) });
+    }
+    if using_own_keys() {
+        return None; // own keys, no Deepgram: off, never the relay
+    }
+    agent_ws_url().map(|url| WsTarget { url, auth: None })
+}
+
+/// The live transcript's socket, the same way.
+pub fn listen_ws(query: &str) -> Option<WsTarget> {
+    if let Some(k) = active_deepgram_key() {
+        return Some(WsTarget { url: format!("{DEEPGRAM_LISTEN_URL}?{query}"), auth: Some(format!("Token {k}")) });
+    }
+    if using_own_keys() {
+        return None;
+    }
+    listen_ws_url(query).map(|url| WsTarget { url, auth: None })
+}
+
+/// A relay refusal the person is meant to read (`{"error": "...", "code":
+/// "needs_plan" | "plan_limit"}`): its own plain words, with no status,
+/// no provider and no JSON (the sidebar once showed a raw
+/// "returned HTTP 403 Forbidden: {...}" error).
+/// `None` for any other failure.
+pub fn refusal_words(text: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(text.trim()).ok()?;
+    let code = v.get("code")?.as_str()?;
+    if code != "needs_plan" && code != "plan_limit" {
+        return None;
+    }
+    v.get("error").and_then(|e| e.as_str()).map(|e| e.trim().to_string())
+}
+
+/// Whether an error's words are such a refusal, so the sidebar's "can't
+/// think right now" stays quiet: the plans screen already says it.
+pub fn is_refusal(msg: &str) -> bool {
+    // The credit plan's stop says itself in its sheet,
+    // and so does the Free plan's, once its free credits are used up.
+    msg.starts_with("Pick a plan to carry on")
+        || msg.starts_with("Your credits for this month are used up")
+        || msg.starts_with("Your free credits are used up")
+}
+
+/// A relay answer that may be the plan running out: `{"error": "...",
+/// "code": "plan_limit"}`. The window is told with the relay's words.
+pub fn note_limit_body(text: &str) {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
+        if v.get("code").and_then(|c| c.as_str()) == Some("plan_limit") {
+            if let Some(msg) = v.get("error").and_then(|e| e.as_str()) {
+                crate::notify::plan_limit(msg);
+            }
+        }
+    } else if text.contains("used this month") || text.contains("your plan's allowance") || text.contains("free credits are used up") {
+        crate::notify::plan_limit(text.trim());
+    }
+}
+
+/// A socket handshake that failed, as words, and noted as the plan
+/// running out when the relay said so (HTTP 429 with its message as the
+/// body; tungstenite's Display shows only the status).
+pub fn ws_connect_error(e: &tokio_tungstenite::tungstenite::Error) -> String {
+    if let tokio_tungstenite::tungstenite::Error::Http(resp) = e {
+        let body = resp.body().as_ref().map(|b| String::from_utf8_lossy(b).to_string()).unwrap_or_default();
+        if resp.status().as_u16() == 429 {
+            note_limit_body(&body);
+        }
+        // A plans refusal is its own words, never a status (2026-11-10:
+        // dictation showed "HTTP 403 Forbidden: {...}").
+        if let Some(words) = refusal_words(&body) {
+            return words;
+        }
+        return format!("HTTP {}: {}", resp.status(), body.trim());
+    }
+    format!("{e}")
+}
+
+/// The handshake request for a target, header included.
+pub fn ws_request(t: &WsTarget) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request, String> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut req = t.url.as_str().into_client_request().map_err(|e| format!("bad socket url: {e}"))?;
+    if let Some(auth) = &t.auth {
+        req.headers_mut().insert("authorization", auth.parse().map_err(|e| format!("bad auth header: {e}"))?);
+    }
+    // No `openai-beta: realtime=v1` for OpenAI's realtime socket: that
+    // header selects the retired beta shape, which the GA API refuses
+    // ("beta_api_shape_disabled", live 2026-10-14).
+    Ok(req)
+}
+
+impl Routed {
+    /// The `Authorization` header value: our relay and OpenAI take
+    /// `Bearer`, Deepgram takes `Token`.
+    pub fn auth_value(&self) -> String {
+        format!("{} {}", self.scheme, self.bearer)
+    }
+}
+
+#[cfg(test)]
+mod own_key_tests {
+    use super::*;
+
+    /// A key of the reader's own wins over the hosted session for every
+    /// OpenAI call and for Deepgram's speak; the judge stays on the relay,
+    /// which is the only place it exists. Removing the key hands the
+    /// request back to the relay.
+    #[test]
+    fn a_readers_own_key_takes_the_request_off_the_relay() {
+        let _g = tests::lock();
+        set_session_token(Some("session-token".into()));
+        set_own_openai_key(Some("sk-mine".into()));
+        set_own_deepgram_key(Some("dg-mine".into()));
+        let chat = route(Endpoint::Chat, OPENAI_CHAT_URL, Ok("unused".into())).unwrap();
+        assert_eq!((chat.url.as_str(), chat.bearer.as_str(), chat.hosted, chat.scheme), (OPENAI_CHAT_URL, "sk-mine", false, "Bearer"));
+        let speak = route(Endpoint::Speak, "", Err(DeliberationError("x".into()))).unwrap();
+        assert_eq!((speak.url.as_str(), speak.auth_value().as_str(), speak.hosted), (DEEPGRAM_SPEAK_URL, "Token dg-mine", false));
+        let judge = route(Endpoint::Judge, "https://unused", Ok("unused".into())).unwrap();
+        assert!(judge.hosted, "the judge only exists on the relay");
+        assert_eq!(agent_ws().unwrap().auth.as_deref(), Some("Token dg-mine"));
+        assert!(listen_ws("model=x").unwrap().url.starts_with(DEEPGRAM_LISTEN_URL));
+        assert!(using_own_keys());
+
+        // Own OpenAI key, no Deepgram: the voice is off, not on the relay.
+        set_own_deepgram_key(None);
+        assert!(!voice_available());
+        assert!(agent_ws().is_none() && listen_ws("x").is_none());
+        assert!(route(Endpoint::Speak, "", Err(DeliberationError("x".into()))).is_err());
+        assert!(route(Endpoint::Chat, OPENAI_CHAT_URL, Ok("unused".into())).unwrap().hosted == false);
+        // Prefer the relay in Billing: keys stay saved, everything goes hosted.
+        set_prefer_relay(true);
+        assert!(!using_own_keys() && voice_available());
+        assert!(route(Endpoint::Chat, OPENAI_CHAT_URL, Ok("unused".into())).unwrap().hosted);
+        assert!(agent_ws().unwrap().auth.is_none());
+        set_prefer_relay(false);
+
+        set_own_openai_key(None);
+        let chat = route(Endpoint::Chat, OPENAI_CHAT_URL, Ok("unused".into())).unwrap();
+        assert!(chat.hosted, "no own key: the relay again");
+        assert!(agent_ws().unwrap().auth.is_none());
+        assert!(!using_own_keys());
+        set_session_token(None);
+    }
+
+    #[test]
+    fn a_refused_own_key_is_remembered_and_never_swapped_for_the_relay() {
+        let _g = tests::lock();
+        set_session_token(Some("session-token".into()));
+        set_own_openai_key(Some("sk-bad".into()));
+        session_rejected(false);
+        assert_eq!(own_key_refused().map(|(p, _)| p), Some("openai".into()));
+        assert!(session_token().is_some(), "the session is untouched");
+        assert!(!route(Endpoint::Chat, OPENAI_CHAT_URL, Ok("unused".into())).unwrap().hosted, "still direct: the reader decides, not a fallback");
+        set_own_openai_key(Some("sk-new".into()));
+        assert!(own_key_refused().is_none(), "a new key clears the refusal");
+        set_own_openai_key(None);
+        set_session_token(None);
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_is_its_own_plain_words() {
+        let body = r#"{"error":"Pick a plan to carry on in Smart Jelly.","code":"needs_plan"}"#;
+        let words = refusal_words(body).unwrap();
+        assert!(words.starts_with("Pick a plan to carry on"));
+        assert!(is_refusal(&words));
+        assert!(refusal_words(r#"{"error":"boom","code":"other"}"#).is_none());
+        assert!(refusal_words("not json").is_none());
+        // The Free plan's stop: free credits, then a plan.
+        let free = r#"{"error":"Your free credits are used up. Pick a plan in Settings to carry on.","code":"plan_limit"}"#;
+        let words = refusal_words(free).unwrap();
+        assert_eq!(words, "Your free credits are used up. Pick a plan in Settings to carry on.");
+        assert!(is_refusal(&words));
+    }
+}

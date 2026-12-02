@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "windows": {
+      "signCommand": {
+        "cmd": "artifact-signing-cli",
+        "args": ["-e", "https://eus.codesigning.azure.net", "-a", "smartjelly", "-c", "smartjelly-public", "-d", "Smart Jelly Pro", "%1"]
+      }
+    }
+  }
+}

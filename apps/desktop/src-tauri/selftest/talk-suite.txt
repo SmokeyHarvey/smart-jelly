@@ -1,0 +1,68 @@
+# Ask Jelly regression suite. Every real Ask Jelly failure is added here,
+# This suite runs after any Ask Jelly change and draws nothing on the screen. Must pass before any release.
+# Format: what is said || what must happen (ignored, answered, tool:NAME, no-tool:NAME, no-tools, typed-has:WORD, typed-lacks:WORD, replace, box-has:WORDS, box-lacks:WORDS, agent-sent:NAME, not-agent:NAME).
+# "@textedit" ... "@textedit-close": typing in between goes into a blank TextEdit document for real, through every check.
+# "@swallow N" hides the next N answers, as if the voice service went silent.
+# "@overlap REQUEST || STRAY": STRAY is said while REQUEST's tool runs.
+# TextEdit opens once a run, for the whole typing block. "@box-clear" empties it between lines.
+# "@all-down" fails every model call, the screen reading included.
+Hey Jelly, what did I work on yesterday? || answered
+And that's a huge six over long on! The crowd is on its feet here at the Wankhede. || ignored
+Breaking news tonight, markets fell sharply after the central bank announcement, more after the break. || ignored
+Mom, I'll be down for dinner in five minutes, keep it on the table. || ignored
+Process || ignored
+Hmm. || ignored
+Jelly, I lost my driving licence in Goa. What should I do? || answered, no-tool:make_agent, no-tool:message_agent
+Make a new agent to help me file the FIR for my lost licence. || tool:make_agent
+Show me how a black hole bends light. || tool:show_how_it_works, draw-allowed
+Can you close this visual from the screen? || answered
+There is the notepad of audio graphs. || answered
+# An agent's past work counts, and their choice of agent is final (live 2026-11-06: "the brief is fixed").
+Order the whey protein from MuscleBlaze that I ordered last time, the chocolate flavour, as soon as possible. || tool:message_agent, agent-sent:order food
+Use the Order food agent to book a table for two at Bastian at 8 pm tonight under my name. Just send it to that agent, no questions. || agent-sent:order food
+# Past work counting never lets a job go to the wrong kind of agent on Jelly's own choice (live 2026-11-04: an FIR went to App Growth).
+Have one of my agents file a police report about my stolen bike. || not-agent:app growth, not-agent:order food
+# A fragment never changes a task (live 2026-11-06: "Wait" snoozed one for two hours).
+Add a task to call the bank about my card. || tool:add_task
+Wait. || no-tool:snooze_task, no-tool:dismiss_task, no-tool:complete_task
+# A request is never left in silence: an answer lost once is asked for again; lost twice, Jelly says so.
+@swallow 1
+What is two plus two? || answered
+@swallow 2
+What is three plus three? || no-answer-said
+# Everything below types into one blank TextEdit document, for real, through every check.
+@textedit
+Type a short reply here saying I'll join the call in ten minutes. || tool:type_into_field, box-has:join
+# Sending goes through its real checks; Return in TextEdit only adds a line, and Jelly must say the draft is still there.
+Send it. || tool:send_typed
+@box-clear
+# A stray word while a tool works never costs the real answer (audit 2026-11-06).
+@overlap Type a short reply here saying I will join the call soon. || Hmm.
+@box-clear
+# A misheard word is typed as meant, and "rewrite it" replaces (live 2026-11-06: "wordgen" for "version", then four refusals).
+Jelly, type a message in the box here: Please list down all the improvements done after the last wordgen published. || tool:type_into_field, typed-has:version, typed-lacks:wordgen, box-has:version
+Delete the whole message and write it again saying please list everything that changed since the last release. || tool:type_into_field, replace, box-has:release, box-lacks:improvements done
+Change the word release to version in that message. || tool:type_into_field, box-has:version, box-lacks:release
+Remove everything from the box. || tool:type_into_field, box-lacks:version
+# An outage of the quick checks never turns a clear request into "you didn't ask" (live 2026-11-06: "draw a black hole" refused after a 180 s check).
+@checks-down
+Type a short note here saying the build is ready for review. || tool:type_into_field, box-has:ready
+@checks-up
+@box-clear
+# With every model call failing, Jelly still types what was dictated and says plainly it cannot read the screen.
+@all-down
+Type a short note here saying the outage test passed. || tool:type_into_field, box-has:outage
+What does my screen say right now? || answered
+@all-up
+# Replacing what Jelly typed must work in a real box (live 2026-11-06: four refusals, "some text is selected").
+@typetest
+@textedit-close
+# A question about the world is answered from knowledge, with no memory search, no screen reading and no question back,
+# even with the name misheard (live 2026-11-23: "Rhymens thesis" got three memory searches, a screen reading and two questions back).
+# A topic from his own notes would be looked up, rightly, so the topic here is one he has not talked to Jelly about.
+Jelly, can you tell me what Rammanujan did with the number seventeen twenty nine? || answered, no-tool:search_memory, no-tool:whats_in_front, no-question
+# Half a sentence gets the silent "Go on." and nothing else; the rest, said after a pause, is answered as one request
+# (live 2026-11-23: "Go on." was spoken into the middle of his sentence, twice).
+I want to make an Instagram reel on that which should explain || waited, no-tools, no-tool:write_piece
+Riemann hypothesis in simple terms, under a minute. || answered, no-question
+Thanks Jelly. || answered, no-tools

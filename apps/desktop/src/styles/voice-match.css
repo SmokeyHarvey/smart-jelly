@@ -1,0 +1,26 @@
+/* "Sounds like you NN%" and "How Jelly matched your writing"
+   (components/VoiceMatch.tsx). Moved out of shell.css
+   unchanged so the sticky card can show the same chip: it is drawn in the
+   main window's --cg-* tokens, which scratchpad.css maps onto the card's
+   own ink. */
+.vm-chip { flex: none; display: inline-flex; align-items: center; gap: 7px; margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--cg-text); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.vm-chip i { position: relative; width: 30px; height: 4px; border-radius: 2px; background: var(--cg-line-strong); overflow: hidden; }
+.vm-chip i b { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--cg-text); }
+.vm-chip.is-mid { color: var(--cg-text-2); }
+.vm-chip.is-mid i b { background: var(--cg-text-2); }
+.vm-chip.is-low { color: var(--cg-overdue); }
+.vm-chip.is-low i b { background: var(--cg-overdue); }
+.vm-why { border-radius: 12px; box-shadow: 0 0 0 1px var(--cg-line); }
+.vm-why-head { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border: 0; background: transparent; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--cg-text-2); cursor: pointer; border-radius: 12px; }
+.vm-why-head:hover { color: var(--cg-text); background: var(--cg-hover); }
+.vm-why-head svg { transition: transform .15s ease; }
+.vm-why.is-open .vm-why-head svg { transform: rotate(180deg); }
+.vm-why-head:focus-visible { outline: 2px solid var(--cg-text-3); outline-offset: 2px; }
+.vm-why-body { display: flex; flex-direction: column; gap: 12px; padding: 2px 12px 12px; }
+.vm-why-row { display: flex; flex-direction: column; gap: 5px; }
+.vm-why-label { font-size: 11.5px; font-weight: 600; color: var(--cg-text-2); }
+.vm-quote { font-size: 13px; line-height: 1.45; color: var(--cg-text); padding-left: 10px; box-shadow: inset 2px 0 0 var(--cg-line-strong); }
+.vm-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.vm-tags span { height: 24px; display: inline-flex; align-items: center; padding: 0 9px; border-radius: 8px; background: var(--cg-hover); font-size: 12px; color: var(--cg-text); }
+.vm-tags.is-out span { background: transparent; box-shadow: 0 0 0 1px var(--cg-line-strong); color: var(--cg-text-2); text-decoration: line-through; text-decoration-color: var(--cg-text-3); }
+@media (prefers-reduced-motion: reduce) { .vm-why-head svg { transition: none; } }

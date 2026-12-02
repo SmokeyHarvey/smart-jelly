@@ -1,0 +1,10 @@
+{
+  "identifier": "default",
+  "description": "The phone page: its key in the Keychain or Keystore, the camera to scan the pairing code, and push notifications.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "barcode-scanner:default",
+    "notifications:default"
+  ]
+}

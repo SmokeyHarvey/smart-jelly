@@ -1,0 +1,57 @@
+{
+  "note": "Cross-language vectors for the phone's sealed channel (phone_e2e_client.html, phone_e2e.rs, mac_seal.ts). Generated from the page's own script; keep identical in jellysync-proxy and jelly-line.",
+  "mac_d": "1111111111111111111111111111111111111111111111111111111111111111",
+  "mac_pub": "BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q",
+  "dev_d": "2222222222222222222222222222222222222222222222222222222222222222",
+  "dev_pub": "BNZak5d8qj0bCBhS_1ennkZfFmBXcwS66tUF3TpIWJzzUBheiVNy32Ih6joTdVfkc_3bZ1XwW9UHw8Uz_OnJEoU",
+  "eph_d": "3333333333333333333333333333333333333333333333333333333333333333",
+  "ps": "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU",
+  "bind": "gfnrPmRRRrp8yTkJMnpNU0tCJplJHg1XGdR-o1WOOnc",
+  "confirm_code": "1311",
+  "pair_key": "0NsaiTDoT49yd3oA7YFHZdW8Or7nECiSSZTqPgYEYTE",
+  "dev": "dev-1",
+  "seq": 1764150000000,
+  "req_nonce": "ZmZmZmZmZmZmZmZm",
+  "op": "approve",
+  "args": {
+    "agent_id": "a1",
+    "kind": "code",
+    "job_id": "j1"
+  },
+  "frame": {
+    "v": 1,
+    "dev": "dev-1",
+    "seq": 1764150000000,
+    "epk": "BFGnWAgziY6hsYPL1zUKQJkHjG7xweGOlwzXaDA18l59ARBSJxKwtafP8IFoVIaYSpTmgx7axG5zYPqdg0p6gaE",
+    "ct": "ZmZmZmZmZmZmZmZmRa6I6fQHOhHHkQZwAfKjbGOIWC6hSf-pjIi5JU-blxAozhahT_QvYVgJcAkPqIa_UAgaIqnkrt0V_pj9kJptfyfZJN2jQoYfACsFq0XwkNF3pvQ22g"
+  },
+  "resp_nonce": "d3d3d3d3d3d3d3d3",
+  "resp_plain": "{\"ok\":true,\"said\":\"Pushed.\"}",
+  "resp": {
+    "v": 1,
+    "ct": "d3d3d3d3d3d3d3d32omRe-e7NJ5FUV9wYBmKmnSc_8eTapM-g3OikMNu1o26bU93z0LiCwAFOOQ"
+  },
+  "queue_eph_d": "4444444444444444444444444444444444444444444444444444444444444444",
+  "queue_nonce": "iIiIiIiIiIiIiIiI",
+  "queue_plain": "{\"method\":\"hand_in_result\",\"task_id\":\"t1\",\"summary\":\"s\",\"result\":\"r\"}",
+  "queue": {
+    "v": 1,
+    "epk": "BFs2iQ2svXyalrt0oe4os9LXW3LgmiDvJc-Ob9ip8DUNDhS-2NRoKjTYNTi9_1uW6JpmZuwNtXRdAvoSEAct91o",
+    "ct": "iIiIiIiIiIiIiIiI9x3VzKK4T_NXrOM4KGCXcib0fxDbplfZgYoOrKTAp5-FDenojPMZ3f_m9UrN70v_mp7lVKA8FXErYHS8OkVP2T52Q0ivsFpXiFnMlOJiEy85nNViUA"
+  },
+  "tap_seq": 1764150000001,
+  "tap_frame": {
+    "v": 1,
+    "dev": "dev-1",
+    "seq": 1764150000001,
+    "epk": "BFGnWAgziY6hsYPL1zUKQJkHjG7xweGOlwzXaDA18l59ARBSJxKwtafP8IFoVIaYSpTmgx7axG5zYPqdg0p6gaE",
+    "ct": "ZmZmZmZmZmZmZmZm9wV0dBcMr8dAMlTfYwdrRfTPLRk9UtwGfUR7o5Q7lHZtb6NnyTuw302p0TWCrh8watkNaTw9ApQU5T8"
+  },
+  "tap_plain": "{\"op\":\"done\",\"args\":{\"task_id\":\"k1\"},\"q\":1}",
+  "part_plain": "{\"text\":\"Your next call is at 3\"}",
+  "part_n": 3,
+  "part": {
+    "v": 1,
+    "ct": "d3d3d3d3d3d3d3d32omKdb31YtYSbRwnYViNmy7S_fSHdZd7ji6gjIh9_bUe0I4P5SCrdJFo4Dg-2UPIyw"
+  }
+}

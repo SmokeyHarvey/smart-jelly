@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "apps/desktop/src-tauri",
+]
+
+# Dev build speed. 847 crates in the graph, but those are cached -- what
+# costs minutes on every edit is recompiling jellysync-desktop itself (one
+# crate, ~65k lines) and then linking it.
+[profile.dev]
+# Line tables only, not full DWARF. Enough for a backtrace with file and
+# line, which is what a panic in this app actually needs, and it cuts both
+# the object size and the time spent writing debug info.
+debug = 1
+# macOS otherwise runs dsymutil to gather debug info into a .dSYM bundle on
+# every link. "unpacked" leaves it in the object files instead -- lldb and
+# backtraces still resolve, the step disappears.
+split-debuginfo = "unpacked"
+incremental = true
+
+# The build people download from the website. Symbols are stripped from the
+# shipped binary (about 60 MB of the 255 MB) and kept beside it instead:
+# line tables are packed into a .dSYM, which scripts/release-mac.sh archives
+# next to each DMG, so a crash report from a user's Mac can still be traced
+# to file and line.
+[profile.release]
+debug = "line-tables-only"
+split-debuginfo = "packed"
+strip = "symbols"
+
+# Deliberately NOT setting opt-level on dependencies. It would make the app
+# quicker to run, but it forces all 847 of them to rebuild optimised -- a
+# half-hour one-off, when the point here is shorter builds.

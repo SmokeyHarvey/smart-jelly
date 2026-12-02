@@ -1,0 +1,756 @@
+/* The flat look: a plain, familiar chat-app layout, with no grid, no loud
+   colours and no gradient across the page.
+
+   Loaded last. Everything here is keyed on `data-look="flat"` on <html>,
+   which App sets unless the reader chose "Classic" in Settings › General;
+   with the attribute gone, techy.css is the look again, so
+   the old UI stays a switch away.
+
+   The rules: a white ground, a pale blue sidebar and white cards with a
+   hairline, no shadows to speak of, no background image, no glow. One
+   action colour, sky #346FEE, for the primary action of a screen (send,
+   Write, Mark done, Rewrite now, Write a post), switches that are on and
+   the Open Loops count. Every action that was black became the action
+   colour; the action colour was the orange #D1440F until 2026-11-03: sky
+   in its place and the light-water sidebar. The app keeps the system font
+   for every title, never a serif. Agents are the pale shaded mark in a
+   solid tile of their own colour. */
+
+:root[data-look="flat"] .signature-shell {
+  /* The one calm tone sits in the
+     sidebar; the workspace is white with white cards and hairlines. Since
+     2026-11-03 that tone is light water. */
+  --cg-page: #ffffff;
+  --cg-side: #e9eefb;
+  --cg-side-active: #f7f9ff;
+  /* The sidebar's own ink, lines and cards: navy ink on light water. */
+  --cg-side-hover: #f7f9ff;
+  --cg-side-ink: #0a1449;
+  --cg-side-ink-2: #3a4a86;
+  --cg-side-on-ink: #ffffff;
+  --cg-side-line: #d5ddf3;
+  --cg-side-card: #ffffff;
+  --cg-side-picked: #ffffff;
+  --cg-side-picked-ring: 0 0 0 1px #d5ddf3;
+  /* A switch that is on takes the action colour, light or dark; sky, it was orange. */
+  --cg-switch-on: #346fee;
+  --cg-hover: #efeff1;
+  --cg-selected: #efeff1;
+  --cg-raised: #f0f0f1;
+  --cg-line: #e3e3e6;
+  --cg-line-strong: #dcdce0;
+  --cg-text: #0d0d0d;
+  --cg-text-2: #6e6e6e;
+  --cg-text-3: #8e8e8e;
+  /* The action colour: sky #346FEE replaced the
+     orange #D1440F. It is the nearest shade of the chosen #3E7BFA that
+     holds white text at 4.5:1. `ember` is the old name, kept. */
+  --cg-action: #346fee;
+  --cg-on-action: #ffffff;
+  --cg-live: #2e7d4f;
+  --cg-card: #ffffff;
+  --cg-ember: #346fee;
+  --cg-ember-hover: #2b66e0;
+  --cg-ember-shadow: none;
+  --cg-wait: #b8860b;
+  --cg-overdue: #b3261e;
+  --cg-shadow: 0 0 0 1px var(--cg-line), 0 2px 12px rgba(0, 0, 0, 0.06);
+  --cg-shadow-sm: 0 0 0 1px var(--cg-line);
+  --cg-shadow-card: 0 0 0 1px var(--cg-line);
+  --cg-glow: none;
+  --cg-side-glow: none;
+  --cg-glass: #ffffff;
+  --cg-glass-line: var(--cg-line);
+  --cg-glass-active: var(--cg-hover);
+  --cg-glass-row: transparent;
+  --cg-selected-shadow: none;
+  --cg-label: #6e6e6e;
+  --cg-label-weight: 700;
+  --cg-chip-bg: #ffffff;
+  --cg-chip-line: var(--cg-line);
+  --cg-chip-ink: var(--cg-text-2);
+  --cg-you-bg: #ffffff;
+  --cg-you-shadow: 0 0 0 1px var(--cg-line);
+  --cg-picked: #f0f0f1;
+  --cg-steps: var(--cg-line-strong);
+  --cg-bg-image: none;
+  --cg-bg-size: auto;
+  --cg-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --jelly-muted: #6e6e6e;
+  --muted: #6e6e6e;
+  --accent-hover: var(--cg-ember-hover);
+  --accent-soft: rgba(52, 111, 238, 0.08);
+  --warning: #9a6b1e;
+  --series-1: #0d0d0d;
+  background-image: none;
+}
+
+/* The dark theme with the same rules. Neutral greys, no
+   tint washes, the action colour and the agent tiles unchanged. The sidebar is a faint cool grey, never a dark blue. */
+:root[data-look="flat"][data-theme="dark"] .signature-shell {
+  --cg-page: #212121;
+  --cg-side: #1c1f27;
+  --cg-side-active: #2a2e38;
+  --cg-side-hover: #252933;
+  --cg-side-ink: #ececec;
+  --cg-side-ink-2: #a6acba;
+  --cg-side-on-ink: #1c1f27;
+  --cg-side-line: #2c303a;
+  --cg-side-card: #252933;
+  --cg-side-picked: #2a2e38;
+  --cg-side-picked-ring: none;
+  --cg-switch-on: #346fee;
+  --cg-hover: #2f2f2f;
+  --cg-selected: #2f2f2f;
+  --cg-raised: #2a2a2a;
+  --cg-line: #343434;
+  --cg-line-strong: #3f3f3f;
+  --cg-text: #ececec;
+  --cg-text-2: #9b9b9b;
+  --cg-text-3: #8a8a8a;
+  --cg-action: #346fee;
+  --cg-on-action: #ffffff;
+  --cg-live: #5fbf86;
+  --cg-card: #2a2a2a;
+  --cg-ember: #346fee;
+  --cg-ember-hover: #2b66e0;
+  --cg-wait: #e0a43a;
+  --cg-overdue: #ff8a73;
+  --cg-shadow: 0 0 0 1px var(--cg-line), 0 2px 12px rgba(0, 0, 0, 0.35);
+  --cg-shadow-sm: 0 0 0 1px var(--cg-line);
+  --cg-shadow-card: 0 0 0 1px var(--cg-line);
+  --cg-glass: #171717;
+  --cg-glass-active: var(--cg-hover);
+  --cg-label: #9b9b9b;
+  --cg-chip-bg: #2a2a2a;
+  --cg-chip-ink: var(--cg-text-2);
+  --cg-you-bg: #2a2a2a;
+  --cg-picked: #2f2f2f;
+  --cg-steps: var(--cg-line-strong);
+  --cg-bg-image: none;
+  --jelly-muted: #9b9b9b;
+  --muted: #9b9b9b;
+  --accent-hover: #2b66e0;
+  --accent-soft: rgba(52, 111, 238, 0.16);
+  --warning: #e3c27a;
+  --series-1: #ececec;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-look="flat"]:not([data-theme="light"]) .signature-shell {
+    --cg-page: #212121;
+    --cg-side: #1c1f27;
+    --cg-side-active: #2a2e38;
+    --cg-side-hover: #252933;
+    --cg-side-ink: #ececec;
+    --cg-side-ink-2: #a6acba;
+    --cg-side-on-ink: #1c1f27;
+    --cg-side-line: #2c303a;
+    --cg-side-card: #252933;
+    --cg-side-picked: #2a2e38;
+    --cg-side-picked-ring: none;
+    --cg-switch-on: #346fee;
+    --cg-hover: #2f2f2f;
+    --cg-selected: #2f2f2f;
+    --cg-raised: #2a2a2a;
+    --cg-line: #343434;
+    --cg-line-strong: #3f3f3f;
+    --cg-text: #ececec;
+    --cg-text-2: #9b9b9b;
+    --cg-text-3: #8a8a8a;
+    --cg-action: #346fee;
+    --cg-on-action: #ffffff;
+    --cg-live: #5fbf86;
+    --cg-card: #2a2a2a;
+    --cg-ember: #346fee;
+    --cg-ember-hover: #2b66e0;
+    --cg-wait: #e0a43a;
+    --cg-overdue: #ff8a73;
+    --cg-shadow: 0 0 0 1px var(--cg-line), 0 2px 12px rgba(0, 0, 0, 0.35);
+    --cg-shadow-sm: 0 0 0 1px var(--cg-line);
+    --cg-shadow-card: 0 0 0 1px var(--cg-line);
+    --cg-glass: #171717;
+    --cg-glass-active: var(--cg-hover);
+    --cg-label: #9b9b9b;
+    --cg-chip-bg: #2a2a2a;
+    --cg-chip-ink: var(--cg-text-2);
+    --cg-you-bg: #2a2a2a;
+    --cg-picked: #2f2f2f;
+    --cg-steps: var(--cg-line-strong);
+    --cg-bg-image: none;
+    --jelly-muted: #9b9b9b;
+    --muted: #9b9b9b;
+    --accent-hover: #2b66e0;
+    --accent-soft: rgba(52, 111, 238, 0.16);
+    --warning: #e3c27a;
+    --series-1: #ececec;
+  }
+}
+
+/* The shell: a flat ground, the sidebar white with a hairline, section
+   labels in the system face (mono was the techy look's). */
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar { background: var(--cg-side); border-right: 1px solid var(--cg-line); }
+:root[data-look="flat"] .signature-shell .content,
+:root[data-look="flat"] .signature-shell .cg-home,
+:root[data-look="flat"] .signature-shell .titlebar { background: var(--cg-page); }
+:root[data-look="flat"] .signature-shell .cg-section-label,
+:root[data-look="flat"] .signature-shell .cg-nav-hint,
+:root[data-look="flat"] .signature-shell .cg-env { font-family: inherit; }
+:root[data-look="flat"] .signature-shell .cg-section-label { font-size: 11px; letter-spacing: 0.08em; }
+:root[data-look="flat"] .signature-shell .cg-nav-item { min-height: 36px; border-radius: 9px; font-size: 15px; }
+:root[data-look="flat"] .signature-shell .cg-nav-item.is-active { background: var(--cg-hover); box-shadow: none; font-weight: 500; }
+/* Sidebar counts (Open Loops, Meetings) are alerts, not actions: red, so a
+   number never reads like the sky buttons. White on #d92d20 is 4.8:1. */
+:root[data-look="flat"] .signature-shell .cg-nav-badge,
+:root[data-look="flat"] .signature-shell .cg-nav-item.is-active .cg-nav-badge { font-family: inherit; background: #d92d20; color: #fff; }
+:root[data-look="flat"] .signature-shell .acct-row { background: var(--cg-card); box-shadow: 0 0 0 1px var(--cg-line); border-radius: 12px; }
+:root[data-look="flat"] .signature-shell .acct-row:hover,
+:root[data-look="flat"] .signature-shell .acct-row.is-open { background: var(--cg-hover); }
+:root[data-look="flat"] .signature-shell .cg-talk,
+:root[data-look="flat"] .signature-shell .theme-seg { background: var(--cg-card); border-color: var(--cg-line); }
+
+/* Inside the tinted sidebar, the chosen row and hovers go lighter, not
+   darker; the account card stays white. */
+:root[data-look="flat"] .signature-shell .cg-nav-item:hover,
+:root[data-look="flat"] .signature-shell .cg-nav-item.is-active,
+:root[data-look="flat"] .signature-shell .ag-row:hover,
+:root[data-look="flat"] .signature-shell .ag-row.is-active,
+:root[data-look="flat"] .signature-shell .ag-connect-row:hover { background: var(--cg-side-active); }
+:root[data-look="flat"] .signature-shell .cg-env { background: transparent; }
+
+/* Agents in the sidebar: the pale mark in a solid tile,
+   and the status line in the system face. */
+:root[data-look="flat"] .signature-shell .ag-row { height: 44px; border-radius: 9px; }
+:root[data-look="flat"] .signature-shell .ag-row.is-active { background: var(--cg-hover); box-shadow: none; }
+:root[data-look="flat"] .signature-shell .ag-row-line { font-family: inherit; font-size: 11.5px; }
+:root[data-look="flat"] .ag-jelly { background: var(--jelly-tile, #4a5568); border-radius: 26%; }
+:root[data-look="flat"] .ag-jelly img { filter: none !important; }
+:root[data-look="flat"] .ag-jelly.is-glow { box-shadow: none; }
+:root[data-look="flat"] .ag-jelly.is-ring { animation: none; box-shadow: 0 0 0 2px var(--cg-wait); }
+:root[data-look="flat"] .ag-busy-jelly { filter: none !important; }
+
+/* Tabs that were an underline become a row of pills, the chosen one
+   white with a hairline. */
+:root[data-look="flat"] .signature-shell .lp-tabs,
+:root[data-look="flat"] .signature-shell .signature-tabs { border-bottom: 0; gap: 4px; }
+:root[data-look="flat"] .signature-shell .lp-tabs button,
+:root[data-look="flat"] .signature-shell .signature-tabs button { height: 34px; padding: 0 14px; margin-bottom: 0; border: 1px solid transparent; border-radius: 17px; font-size: 14.5px; color: var(--cg-text-2); }
+:root[data-look="flat"] .signature-shell .lp-tabs button.active,
+:root[data-look="flat"] .signature-shell .lp-tabs button.is-active,
+:root[data-look="flat"] .signature-shell .signature-tabs button.active { background: var(--cg-card); border-color: var(--cg-line); color: var(--cg-text); font-weight: 600; }
+:root[data-look="flat"] .signature-shell .mv-tabs { padding: 0; background: transparent; gap: 4px; }
+:root[data-look="flat"] .signature-shell .mv-tabs button { border: 1px solid transparent; font-size: 14.5px; }
+:root[data-look="flat"] .signature-shell .mv-tabs button.active { border-color: var(--cg-line); box-shadow: none; }
+:root[data-look="flat"] .signature-shell .st-seg { border-color: var(--cg-line); background: var(--cg-card); }
+:root[data-look="flat"] .signature-shell .st-seg button.is-on { background: var(--cg-hover); color: var(--cg-text); }
+:root[data-look="flat"] .signature-shell .segmented button.active { background: var(--cg-hover); color: var(--cg-text); }
+
+/* Cards: white, one hairline, flat. The shadows are already hairlines by
+   token; these are the few that drew their own. */
+:root[data-look="flat"] .signature-shell .cg-suggest { background: var(--cg-card); border-color: var(--cg-line); }
+:root[data-look="flat"] .signature-shell .cg-composer { background: var(--cg-card); box-shadow: 0 0 0 1px var(--cg-line), 0 2px 12px rgba(0, 0, 0, 0.05); }
+:root[data-look="flat"] .signature-shell .cg-chip { background: var(--cg-card); border-color: var(--cg-line); }
+/* The question in a soft filled bubble, no outline. */
+:root[data-look="flat"] .signature-shell .cg-user { background: var(--cg-raised); box-shadow: none; border-radius: 20px; }
+:root[data-look="flat"] .signature-shell .lp-card .lp-row:hover { background: var(--cg-hover); }
+:root[data-look="flat"] .signature-shell .mv-person:hover { box-shadow: 0 0 0 1px var(--cg-line-strong); }
+:root[data-look="flat"] .signature-shell .episode-row.is-open { background: var(--cg-hover); }
+/* The bar beside a stretch is ink, the kind is the word. */
+:root[data-look="flat"] .signature-shell .episode-tone { background: var(--cg-text) !important; width: 2px; }
+
+/* The Meetings list sits on the grey ground and the chosen
+   call lifts as a white card; the notes are the one white sheet. The
+   same for Notepad. */
+:root[data-look="flat"] .signature-shell .mt-page .mt-list { border-right: 1px solid var(--cg-line); }
+:root[data-look="flat"] .signature-shell .mt-item { border-radius: 10px; }
+:root[data-look="flat"] .signature-shell .mt-item.is-active { background: var(--cg-hover); box-shadow: none; }
+:root[data-look="flat"] .signature-shell .mg-pill { box-shadow: 0 0 0 1px var(--cg-line); }
+:root[data-look="flat"] .signature-shell .mg-pill.is-on { background: var(--cg-hover); }
+:root[data-look="flat"] .signature-shell .mg-more { background: var(--cg-card); border-color: var(--cg-line); }
+:root[data-look="flat"] .signature-shell .pl-item.is-open,
+:root[data-look="flat"] .signature-shell .hl-meeting.is-open { background: var(--cg-hover); box-shadow: none; border-radius: 10px; }
+
+/* Buttons: the primary of a screen is orange, the rest white with a
+   hairline. Black buttons are gone. */
+:root[data-look="flat"] .signature-shell .cg-small-btn,
+:root[data-look="flat"] .signature-shell .st-button,
+:root[data-look="flat"] .signature-shell .wp-btn,
+:root[data-look="flat"] .signature-shell .ok-btn,
+:root[data-look="flat"] .signature-shell .mg-quick,
+:root[data-look="flat"] .signature-shell .task-pane-btn { background: var(--cg-card); border-color: var(--cg-line); }
+:root[data-look="flat"] .signature-shell .cg-small-btn.is-primary,
+:root[data-look="flat"] .signature-shell .st-button.is-dark,
+:root[data-look="flat"] .signature-shell .task-pane-btn.primary,
+:root[data-look="flat"] .signature-shell .ag-form-open,
+:root[data-look="flat"] .signature-shell .wp-btn.is-primary,
+:root[data-look="flat"] .signature-shell .ok-btn.is-primary,
+:root[data-look="flat"] .signature-shell .wp-sheet-tabs button.is-selected { background: var(--cg-ember); border-color: var(--cg-ember); color: #fff; }
+:root[data-look="flat"] .signature-shell .cg-small-btn.is-primary:hover,
+:root[data-look="flat"] .signature-shell .st-button.is-dark:hover:not(:disabled),
+:root[data-look="flat"] .signature-shell .task-pane-btn.primary:hover,
+:root[data-look="flat"] .signature-shell .wp-btn.is-primary:hover,
+:root[data-look="flat"] .signature-shell .ok-btn.is-primary:hover,
+:root[data-look="flat"] .signature-shell .ag-form-open:hover { background: var(--cg-ember-hover); border-color: var(--cg-ember-hover); }
+:root[data-look="flat"] .signature-shell .task-pane-btn:hover { border-color: var(--cg-line-strong); }
+:root[data-look="flat"] .signature-shell .plan-bar-fill,
+:root[data-look="flat"] .signature-shell .use-bar-fill { background: var(--cg-text); }
+
+/* The agent chat: status chip and steps in the system face,
+   the report and the person's message as white cards. */
+:root[data-look="flat"] .signature-shell .ag-status { font-family: inherit; letter-spacing: 0.06em; font-weight: 700; font-size: 10.5px; border-radius: 12px; }
+:root[data-look="flat"] .signature-shell .ag-steps summary,
+:root[data-look="flat"] .signature-shell .ag-step time,
+:root[data-look="flat"] .signature-shell .ag-group-head time,
+:root[data-look="flat"] .signature-shell .ag-result-site,
+:root[data-look="flat"] .signature-shell .ag-result-row span:first-child,
+:root[data-look="flat"] .signature-shell .ag-sec-title,
+:root[data-look="flat"] .signature-shell .ag-q-letter,
+:root[data-look="flat"] .signature-shell .ag-q-who,
+:root[data-look="flat"] .signature-shell .ag-routine-sub,
+:root[data-look="flat"] .signature-shell .ag-connect-host { font-family: inherit; }
+:root[data-look="flat"] .signature-shell .ag-steps summary { color: var(--cg-text-2); font-weight: 700; letter-spacing: 0.08em; }
+:root[data-look="flat"] .signature-shell .ag-step time { font-family: var(--cg-mono); }
+:root[data-look="flat"] .signature-shell .ag-result-tick { background: var(--cg-live); }
+:root[data-look="flat"] .signature-shell .ag-mark.is-now::before { background: var(--cg-live); }
+
+
+/* Avatars for the person stay ink, not the action colour; the portrait's
+   WHO / WORK / NOW / STYLE read as text on the sheet. */
+:root[data-look="flat"] .signature-shell .acct-avatar,
+:root[data-look="flat"] .signature-shell .acct-avatar.is-lg,
+:root[data-look="flat"] .signature-shell .acct-menu .acct-avatar.is-lg,
+:root[data-look="flat"] .signature-shell .mv-avatar.is-dark { background: var(--cg-text); color: var(--cg-page); }
+:root[data-look="flat"] .signature-shell .mv-part { background: transparent; padding: 0; }
+
+/* The notes are the one white sheet on the grey ground. The
+   scroll box keeps its padding; the sheet is the document itself. */
+:root[data-look="flat"] .signature-shell .mg-scroll { padding: 20px 24px 150px; }
+:root[data-look="flat"] .signature-shell .mg-doc { max-width: none; background: var(--cg-card); box-shadow: 0 0 0 1px var(--cg-line); border-radius: 16px; padding: 28px 36px 32px; box-sizing: border-box; }
+/* The home mark without its halo. */
+:root[data-look="flat"] .signature-shell .cg-home-mark { box-shadow: none; filter: none; }
+
+/* Tastes: two tidy columns of
+   white rows, the name then the summary in one line that trims, × at the
+   end. The pills were tall, uneven and wrapped. */
+:root[data-look="flat"] .signature-shell .mv-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+:root[data-look="flat"] .signature-shell .mv-chip { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 10px 0 14px; border-radius: 12px; min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; box-shadow: 0 0 0 1px var(--cg-line); }
+:root[data-look="flat"] .signature-shell .mv-chip > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 400; color: var(--cg-text-2); }
+:root[data-look="flat"] .signature-shell .mv-chip-x { flex: none; }
+/* Editing in place: the part being edited
+   is tinted, and a taste being edited opens to the row's full width. */
+:root[data-look="flat"] .signature-shell .mv-part.is-editing { background: color-mix(in srgb, var(--cg-action) 7%, var(--cg-card)); padding: 14px 16px; margin: -14px -16px; border-radius: 14px; }
+:root[data-look="flat"] .signature-shell .mv-chip.is-editing { display: block; height: auto; padding: 14px 16px; white-space: normal; font-weight: 400; }
+:root[data-look="flat"] .signature-shell .mv-chip .mv-edit-link { font-weight: 500; }
+/* Notepad: the note's sheet is as tall as the note. */
+:root[data-look="flat"] .signature-shell .pad-doc { min-height: 0; }
+
+/* Fixed 2026-10-22: the old underline still ran under the
+   pill tabs on Open Loops and Notepad; "Export all notes" wrapped to three
+   lines beside its status in the narrow list column. */
+:root[data-look="flat"] .signature-shell .lp-head,
+:root[data-look="flat"] .signature-shell .pad-tabbar { border-bottom: 0; }
+:root[data-look="flat"] .signature-shell .mt-tools { flex-direction: column; align-items: flex-start; gap: 4px; }
+:root[data-look="flat"] .signature-shell .mt-tools .cg-link { white-space: nowrap; }
+
+/* ---- The sky look (2026-11-03) ----
+   The sidebar (main and
+   Settings) is light water with navy ink, dark is a faint cool grey (no
+   dark blue anywhere); native controls take the action colour, which is
+   sky where it was orange. Titles, the Home greeting and the Settings heading keep the system font. */
+
+/* Radios and ticks that hard-coded the orange follow the action colour. */
+:root[data-look="flat"] .signature-shell .set-radio,
+:root[data-look="flat"] .signature-shell .mg-loop input,
+:root[data-look="flat"] .signature-shell .dream-set-row.is-radio input { accent-color: var(--cg-switch-on); }
+
+/* The sidebars read their ink, lines and cards from the --cg-side-* tokens,
+   so the same rules serve light, dark and the system theme. */
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar,
+:root[data-look="flat"] .signature-shell .sp-nav {
+  --cg-text: var(--cg-side-ink);
+  --cg-text-2: var(--cg-side-ink-2);
+  --cg-text-3: var(--cg-side-ink-2);
+  --cg-label: var(--cg-side-ink-2);
+  --cg-hover: var(--cg-side-hover);
+  --cg-line: var(--cg-side-line);
+  --cg-card: var(--cg-side-card);
+  --text-primary: var(--cg-side-ink);
+  --jelly-muted: var(--cg-side-ink-2);
+  background: var(--cg-side);
+  border-right-color: var(--cg-side-line);
+  color: var(--cg-side-ink);
+}
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .cg-nav-item,
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .cg-brand-name,
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .ag-row-name,
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .cg-nav-item.is-active svg { color: var(--cg-side-ink); }
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .cg-nav-item svg,
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .ag-connect-row,
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .ag-section-add,
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .cg-chat-more { color: var(--cg-side-ink-2); }
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .cg-nav-item:hover,
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .ag-row:hover,
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .ag-connect-row:hover,
+:root[data-look="flat"] .signature-shell .sp-nav .sp-item:hover { background: var(--cg-side-hover); }
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .cg-nav-item.is-active,
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .ag-row.is-active { background: var(--cg-side-active); }
+:root[data-look="flat"] .signature-shell .sp-nav .sp-item.is-active { background: var(--cg-side-picked); box-shadow: var(--cg-side-picked-ring); }
+/* The account row is a card; the Settings search stays a field. */
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .acct-row { background: var(--cg-side-card); box-shadow: 0 0 0 1px var(--cg-side-line); }
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .acct-row:hover,
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .acct-row.is-open { background: var(--cg-side-active); }
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .acct-row .acct-avatar { background: var(--cg-side-ink); color: var(--cg-side-on-ink); }
+:root[data-look="flat"] .signature-shell .sp-nav input { background: var(--cg-side-card); }
+
+/* Menus opened from the sidebar are workspace surfaces again, not the
+   sidebar's ink. */
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .acct-menu,
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .cg-chat-menu,
+:root[data-look="flat"] .signature-shell .sidebar.cg-sidebar .ag-menu {
+  --text-primary: #0d0d0d; --jelly-muted: #6e6e6e; --cg-text: #0d0d0d; --cg-text-2: #6e6e6e; --cg-text-3: #8e8e8e; --cg-hover: #efeff1; --cg-line: #e3e3e6; --cg-card: #ffffff; color: #0d0d0d;
+}
+:root[data-look="flat"][data-theme="dark"] .signature-shell .sidebar.cg-sidebar .acct-menu,
+:root[data-look="flat"][data-theme="dark"] .signature-shell .sidebar.cg-sidebar .cg-chat-menu,
+:root[data-look="flat"][data-theme="dark"] .signature-shell .sidebar.cg-sidebar .ag-menu {
+  --text-primary: #ececec; --jelly-muted: #9b9b9b; --cg-text: #ececec; --cg-text-2: #9b9b9b; --cg-text-3: #8a8a8a; --cg-hover: #2f2f2f; --cg-line: #343434; --cg-card: #2a2a2a; color: #ececec;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-look="flat"]:not([data-theme="light"]) .signature-shell .sidebar.cg-sidebar .acct-menu,
+  :root[data-look="flat"]:not([data-theme="light"]) .signature-shell .sidebar.cg-sidebar .cg-chat-menu,
+  :root[data-look="flat"]:not([data-theme="light"]) .signature-shell .sidebar.cg-sidebar .ag-menu {
+    --text-primary: #ececec; --jelly-muted: #9b9b9b; --cg-text: #ececec; --cg-text-2: #9b9b9b; --cg-text-3: #8a8a8a; --cg-hover: #2f2f2f; --cg-line: #343434; --cg-card: #2a2a2a; color: #ececec;
+  }
+}
+
+/* Shared rules that named the orange outright, in the action colour for
+   this look; Classic keeps them as they were. */
+:root[data-look="flat"] .rc-save { background: var(--cg-action, #346fee); box-shadow: 0 2px 8px rgba(52, 111, 238, 0.28); }
+:root[data-look="flat"] .rc-save:hover { background: var(--cg-ember-hover, #2b66e0); }
+:root[data-look="flat"] .dh-tag.is-new { background: rgba(52, 111, 238, 0.1); color: #2b66e0; }
+:root[data-look="flat"][data-theme="dark"] .dh-tag.is-new { background: rgba(52, 111, 238, 0.2); color: #8fb0f6; }
+@media (prefers-color-scheme: dark) {
+  :root[data-look="flat"]:not([data-theme="light"]) .dh-tag.is-new { background: rgba(52, 111, 238, 0.2); color: #8fb0f6; }
+}
+/* Dream: the orb, the steps done and the spinner were orange tints. */
+:root[data-look="flat"] .dream-orb:not(.is-quiet) { background: radial-gradient(circle at 32% 28%, rgba(52, 111, 238, 0.22), rgba(52, 111, 238, 0.07) 70%); box-shadow: 0 0 0 1px rgba(52, 111, 238, 0.18); }
+:root[data-look="flat"] .dream-orb.is-live { animation-name: flat-dream-breathe; }
+@keyframes flat-dream-breathe { 0%, 100% { box-shadow: 0 0 0 1px rgba(52, 111, 238, 0.2), 0 0 0 0 rgba(52, 111, 238, 0.16); } 50% { box-shadow: 0 0 0 1px rgba(52, 111, 238, 0.3), 0 0 0 12px rgba(52, 111, 238, 0); } }
+:root[data-look="flat"] .dream-step.is-done:not(:last-child)::before { background: rgba(52, 111, 238, 0.45); }
+:root[data-look="flat"] .dream-step.is-done .dream-step-mark { background: rgba(52, 111, 238, 0.16); }
+:root[data-look="flat"] .dream-step.is-now .dream-step-mark { border-color: rgba(52, 111, 238, 0.35); }
+:root[data-look="flat"] .dream-spin { border-color: rgba(52, 111, 238, 0.25); border-top-color: var(--cg-ember, #346fee); }
+/* Onboarding draws outside the shell: switches that are on and its one
+   coloured button. */
+:root[data-look="flat"] .ob-switch.is-on,
+:root[data-look="flat"] .ob-toggle.is-on { background: #346fee; }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-primary.is-ember { background: #346fee; box-shadow: 0 10px 24px rgba(52, 111, 238, 0.26); }
+/* Warm touches that were left, sky too: onboarding's ticks and the "stays on your Mac" mark,
+   the tour pointer's glow, and the "fixed" dot in Your words. */
+:root[data-look="flat"] .ob-keychoice-list svg,
+:root[data-look="flat"] .ob-key-ok,
+:root[data-look="flat"] .ob-byok-note svg { color: #346fee; }
+:root[data-look="flat"] .ob-byok-note { background: rgba(52, 111, 238, 0.1); }
+:root[data-look="flat"] .ob-tile.is-stays .ob-tile-icon { background: rgba(52, 111, 238, 0.12); color: #346fee; }
+:root[data-look="flat"] .tour-pointer { filter: drop-shadow(0 6px 14px rgba(52, 111, 238, 0.25)); }
+:root[data-look="flat"] .settings-page .yw-dot.is-fixed { background: var(--cg-action, #346fee); }
+
+/* ---- Onboarding on the flat look ----
+   It had its own warm palette: a peach gradient, a cream frame, warm ink,
+   a black primary and coral marks. Now it is the app's own look: a white
+   ground and a white frame with a hairline, ink text, sky primaries and
+   sky for what is chosen, and the app's neutral dark in Dark Mode (it was
+   held light). Of the category tints, coral is sky, cream and blue are
+   grey (blue sat too close to sky), lilac stays. Status reds, ambers and
+   the green "Allowed" stay. Layout, sizes and copy are untouched. */
+:root[data-look="flat"] .ob-shell {
+  color-scheme: light;
+  --ob-ink: #0d0d0d;
+  --ob-ink-2: #5f5f64;
+  --ob-muted: #6e6e6e;
+  --ob-ground: #ffffff;
+  --ob-card: #ffffff;
+  --ob-raised: #f0f0f1;
+  --ob-hair: #e3e3e6;
+  --ob-hair-strong: #dcdce0;
+  --ob-frame-shadow: 0 30px 80px rgba(0, 0, 0, 0.08);
+  --ob-coral-tint: rgba(52, 111, 238, 0.1);
+  --ob-coral-ink: #2b66e0;
+  --ob-blue-tint: #f0f0f1;
+  --ob-blue-ink: #5f5f64;
+  --ob-cream-tint: #f0f0f1;
+  --ob-cream-ink: #5f5f64;
+  --text-primary: #0d0d0d; --text-secondary: #5f5f64; --muted: #6e6e6e;
+  --jelly-ink: #0d0d0d; --jelly-muted: #6e6e6e; --jelly-panel: #ffffff;
+  --jelly-paper: #ffffff; --jelly-side: #f0f0f1; --jelly-line: #e3e3e6;
+  --page-plane: #ffffff; --surface-1: #ffffff; --surface-2: #f0f0f1;
+  --border: #e3e3e6; --gridline: #e3e3e6; --baseline: #e3e3e6;
+  --accent: #346fee; --accent-hover: #2b66e0; --accent-soft: rgba(52, 111, 238, 0.1); --accent-text: #2b66e0;
+  --cg-switch-on: #346fee;
+}
+:root[data-look="flat"][data-theme="dark"] .ob-shell {
+  color-scheme: dark;
+  --ob-ink: #ececec;
+  --ob-ink-2: #9b9b9b;
+  --ob-muted: #9b9b9b;
+  --ob-ground: #212121;
+  --ob-card: #2a2a2a;
+  --ob-raised: #2f2f2f;
+  --ob-hair: #343434;
+  --ob-hair-strong: #3f3f3f;
+  --ob-frame-shadow: 0 30px 80px rgba(0, 0, 0, 0.35);
+  --ob-coral-tint: rgba(52, 111, 238, 0.16);
+  --ob-coral-ink: #8fb0f6;
+  --ob-blue-tint: #2f2f2f;
+  --ob-blue-ink: #9b9b9b;
+  --ob-cream-tint: #2f2f2f;
+  --ob-cream-ink: #9b9b9b;
+  --text-primary: #ececec; --text-secondary: #9b9b9b; --muted: #9b9b9b;
+  --jelly-ink: #ececec; --jelly-muted: #9b9b9b; --jelly-panel: #2a2a2a;
+  --jelly-paper: #212121; --jelly-side: #2f2f2f; --jelly-line: #343434;
+  --page-plane: #212121; --surface-1: #2a2a2a; --surface-2: #2f2f2f;
+  --border: #343434; --gridline: #343434; --baseline: #343434;
+  --accent: #346fee; --accent-hover: #2b66e0; --accent-soft: rgba(52, 111, 238, 0.16); --accent-text: #8fb0f6;
+  --cg-switch-on: #346fee;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-look="flat"]:not([data-theme="light"]) .ob-shell {
+    color-scheme: dark;
+    --ob-ink: #ececec;
+    --ob-ink-2: #9b9b9b;
+    --ob-muted: #9b9b9b;
+    --ob-ground: #212121;
+    --ob-card: #2a2a2a;
+    --ob-raised: #2f2f2f;
+    --ob-hair: #343434;
+    --ob-hair-strong: #3f3f3f;
+    --ob-frame-shadow: 0 30px 80px rgba(0, 0, 0, 0.35);
+    --ob-coral-tint: rgba(52, 111, 238, 0.16);
+    --ob-coral-ink: #8fb0f6;
+    --ob-blue-tint: #2f2f2f;
+    --ob-blue-ink: #9b9b9b;
+    --ob-cream-tint: #2f2f2f;
+    --ob-cream-ink: #9b9b9b;
+    --text-primary: #ececec; --text-secondary: #9b9b9b; --muted: #9b9b9b;
+    --jelly-ink: #ececec; --jelly-muted: #9b9b9b; --jelly-panel: #2a2a2a;
+    --jelly-paper: #212121; --jelly-side: #2f2f2f; --jelly-line: #343434;
+    --page-plane: #212121; --surface-1: #2a2a2a; --surface-2: #2f2f2f;
+    --border: #343434; --gridline: #343434; --baseline: #343434;
+    --accent: #346fee; --accent-hover: #2b66e0; --accent-soft: rgba(52, 111, 238, 0.16); --accent-text: #8fb0f6;
+    --cg-switch-on: #346fee;
+  }
+}
+:root[data-look="flat"] .ob-shell,
+:root[data-look="flat"] .ob-shell.is-v2 { background: var(--ob-ground); color: var(--ob-ink); }
+:root[data-look="flat"] .ob-shell .ob-frame,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-frame,
+:root[data-look="flat"] .ob-shell.is-v2:not(.is-framed) .ob-frame { background: var(--ob-card); }
+:root[data-look="flat"] .ob-shell.is-framed .ob-frame,
+:root[data-look="flat"] .ob-shell.is-v2.is-framed .ob-frame { border-color: var(--ob-hair); box-shadow: var(--ob-frame-shadow); }
+:root[data-look="flat"] .ob-frame.is-dark { background: #0e0f10; }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-progress .ob-back,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-count,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-legal,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-optional,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-inline.is-quiet .ob-inline-label,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-foot-note,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-facts,
+:root[data-look="flat"] .ob-shell.is-v2 .rc-label.is-or { color: var(--ob-muted); }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-progress .ob-back:hover { color: var(--ob-ink); }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-segs i { background: var(--ob-hair); }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-segs i.is-on { background: var(--ob-ink); }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-sub,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-quiet,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-legal a,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-foot-need,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-gapp span { color: var(--ob-ink-2); }
+/* Primary buttons are the sky action, white text; off is a quiet grey. */
+:root[data-look="flat"] .ob-shell .ob-primary,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-primary { background: #346fee; color: #ffffff; }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-primary { box-shadow: 0 10px 24px rgba(52, 111, 238, 0.22); }
+:root[data-look="flat"] .ob-shell .ob-primary:hover:not(:disabled),
+:root[data-look="flat"] .ob-shell.is-v2 .ob-primary:hover:not(:disabled) { background: #2b66e0; opacity: 1; }
+:root[data-look="flat"] .ob-shell .ob-primary:disabled,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-primary:disabled { background: var(--ob-raised); color: var(--ob-ink-2); box-shadow: none; }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-foot-right .ob-quiet { border-color: var(--ob-hair-strong); background: var(--ob-card); color: var(--ob-ink); }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-foot-right .ob-quiet:hover { background: var(--ob-raised); }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-google { border-color: var(--ob-hair-strong); background: var(--ob-card); color: var(--ob-ink); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.06); }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-field input,
+:root[data-look="flat"] .ob-shell.is-v2 .ob-gapp { border-color: var(--ob-hair); background: var(--ob-card); }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-gapp-mark { background: var(--ob-raised); }
+:root[data-look="flat"] .ob-shell.is-v2 input,
+:root[data-look="flat"] .ob-shell.is-v2 textarea,
+:root[data-look="flat"] .ob-shell.is-v2 select { color: var(--ob-ink); caret-color: var(--ob-ink); -webkit-text-fill-color: var(--ob-ink); }
+:root[data-look="flat"] .ob-shell.is-v2 input::placeholder,
+:root[data-look="flat"] .ob-shell.is-v2 textarea::placeholder { color: var(--ob-muted); -webkit-text-fill-color: var(--ob-muted); }
+:root[data-look="flat"] .ob-shell .ob-required { color: var(--ob-coral-ink); }
+/* A chip that is chosen: a sky tint with a sky edge, ink text. */
+:root[data-look="flat"] .ob-shell.is-v2 .ob-chip { border-color: var(--ob-hair-strong); background: var(--ob-card); color: var(--ob-ink); }
+:root[data-look="flat"] .ob-shell.is-v2 .ob-chip.is-on { background: var(--ob-coral-tint); border-color: #346fee; color: var(--ob-ink); }
+/* What Jelly may read: the master switch is a card that turns sky when on;
+   the chooser's tiles, notes and buttons in the same neutrals. */
+:root[data-look="flat"] .ob-shell .rc-all { background: var(--ob-card); color: var(--ob-ink); box-shadow: inset 0 0 0 1px var(--ob-hair-strong); }
+:root[data-look="flat"] .ob-shell .rc-all.is-on { background: var(--ob-coral-tint); box-shadow: inset 0 0 0 1px #346fee; }
+:root[data-look="flat"] .ob-shell .rc-all-text span { color: var(--ob-ink-2); }
+:root[data-look="flat"] .ob-shell .rc-all .rc-switch,
+:root[data-look="flat"] .ob-shell .rc-switch { background: var(--ob-hair-strong); }
+:root[data-look="flat"] .ob-shell .rc-all .rc-switch.is-on,
+:root[data-look="flat"] .ob-shell .rc-switch.is-on { background: #346fee; }
+:root[data-look="flat"] .ob-shell .rc-label,
+:root[data-look="flat"] .ob-shell .rc-add-btn,
+:root[data-look="flat"] .ob-shell .rc-btn.is-quiet,
+:root[data-look="flat"] .ob-shell .rc-never,
+:root[data-look="flat"] .ob-shell .rc-facts div { color: var(--ob-ink-2); }
+:root[data-look="flat"] .ob-shell .rc-tile { background: var(--ob-card); border-color: var(--ob-hair); }
+:root[data-look="flat"] .ob-shell .rc-tile-name,
+:root[data-look="flat"] .ob-shell .rc-facts b { color: var(--ob-ink); }
+:root[data-look="flat"] .ob-shell .rc-tile-sub { color: var(--ob-muted); }
+:root[data-look="flat"] .ob-shell .rc-used { background: var(--ob-raised); color: var(--ob-ink-2); }
+:root[data-look="flat"] .ob-shell .rc-add-btn { border-color: var(--ob-hair-strong); }
+:root[data-look="flat"] .ob-shell .rc-add-btn:hover { color: var(--ob-ink); border-color: var(--ob-muted); }
+:root[data-look="flat"] .ob-shell .rc-add-form input { border-color: var(--ob-hair); background: var(--ob-card); color: var(--ob-ink); }
+:root[data-look="flat"] .ob-shell .rc-add-form input:focus { border-color: var(--ob-muted); }
+:root[data-look="flat"] .ob-shell .rc-btn { background: #346fee; color: #ffffff; }
+:root[data-look="flat"] .ob-shell .rc-never { background: var(--ob-raised); }
+:root[data-look="flat"] .ob-shell .rc-never span { background: var(--ob-ink); color: var(--ob-ground); }
+:root[data-look="flat"] .ob-shell .rc-facts div { border-color: var(--ob-hair); }
+:root[data-look="flat"] .ob-shell .rc-switch:focus-visible,
+:root[data-look="flat"] .ob-shell .rc-add-btn:focus-visible,
+:root[data-look="flat"] .ob-shell .rc-btn:focus-visible { outline-color: var(--ob-muted); }
+
+/* The allowance sheet: it was drawn
+   outside the shell, so its button's colours were undefined and "See
+   plans" was white on white. It now renders inside the shell; this is its
+   look in both themes, in the sky action colour since 2026-11-03. */
+/* Sheets open in body, outside the shell that sets the --cg-* colours: the
+   app-wide ones are the fallback, so Dark Mode reaches them (2026-11-03: a
+   white sheet around a dark list). */
+.limit-sheet { width: min(460px, 100%); padding: 26px 26px 20px; border-radius: 18px; background: var(--cg-card, var(--surface-1, #fff)); color: var(--cg-text, var(--text-primary, #0d0d0d)); box-shadow: 0 0 0 1px var(--cg-line, var(--surface-2, #e3e3e6)), 0 24px 60px rgba(0, 0, 0, 0.18); box-sizing: border-box; }
+.limit-sheet-icon { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: color-mix(in srgb, #346fee 12%, transparent); color: #346fee; margin-bottom: 14px; }
+.limit-sheet h2 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+.limit-sheet p { margin: 8px 0 0; font-size: 14.5px; line-height: 1.55; color: var(--cg-text-2, var(--text-secondary, #6e6e6e)); }
+.limit-sheet-actions { display: flex; justify-content: flex-end; gap: 8px; align-items: center; margin-top: 22px; }
+.limit-sheet-primary { height: 36px; padding: 0 16px; border: 0; border-radius: 18px; background: #346fee; color: #fff; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.limit-sheet-primary:hover { background: #2b66e0; }
+/* Its sibling for a feature the plan lacks is drawn on <body>, outside the
+   shell's tokens, so it names the sky too (2026-11-03). */
+:root[data-look="flat"] .feature-sheet-icon { background: color-mix(in srgb, #346fee 12%, transparent); color: #346fee; }
+:root[data-look="flat"] .feature-sheet-list { background: color-mix(in srgb, var(--surface-1) 93%, #346fee 7%); }
+:root[data-look="flat"] .feature-sheet-primary { background: #346fee; }
+:root[data-look="flat"] .feature-sheet-primary:hover { background: #2b66e0; }
+.limit-sheet-quiet { height: 36px; padding: 0 14px; border: 1px solid var(--cg-line, var(--surface-2, #e3e3e6)); border-radius: 18px; background: transparent; color: var(--cg-text, var(--text-primary, #0d0d0d)); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+.limit-sheet-quiet:hover { background: var(--cg-hover, var(--surface-2, #efeff1)); }
+.limit-sheet-primary:focus-visible, .limit-sheet-quiet:focus-visible { outline: 2px solid var(--cg-text-3, #8e8e8e); outline-offset: 2px; }
+
+/* The menu-bar inbox (popover.html): the one action colour (sky since 2026-11-03; it was orange) for its actions, send button, ticks and what
+   is new; a chosen tab is a white pill, not a black one. It has no shell,
+   so the colour is named here. */
+:root[data-look="flat"] .pact.is-primary,
+:root[data-look="flat"] .psweep-k.is-yes { background: #346fee; border-color: #346fee; color: #fff; }
+:root[data-look="flat"] .pact.is-primary:hover { background: #2b66e0; border-color: #2b66e0; }
+:root[data-look="flat"] .pask-send { background: #346fee; color: #fff; }
+:root[data-look="flat"] .pset-row input[type="checkbox"] { accent-color: #346fee; }
+:root[data-look="flat"] .pask-mark.is-new { border-color: #346fee; }
+:root[data-look="flat"] .pask-tag.is-new { background: #e8effd; color: #2b66e0; }
+:root[data-look="flat"] .psweep-k.is-yes:hover { background: #2b66e0; border-color: #2b66e0; }
+/* Its paper and ink are the main window's neutrals, not the warm Ember
+   ones: a white ground, grey bands and chips, ink text. Status colours stay; its Ask box is sky, not
+   orange. */
+:root[data-look="flat"] .pop {
+  --pop-paper: #ffffff;
+  --pop-line: #e3e3e6;
+  --pop-edge: #dcdce0;
+  --pop-ink: #0d0d0d;
+  --pop-ink2: #3f3f46;
+  --pop-muted: #5f5f64;
+  --pop-grey: #b4b4b8;
+}
+:root[data-look="flat"] .pop-list::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, 0.14); }
+:root[data-look="flat"] .pop-icon:hover { background: #f0f0f1; }
+:root[data-look="flat"] .pchip:hover,
+:root[data-look="flat"] .pask-line:focus-within { border-color: #c8c8cc; }
+:root[data-look="flat"] .pquote,
+:root[data-look="flat"] .pact:hover,
+:root[data-look="flat"] .pask-x:hover,
+:root[data-look="flat"] .pask-said,
+:root[data-look="flat"] .psweep-k:hover,
+:root[data-look="flat"] .pnote-check,
+:root[data-look="flat"] .pask-tag { background: #f0f0f1; }
+:root[data-look="flat"] .pask-tag { color: #3f3f46; }
+:root[data-look="flat"] .pop-foot,
+:root[data-look="flat"] .pop-app { background: #f4f4f5; }
+:root[data-look="flat"] .pfoot:hover { background: #f4f4f5; border-color: #c8c8cc; }
+:root[data-look="flat"] .pask-line { background: #f4f4f5; }
+:root[data-look="flat"] .pask-line input::placeholder { color: #8e8e8e; }
+:root[data-look="flat"] .pask-mark { border-color: #b4b4b8; }
+:root[data-look="flat"] .pask-mark.is-done { background: #dcdce0; border-color: #dcdce0; }
+:root[data-look="flat"] .pask,
+:root[data-look="flat"] .pact.is-offer { border-color: rgba(52, 111, 238, 0.3); }
+:root[data-look="flat"] .pask { box-shadow: 0 0 0 3px rgba(52, 111, 238, 0.07); }
+:root[data-look="flat"] .pask-head,
+:root[data-look="flat"] .pact.is-offer { color: #2b66e0; }
+:root[data-look="flat"] .pchip[aria-pressed="true"],
+:root[data-look="flat"] .pfoot[aria-pressed="true"] { background: #fff; border-color: #dcdce0; color: #0d0d0d; font-weight: 600; }
+
+/* The menu-bar inbox in dark. popover-main.tsx sets data-theme from the app's
+   Appearance, or from the system when that is "System". */
+:root[data-look="flat"][data-theme="dark"] .pop {
+  --pop-paper: #1c1c1e;
+  --pop-card: #262629;
+  --pop-line: #36363a;
+  --pop-edge: #3c3c41;
+  --pop-ink: #f2f2f3;
+  --pop-ink2: #d4d4d8;
+  --pop-muted: #a1a1a6;
+  --pop-grey: #6b6b70;
+  --pop-late: #f2875a;
+  --pop-late-t: #f2875a;
+  --pop-fill: #2e2e32;
+  --pop-fill-2: #36363a;
+  --pop-hover: #2c2c30;
+  --pop-warm: #e8b64c;
+  color-scheme: dark;
+}
+:root[data-look="flat"][data-theme="dark"] .pop-foot,
+:root[data-look="flat"][data-theme="dark"] .pop-app { background: #202023; }
+:root[data-look="flat"][data-theme="dark"] .pop-icon:hover,
+:root[data-look="flat"][data-theme="dark"] .pquote,
+:root[data-look="flat"][data-theme="dark"] .pact:hover,
+:root[data-look="flat"][data-theme="dark"] .pask-x:hover,
+:root[data-look="flat"][data-theme="dark"] .pask-said,
+:root[data-look="flat"][data-theme="dark"] .psweep-k:hover,
+:root[data-look="flat"][data-theme="dark"] .pnote-check,
+:root[data-look="flat"][data-theme="dark"] .pask-tag,
+:root[data-look="flat"][data-theme="dark"] .pfoot:hover,
+:root[data-look="flat"][data-theme="dark"] .pask-line { background: #2e2e32; }
+:root[data-look="flat"][data-theme="dark"] .pask-tag { color: #d4d4d8; }
+:root[data-look="flat"][data-theme="dark"] .pchip:hover,
+:root[data-look="flat"][data-theme="dark"] .pfoot:hover,
+:root[data-look="flat"][data-theme="dark"] .pask-line:focus-within { border-color: #4a4a50; }
+:root[data-look="flat"][data-theme="dark"] .pchip[aria-pressed="true"],
+:root[data-look="flat"][data-theme="dark"] .pfoot[aria-pressed="true"] { background: #3a3a3f; border-color: #4a4a50; color: #fff; }
+:root[data-look="flat"][data-theme="dark"] .pcard.is-urgent { background: #33231c; border-color: #5a3526; }
+:root[data-look="flat"][data-theme="dark"] .pcard-meta .is-soon { color: #e8b64c; }
+:root[data-look="flat"][data-theme="dark"] .pop-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-color: var(--pop-paper); }
+:root[data-look="flat"][data-theme="dark"] .pask-mark { border-color: #6b6b70; }
+:root[data-look="flat"][data-theme="dark"] .pask-mark.is-done { background: #4a4a50; border-color: #4a4a50; }
+:root[data-look="flat"][data-theme="dark"] .pask-tag.is-new { background: #1e2a45; color: #8fb0ff; }
+:root[data-look="flat"][data-theme="dark"] .pbox { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 16px rgba(0, 0, 0, 0.25); }
+:root[data-look="flat"][data-theme="dark"] .pbox:focus-within { box-shadow: 0 0 0 3px rgba(52, 111, 238, 0.28), 0 6px 16px rgba(0, 0, 0, 0.25); }
+:root[data-look="flat"][data-theme="dark"] .prow-btn.is-primary,
+:root[data-look="flat"][data-theme="dark"] .pact.is-primary { color: #fff; }
+
+/* "I agree" at sign-in: the sky tick, the links as the fine print's. */
+.ob-agree { display: flex; align-items: flex-start; gap: 10px; max-width: 420px; margin: 26px auto -6px; font-size: 14px; line-height: 20px; color: var(--ob-ink, #0a1449); text-align: left; cursor: pointer; }
+.ob-agree input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; accent-color: #346fee; cursor: pointer; }
+.ob-agree a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.signin-gate-card .ob-agree { margin: 4px auto 12px; }
+
+/* The install and sign-in help (CodingSetup) drawn inside onboarding's
+   Connect your AI: it takes onboarding's own colours there, since the
+   app's are not set outside the main window. */
+:root[data-look="flat"] .ob-shell .cs-how {
+  margin-top: 12px;
+  --cg-text: var(--ob-ink); --cg-text-2: var(--ob-muted); --cg-text-3: var(--ob-muted);
+  --cg-line: var(--ob-hair); --cg-line-strong: var(--ob-hair-strong);
+  --cg-page: var(--ob-raised); --cg-hover: var(--ob-raised);
+  --cg-action: var(--accent); --cg-on-action: #fff;
+}

@@ -1,0 +1,211 @@
+/* Look and explain: the clear layer over the screen. */
+html.look-page, html.look-page body, html.look-page #root { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; user-select: none; -webkit-user-select: none; }
+
+.look-layer { position: fixed; inset: 0; }
+/* A picture is never dragged out of a drawing: macOS saved each one
+   dragged to the desktop as "Unknown.jpeg". */
+.look-layer img { -webkit-user-drag: none; user-select: none; }
+.look-layer.is-circle { cursor: crosshair; }
+.look-dim { position: absolute; inset: 0; background: rgba(10, 10, 12, 0.28); animation: look-fade .18s ease-out; }
+.look-svg { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 3; }
+
+/* The circle and the region read in the action colour: sky, was orange. Marks and tags keep Jelly's drawing
+   palette. */
+.look-lasso { fill: rgba(52, 111, 238, 0.07); stroke: #346fee; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 6px rgba(52, 111, 238, 0.7)); }
+.look-region { fill: none; stroke: #346fee; stroke-width: 3; stroke-dasharray: 8 7; opacity: .9; }
+.look-region.is-thinking { animation: look-breathe 1.2s ease-in-out infinite; }
+
+/* Marks: drawn as they are spoken. */
+.look-mark { fill: none; stroke: #e8b923; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 1400; stroke-dashoffset: 1400; animation: look-draw .6s ease-out forwards, look-out .7s ease-in 2.6s forwards; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.55)); }
+
+.look-bar { position: absolute; left: 50%; bottom: 48px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-radius: 16px; background: rgba(20, 20, 20, 0.92); color: #f3f3f3; font-size: 13.5px; box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45); pointer-events: none; white-space: nowrap; }
+.look-bar img { width: 24px; height: 24px; }
+.look-bar span { color: #bdbdbd; }
+.look-bar.is-error { background: rgba(60, 20, 10, 0.94); }
+
+.look-pill { position: absolute; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 18px; background: rgba(20, 20, 20, 0.92); color: #f3f3f3; font-size: 13px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); pointer-events: none; }
+.look-dot { width: 8px; height: 8px; border-radius: 4px; background: #346fee; animation: look-breathe 1s ease-in-out infinite; }
+
+/* Marks show while their sentence points at them, then fade (lasting
+   marks made the screen messy). */
+.look-mark.is-old { display: none; }
+
+/* Jelly's own pointer: glides to what is being said. */
+.look-pointer { position: absolute; left: -3px; top: -3px; pointer-events: none; filter: drop-shadow(0 0 6px rgba(242, 194, 48, .75)) drop-shadow(0 2px 3px rgba(0, 0, 0, .45)); z-index: 5; }
+.look-pointer path { fill: #f2c230; stroke: #8a6a00; stroke-width: 1.2; stroke-linejoin: round; }
+.look-pointer.is-done { opacity: .55; }
+
+/* The pointer's ink: a gold trail that fades behind it, and the line from a
+   mark on the screen to its place on the board. */
+.look-ink { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 4; }
+.look-trail { fill: none; stroke: rgba(242, 194, 48, .4); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 3px rgba(242, 194, 48, .5)); }
+.look-link { fill: none; stroke: #e8b923; stroke-width: 2.2; stroke-linecap: round; opacity: .8; stroke-dasharray: 2000; stroke-dashoffset: 2000; animation: look-draw .8s ease-out .2s forwards, look-out .6s ease-in 2s forwards; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
+
+/* The words being said, under everything. */
+.look-said { position: absolute; left: 50%; bottom: 56px; transform: translateX(-50%); max-width: min(900px, 80vw); padding: 10px 18px; border-radius: 14px; background: rgba(15, 15, 15, .78); color: #fff; font-size: 17px; line-height: 1.4; text-align: center; pointer-events: none; animation: look-fade .2s ease-out; }
+
+/* The whiteboard: hand-drawn, on squared paper, drawn as it is said. */
+.look-card { z-index: 2; position: absolute; min-height: 340px; border-radius: 14px; overflow: hidden; background: #fbf8f1; color: #2a2a2a; box-shadow: 0 22px 60px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 0, 0, 0.08); animation: look-rise .3s ease-out; pointer-events: auto; display: flex; flex-direction: column; }
+.look-card-top { height: 30px; flex: none; display: flex; align-items: center; justify-content: center; position: relative; background: #efe9dc; font-size: 12.5px; color: #8a8273; }
+.look-card-top button { position: absolute; right: 6px; top: 3px; width: 24px; height: 24px; border: 0; border-radius: 12px; background: transparent; color: #8a8273; font-size: 18px; line-height: 1; cursor: pointer; }
+.look-card-top button:hover { background: rgba(0, 0, 0, 0.06); color: #2a2a2a; }
+.look-card-body { flex: 1; display: flex; flex-direction: column; gap: 26px; padding: 26px 30px 30px; background-image: linear-gradient(#0000000b 1px, transparent 1px), linear-gradient(90deg, #0000000b 1px, transparent 1px); background-size: 24px 24px; font-family: "Bradley Hand", "Chalkboard SE", "Marker Felt", cursive; }
+.look-card-title { font-size: 30px; font-weight: 700; animation: look-write .6s ease-out; }
+.look-item { animation: look-rise .35s ease-out; }
+
+.look-pair { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; color: #444; }
+.look-pair-side { display: flex; flex-direction: column; gap: 10px; min-width: 120px; }
+.look-pair-side.is-right { animation: look-rise .35s ease-out .9s both; }
+.look-label { font-size: 18px; color: #6f685c; }
+.look-box { padding: 14px 22px; border-radius: 6px; border: 2px solid; font-size: 26px; text-align: center; }
+.look-box.is-in { border-color: #4a7fd4; background: #4a7fd420; }
+.look-box.is-out { border-color: #d45a4a; background: #d45a4a20; }
+.look-pair-arrow { flex: 1; min-width: 80px; height: 16px; margin-bottom: 22px; overflow: visible; }
+.look-pair-arrow path { fill: none; stroke: #555; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 160; stroke-dashoffset: 160; animation: look-draw .5s ease-out .4s forwards; }
+.look-caption { flex-basis: 100%; font-size: 16px; color: #8a8273; animation: look-rise .35s ease-out 1.2s both; }
+
+/* Rows: the diagram's lines (numbered steps, chips, icons, arrows, loops). */
+.look-row-wrap { display: flex; flex-direction: column; gap: 8px; }
+.look-row { display: flex; align-items: center; gap: 12px; flex-wrap: nowrap; min-width: 0; }
+.look-row > .look-part { flex: 0 1 auto; min-width: min-content; }
+.look-row > .look-row-arrow { flex: 0 1 54px; min-width: 22px; }
+/* Whole words only: "Ge / ars" broke mid-word (2026-10-31). */
+.look-row .look-box, .look-row .look-row-text { white-space: normal; overflow-wrap: normal; word-break: normal; hyphens: manual; }
+.look-row .look-chips { flex-wrap: wrap; }
+.look-n { flex: none; width: 24px; height: 24px; border: 1.8px solid #b08a1c; border-radius: 50%; display: grid; place-items: center; font-size: 15px; color: #8a6a00; background: #f7e7b0; }
+.look-part { display: inline-flex; align-items: center; animation: look-rise .35s ease-out both; }
+.look-chips { gap: 6px; }
+.look-chip { padding: 8px 14px; border: 2px solid; border-radius: 4px; font-size: 22px; }
+.look-chip.is-in, .look-box.is-in { border-color: #4a7fd4; background: #4a7fd420; }
+.look-chip.is-out, .look-box.is-out { border-color: #d45a4a; background: #d45a4a20; }
+.look-chip.is-good, .look-box.is-good { border-color: #4caf72; background: #4caf7222; }
+.look-chip.is-plain, .look-box.is-plain { border-color: #b8ad98; background: #fffdf8; }
+.look-row .look-box { padding: 10px 14px; font-size: 22px; }
+.look-row-text { font-size: 22px; color: #3a3a3a; }
+.look-row-arrow { width: 70px; height: 16px; overflow: visible; }
+.look-row-arrow path { fill: none; stroke: #555; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 120; stroke-dashoffset: 120; animation: look-draw .5s ease-out forwards; }
+.look-icon { width: 64px; height: 48px; overflow: visible; }
+.look-icon path, .look-icon rect, .look-icon circle { fill: none; stroke: #6b6b6b; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.look-icon .look-fill { fill: #fbf8f1; }
+.look-icon .look-node { fill: #b9a3f0; stroke: #7a5bd6; }
+.look-icon.is-gold path { stroke: #d9a514; stroke-width: 4; }
+.look-loop { width: 70%; height: 30px; margin-left: 30px; overflow: visible; }
+.look-loop path { fill: none; stroke: #555; stroke-width: 1.8; stroke-linecap: round; stroke-dasharray: 600; stroke-dashoffset: 600; animation: look-draw 1s ease-out .9s forwards; }
+
+/* Sketches: a teacher's line drawing (outline, parts, labels, arrows). */
+.look-sketch { display: flex; flex-direction: column; gap: 6px; }
+.look-sketch svg { width: 100%; height: auto; max-height: 420px; overflow: visible; }
+.look-sk { stroke: #555b61; stroke-width: .38; stroke-linejoin: round; stroke-linecap: round; stroke-dasharray: 600; stroke-dashoffset: 600; animation: look-draw 1.2s ease-out forwards; }
+.look-sk.is-arrow { stroke-width: .55; }
+.look-sk-lead { stroke: #9a948a; stroke-width: .22; stroke-dasharray: .8 .8; }
+.look-sk-label { font-family: "Bradley Hand", "Chalkboard SE", "Marker Felt", cursive; font-size: 4px; font-weight: 600; fill: #2a2a2a; paint-order: stroke; stroke: #fbf8f1; stroke-width: 1.2px; stroke-linejoin: round; animation: look-fade .5s ease-out both; }
+
+.look-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 10px; font-size: 22px; color: #444; }
+.look-flow-step { display: inline-flex; align-items: center; gap: 10px; animation: look-rise .35s ease-out both; }
+.look-flow-box { padding: 8px 14px; border: 2px solid #b8ad98; border-radius: 6px; background: #fffdf8; }
+.look-flow-arrow { color: #888; }
+.look-text { margin: 0; font-size: 20px; line-height: 1.45; color: #444; }
+.look-bullets { margin: 0; padding-left: 22px; font-size: 20px; line-height: 1.5; color: #444; }
+.look-bullets li { animation: look-rise .35s ease-out both; }
+
+/* 3D: the model floats over a dimmed screen, no paper. */
+.look-dim.is-3d { background: rgba(0, 0, 0, .25); }
+.look-card.is-3d { background: transparent; box-shadow: none; overflow: visible; border-radius: 0; min-height: 0; }
+.look-3d { position: absolute; inset: 0; }
+.look-3d-stage { position: absolute; inset: 0; }
+.look-3d-stage canvas { display: block; cursor: grab; }
+.look-3d-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.look-3d-line { stroke: #f4f4f4; stroke-width: 1.6; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .55)); }
+.look-3d-line.is-lit { stroke: #fff; stroke-width: 2.2; }
+.look-3d-dot { fill: #fff; stroke: #2b2b2b; stroke-width: 1.4; }
+.look-3d-labels { position: absolute; inset: 0; pointer-events: none; }
+.look-3d-tag { position: absolute; left: 0; top: 0; padding: 6px 13px 6px 11px; border-radius: 3px; border: 1px solid; border-left-width: 7px; font-family: "Chalkboard SE", "Noteworthy", -apple-system, BlinkMacSystemFont, sans-serif; font-size: 17px; font-weight: 400; color: #262626; white-space: nowrap; box-shadow: 0 5px 14px rgba(0, 0, 0, .28); animation: look-fade .3s ease-out; transition: box-shadow .2s; }
+.look-3d-tag.is-lit { box-shadow: 0 0 0 2.5px #fff, 0 0 0 4.5px #d1440f, 0 8px 22px rgba(0, 0, 0, .35); }
+.look-3d-hover { position: absolute; left: 0; top: 0; padding: 4px 10px; border-radius: 8px; background: rgba(20, 20, 20, .9); color: #f3f3f3; font-size: 12.5px; pointer-events: none; white-space: nowrap; }
+.look-3d-panel { position: absolute; right: 0; bottom: 0; display: flex; align-items: center; gap: 14px; padding: 9px 12px 9px 14px; border-radius: 12px; background: rgba(20, 20, 20, .88); color: #f3f3f3; font-size: 12.5px; box-shadow: 0 10px 26px rgba(0, 0, 0, .4); }
+.look-3d-what { display: flex; flex-direction: column; gap: 2px; max-width: 230px; }
+.look-3d-what > b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.look-3d-what > span { color: #bdbdbd; font-size: 11.5px; }
+.look-3d-chips { display: flex; gap: 6px; }
+.look-3d-chips button { padding: 5px 11px; border-radius: 12px; border: 1px solid #555; background: transparent; color: #f3f3f3; font-size: 12.5px; cursor: pointer; }
+.look-3d-chips button:hover { border-color: #888; }
+.look-3d-chips button.is-on { border-color: #346fee; color: #fff; box-shadow: inset 0 0 0 1px #346fee; background: rgba(52, 111, 238, .22); }
+
+@keyframes look-draw { to { stroke-dashoffset: 0; } }
+@keyframes look-rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes look-fade { from { opacity: 0; } }
+@keyframes look-out { to { opacity: 0; } }
+@keyframes look-write { from { opacity: 0; clip-path: inset(0 100% 0 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
+@keyframes look-breathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+
+/* A 3D scene written as code (LookScene), and the note while it is written. */
+.look-scene { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; color-scheme: normal; }
+.look-building { position: absolute; left: 50%; top: -6px; transform: translate(-50%, -100%); z-index: 3; display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 16px; background: rgba(20, 20, 20, .9); color: #f3f3f3; font-size: 13px; box-shadow: 0 8px 22px rgba(0, 0, 0, .4); white-space: nowrap; pointer-events: none; }
+
+/* Moving and resizing the board and the model (2026-11-01). */
+.look-card-top { cursor: grab; user-select: none; }
+.look-card-top:active { cursor: grabbing; }
+.look-card.is-sized .look-card-body { overflow: auto; min-height: 0; flex: 1; }
+.look-grip { position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; cursor: nwse-resize; z-index: 4; background: linear-gradient(135deg, transparent 50%, rgba(0, 0, 0, .28) 50%, rgba(0, 0, 0, .28) 58%, transparent 58%, transparent 70%, rgba(0, 0, 0, .28) 70%, rgba(0, 0, 0, .28) 78%, transparent 78%); border-bottom-right-radius: 14px; }
+.look-grip.is-top { top: 0; bottom: auto; transform: rotate(-90deg); border-radius: 0 0 6px 0; background-color: rgba(20, 20, 20, .55); background-image: linear-gradient(135deg, transparent 50%, rgba(255, 255, 255, .7) 50%, rgba(255, 255, 255, .7) 58%, transparent 58%, transparent 70%, rgba(255, 255, 255, .7) 70%, rgba(255, 255, 255, .7) 78%, transparent 78%); cursor: nesw-resize; }
+.look-move { position: absolute; left: 0; top: 0; z-index: 4; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 10px; background: rgba(20, 20, 20, .78); color: #f3f3f3; font-size: 12px; cursor: grab; user-select: none; box-shadow: 0 4px 12px rgba(0, 0, 0, .3); }
+.look-move:active { cursor: grabbing; }
+
+/* The circling trail: fades behind the cursor (2026-11-01). */
+.look-trail { stroke: #f2c230; stroke-linecap: round; filter: drop-shadow(0 0 6px rgba(242, 194, 48, .75)); }
+
+/* What it looks like (2026-11-04): beside the drawing, never over it. */
+.look-ref { position: absolute; left: 24px; top: 72px; z-index: 1; display: flex; flex-direction: column; gap: 10px; pointer-events: none; animation: look-rise .3s ease-out; }
+.look-ref figure { margin: 0; }
+.look-ref-main { border-radius: 14px; overflow: hidden; background: #111; box-shadow: 0 22px 60px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .08); }
+.look-ref-main img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; }
+.look-ref figcaption { padding: 7px 10px; font-size: 12px; line-height: 1.35; color: rgba(255, 255, 255, .78); background: rgba(15, 15, 15, .78); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.look-ref-wait { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 12px; background: rgba(15, 15, 15, .78); color: #fff; font-size: 13px; }
+.look-ref-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.look-ref-label { grid-column: 1 / -1; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+.look-ref-small { border-radius: 10px; overflow: hidden; background: #111; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+.look-ref-small img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
+
+/* The picture is the stage. */
+.look-card.is-stage { padding: 0; border-radius: 18px; overflow: hidden; background: #1d3346; box-shadow: 0 30px 80px rgba(0, 0, 0, .5); min-height: 0; }
+.look-stage { position: relative; overflow: hidden; }
+.look-stage-pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .7s ease; }
+.look-stage-pic.is-shown { opacity: 1; }
+.look-stage-wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; color: #e8edf2; font-size: 15px; }
+.look-stage-dim { position: absolute; inset: 0; pointer-events: none; transition: background .6s ease; }
+/* The camera drifts in on the part being said, like a documentary. */
+.look-stage-move { position: absolute; inset: 0; transition: transform 9s ease-out, transform-origin 1.2s ease; will-change: transform; }
+.look-stage-lines { position: absolute; left: 0; top: 0; pointer-events: none; }
+.look-stage-lines line { stroke: #fff; stroke-width: 1.5; opacity: .75; }
+.look-stage-lines circle { fill: #fff; stroke: #333; stroke-width: 1.5; }
+.look-stage-lines .is-lit line { stroke-width: 2; opacity: 1; }
+.look-stage-lines .is-lit circle { stroke: #d1440f; stroke-width: 2.2; }
+.look-stage-pin { position: absolute; border: 0; border-left: 4px solid rgba(0, 0, 0, .18); border-radius: 6px; padding: 6px 12px; font-family: "Bradley Hand", "Marker Felt", "Chalkboard SE", cursive; font-size: 17px; color: #2a2a2a; white-space: nowrap; cursor: pointer; opacity: .9; box-shadow: 0 3px 10px rgba(0, 0, 0, .25); transition: font-size .3s ease, opacity .3s ease; }
+.look-stage-pin.is-lit { border: 3px solid #d1440f; padding: 8px 16px; font-size: 22px; opacity: 1; box-shadow: 0 6px 18px rgba(0, 0, 0, .32); z-index: 2; }
+.look-stage-pin:focus-visible { outline: 2px solid #346fee; outline-offset: 2px; }
+.look-card.is-stage .look-move { left: 14px; top: 14px; }
+.look-stage-era { position: absolute; right: 14px; top: 14px; padding: 7px 13px; border-radius: 10px; background: rgba(20, 20, 20, .75); color: #fff; font-size: 20px; font-weight: 700; letter-spacing: .4px; }
+.look-stage-refs { position: absolute; left: 14px; bottom: 14px; display: flex; align-items: flex-end; gap: 8px; }
+.look-stage-refs.is-top { top: 58px; bottom: auto; left: 14px; }
+.look-stage-refs img { width: 88px; height: 56px; border-radius: 7px; object-fit: cover; box-shadow: 0 0 0 2px rgba(255, 255, 255, .8); }
+.look-stage-refs span { font-size: 11px; color: #f2f2f2; background: rgba(20, 20, 20, .7); padding: 4px 8px; border-radius: 6px; }
+.look-stage-panel { position: absolute; right: 14px; bottom: 14px; display: flex; align-items: center; gap: 12px; padding: 9px 10px 9px 15px; border-radius: 14px; background: rgba(22, 22, 22, .88); color: #f2f2f2; }
+.look-stage-what { display: flex; flex-direction: column; line-height: 1.3; max-width: 320px; }
+.look-stage-what b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.look-stage-what span { font-size: 12px; color: #bdbdbd; }
+.look-stage-steps { display: flex; gap: 5px; }
+.look-stage-steps span { width: 8px; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .28); transition: width .3s ease; }
+.look-stage-steps span.is-done { background: rgba(255, 255, 255, .6); }
+.look-stage-steps span.is-on { width: 18px; background: #fff; }
+.look-stage-close { height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid rgba(255, 255, 255, .35); background: transparent; color: #fff; font-size: 13px; cursor: pointer; }
+.look-stage-close.is-time { position: absolute; right: 14px; top: -46px; background: rgba(22, 22, 22, .7); }
+.look-stage-time { position: absolute; left: 0; right: 0; bottom: 0; padding: 60px 22px 18px; background: linear-gradient(to top, rgba(10, 16, 24, .9), rgba(10, 16, 24, 0)); }
+.look-stage-track { position: relative; display: grid; gap: 10px; }
+.look-stage-track::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 2px; background: rgba(255, 255, 255, .35); }
+.look-stage-tick { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; border: 0; background: transparent; color: #d6d6d6; text-align: left; padding: 0; cursor: pointer; }
+.look-stage-tick:disabled { cursor: default; opacity: .6; }
+.look-stage-tick b { font-size: 14px; color: #f2f2f2; }
+.look-stage-tick span:last-child { font-size: 12px; }
+.look-stage-dot { width: 14px; height: 14px; border-radius: 7px; background: rgba(255, 255, 255, .55); }
+.look-stage-tick.is-on .look-stage-dot { background: #fff; box-shadow: 0 0 0 4px #d1440f; }
+.look-stage-tick.is-on b, .look-stage-tick.is-on span:last-child { color: #fff; }

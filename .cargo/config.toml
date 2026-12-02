@@ -1,0 +1,39 @@
+# Swift-bridge crates in this workspace (axuielement, apple-cf, screencapturekit, ...)
+# hardcode a linker search path of
+#   $(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift[-5.5]/macosx
+# which does not exist on newer standalone Xcode Command Line Tools installs
+# (no full Xcode.app) - that subdirectory layout was retired. On this layout the
+# same libraries (libswiftCompatibility56.a etc.) live directly under
+#   $(xcode-select -p)/usr/lib/swift/macosx
+# Without this, linking fails with "symbol(s) not found for architecture arm64"
+# referencing __swift_FORCE_LOAD_$_swiftCompatibility56 / ...Concurrency.
+# Also embed an rpath to the OS-shipped Swift runtime (/usr/lib/swift). Some
+# of these Swift-bridge crates' build.rs scripts only add this rpath for
+# themselves, not propagated workspace-wide, which produces a binary that
+# links fine but fails at *launch* with:
+#   dyld: Library not loaded: @rpath/libswift_Concurrency.dylib
+#   Reason: no LC_RPATH's found
+# Note: many of these system Swift dylibs only exist inside the dyld shared
+# cache (not as standalone files under /usr/lib/swift), so `ls`/`find` will
+# not show them even though this rpath correctly resolves them at runtime.
+[target.aarch64-apple-darwin]
+rustflags = [
+    "-L", "/Library/Developer/CommandLineTools/usr/lib/swift/macosx",
+    "-C", "link-arg=-Wl,-rpath,/usr/lib/swift",
+]
+
+[target.x86_64-apple-darwin]
+rustflags = [
+    "-L", "/Library/Developer/CommandLineTools/usr/lib/swift/macosx",
+    "-C", "link-arg=-Wl,-rpath,/usr/lib/swift",
+]
+
+# `tauri build` sets MACOSX_DEPLOYMENT_TARGET from tauri.conf.json's
+# minimumSystemVersion; plain `cargo test`/`cargo check` leave it unset. The
+# cc build scripts (zstd-sys, aws-lc-sys, ring, openssl-sys, objc2-*) track
+# that variable, so every switch between the two rebuilt ~110 crates,
+# datafusion and lance included: 3.5 minutes a build (2026-09-23). One
+# value everywhere keeps the fingerprints stable. Keep it equal to
+# minimumSystemVersion.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "14.0"

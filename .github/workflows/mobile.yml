@@ -1,0 +1,264 @@
+# Builds the Smart Jelly phone app (apps/mobile) for Android and iPhone on
+# GitHub's machines, so it needs no Xcode or Android tools on the Mac it is
+# written on. Runs only when asked, like the Windows build: pushes never
+# build.
+#
+#   gh workflow run mobile.yml --ref <branch>                 (staging)
+#   gh workflow run mobile.yml --ref <branch> -f env=production
+#   gh workflow run mobile.yml --ref <branch> -f env=production -f testflight=true
+#
+# The app bundles the phone page from the chosen Worker (scripts/page.mjs),
+# so that Worker must already serve the page this app expects.
+#
+# Every run makes a debug Android APK to install from the file and an
+# unsigned iPhone simulator build. A production run also makes the store
+# builds, each only when its secrets are there and skipped otherwise. No
+# key is ever kept in the repo; they are added under Settings > Secrets and
+# variables > Actions:
+#   iPhone App Store build (an .ipa for TestFlight):
+#     the variable APPLE_DEVELOPMENT_TEAM (the Apple team ID that signs it),
+#     IOS_CERTIFICATE (base64 of the Apple Distribution .p12),
+#     IOS_CERTIFICATE_PASSWORD, IOS_MOBILE_PROVISION (base64 of the
+#     App Store profile for ai.smartjelly.mobile)
+#   Sending it to TestFlight, only when run with testflight=true:
+#     APPLE_API_ISSUER, APPLE_API_KEY_ID, APPLE_API_KEY (the .p8 text)
+#   Android Play bundle (an .aab signed with the Play upload key):
+#     ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and if they
+#     differ from "upload" and the keystore password:
+#     ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+# Nothing here sends anything to Google Play; the bundle is uploaded by hand.
+name: mobile
+on:
+  workflow_dispatch:
+    inputs:
+      env:
+        description: Which Worker the app talks to
+        type: choice
+        options: [staging, production]
+        default: staging
+      testflight:
+        description: Send the signed iPhone build to TestFlight (production only)
+        type: boolean
+        default: false
+env:
+  JELLY_ENV: ${{ inputs.env }}
+  # The staging app has its own name and id, so both can sit on one phone.
+  TAURI_CONFIG_ARG: ${{ inputs.env == 'staging' && '--config src-tauri/tauri.staging.conf.json' || '' }}
+jobs:
+  # A debug APK anyone can install from the file (Settings may ask to allow
+  # installs from the browser or Files app). Signed with the build machine's
+  # own debug key, so each run's APK replaces the last only after uninstall.
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "apps/mobile/src-tauri -> target", key: android, cache-on-failure: true }
+      - name: Android tools
+        run: echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - name: Project
+        working-directory: apps/mobile
+        env:
+          # Push on Android; without it the app builds with push off.
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          npm ci
+          npx tauri android init --ci --skip-targets-install $TAURI_CONFIG_ARG
+          node scripts/native.mjs android
+          npx tauri icon src-tauri/icons/icon.json
+      - name: APK
+        working-directory: apps/mobile
+        run: npx tauri android build --ci --debug --apk --target aarch64 $TAURI_CONFIG_ARG
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-jelly-android-${{ inputs.env }}
+          path: apps/mobile/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+  # Unsigned, for the iPhone simulator: proves the app builds.
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-ios-sim,aarch64-apple-ios" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "apps/mobile/src-tauri -> target", key: ios, cache-on-failure: true }
+      - name: iOS tools
+        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - name: Project
+        working-directory: apps/mobile
+        run: |
+          npm ci
+          npx tauri ios init --ci --skip-targets-install $TAURI_CONFIG_ARG
+          node scripts/native.mjs ios
+          npx tauri icon src-tauri/icons/icon.json
+      - name: Simulator app
+        working-directory: apps/mobile
+        run: npx tauri ios build --ci --debug --no-sign --target aarch64-sim $TAURI_CONFIG_ARG
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-jelly-ios-simulator-${{ inputs.env }}
+          path: apps/mobile/src-tauri/gen/apple/build/**/*.app
+          if-no-files-found: warn
+
+  # Which store builds can run. The store app is the production one
+  # (ai.smartjelly.mobile), so a staging run skips them. Only whether each
+  # secret is there is looked at, never its value.
+  store-keys:
+    if: inputs.env == 'production'
+    runs-on: ubuntu-latest
+    outputs:
+      ios: ${{ steps.check.outputs.ios }}
+      testflight: ${{ steps.check.outputs.testflight }}
+      android: ${{ steps.check.outputs.android }}
+    steps:
+      - id: check
+        env:
+          IOS_SIGN: ${{ secrets.IOS_CERTIFICATE != '' && secrets.IOS_CERTIFICATE_PASSWORD != '' && secrets.IOS_MOBILE_PROVISION != '' }}
+          APP_STORE_KEY: ${{ secrets.APPLE_API_ISSUER != '' && secrets.APPLE_API_KEY_ID != '' && secrets.APPLE_API_KEY != '' }}
+          ANDROID_SIGN: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          WANT_TESTFLIGHT: ${{ inputs.testflight }}
+        run: |
+          testflight=false
+          if [ "$IOS_SIGN" = true ] && [ "$WANT_TESTFLIGHT" = true ]; then
+            if [ "$APP_STORE_KEY" = true ]; then testflight=true
+            else echo "::notice::Not sent to TestFlight: add APPLE_API_ISSUER, APPLE_API_KEY_ID and APPLE_API_KEY."; fi
+          fi
+          [ "$IOS_SIGN" = true ] || echo "::notice::iPhone store build skipped: add IOS_CERTIFICATE, IOS_CERTIFICATE_PASSWORD and IOS_MOBILE_PROVISION."
+          [ "$ANDROID_SIGN" = true ] || echo "::notice::Play bundle skipped: add ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD."
+          {
+            echo "ios=$IOS_SIGN"
+            echo "testflight=$testflight"
+            echo "android=$ANDROID_SIGN"
+          } >> "$GITHUB_OUTPUT"
+
+  # The App Store build, signed by hand with the Distribution certificate
+  # and App Store profile (the Tauri CLI puts them in a temporary keychain).
+  # Kept as an artifact; sent to TestFlight only when run with
+  # testflight=true, which is the explicit OK for that upload.
+  ios-store:
+    needs: store-keys
+    if: needs.store-keys.outputs.ios == 'true'
+    runs-on: macos-latest
+    env:
+      # The Apple team that signs the app: a repository variable, since a
+      # team ID is not a secret.
+      APPLE_DEVELOPMENT_TEAM: ${{ vars.APPLE_DEVELOPMENT_TEAM }}
+    steps:
+      - name: Apple team
+        run: |
+          [ -n "$APPLE_DEVELOPMENT_TEAM" ] || { echo "::error::Set the repository variable APPLE_DEVELOPMENT_TEAM (Settings > Secrets and variables > Actions > Variables) to the Apple team ID that signs the app."; exit 1; }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-apple-ios }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "apps/mobile/src-tauri -> target", key: ios-store, cache-on-failure: true }
+      - name: iOS tools
+        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - name: Project
+        working-directory: apps/mobile
+        env:
+          JELLY_APNS_ENV: ${{ vars.JELLY_APNS_ENV }}
+        run: |
+          # Each upload needs a new build number: this workflow's run number.
+          echo '{"bundle":{"iOS":{"bundleVersion":"${{ github.run_number }}"}}}' > "$RUNNER_TEMP/store.json"
+          npm ci
+          npx tauri ios init --ci --skip-targets-install --config "$RUNNER_TEMP/store.json"
+          node scripts/native.mjs ios
+          npx tauri icon src-tauri/icons/icon.json
+      - name: App Store build
+        working-directory: apps/mobile
+        env:
+          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
+        run: npx tauri ios build --ci --target aarch64 --export-method app-store-connect --config "$RUNNER_TEMP/store.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-jelly-ios-app-store
+          path: apps/mobile/src-tauri/gen/apple/build/**/*.ipa
+          if-no-files-found: error
+      - name: Send to TestFlight
+        if: needs.store-keys.outputs.testflight == 'true'
+        working-directory: apps/mobile
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          printf '%s\n' "$APPLE_API_KEY" > ~/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY_ID.p8
+          ipa=$(find src-tauri/gen/apple/build -name '*.ipa' | head -1)
+          xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER"
+          rm -f ~/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY_ID.p8
+
+  # The Play bundle, signed with the Play upload key. Kept as an artifact
+  # to upload by hand in Play Console; nothing is sent from here.
+  android-store:
+    needs: store-keys
+    if: needs.store-keys.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "apps/mobile/src-tauri -> target", key: android-store, cache-on-failure: true }
+      - name: Android tools
+        run: echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - name: Project
+        working-directory: apps/mobile
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          # Play takes each upload only with a higher version code: this
+          # workflow's run number.
+          echo '{"bundle":{"android":{"versionCode":${{ github.run_number }}}}}' > "$RUNNER_TEMP/store.json"
+          npm ci
+          npx tauri android init --ci --skip-targets-install --config "$RUNNER_TEMP/store.json"
+          node scripts/native.mjs android
+          npx tauri icon src-tauri/icons/icon.json
+      - name: Upload key
+        working-directory: apps/mobile/src-tauri/gen/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/upload.jks"
+            echo "password=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=${ANDROID_KEY_ALIAS:-upload}"
+            if [ -n "$ANDROID_KEY_PASSWORD" ]; then echo "keyPassword=$ANDROID_KEY_PASSWORD"; fi
+          } > keystore.properties
+      - name: Play bundle
+        working-directory: apps/mobile
+        run: npx tauri android build --ci --aab --target aarch64 armv7 x86_64 --config "$RUNNER_TEMP/store.json"
+      - name: Check it is signed
+        working-directory: apps/mobile/src-tauri/gen/android/app/build/outputs/bundle
+        run: |
+          aab=$(find . -name '*.aab' | head -1)
+          [ -n "$aab" ] || { echo "::error::No Play bundle was made."; exit 1; }
+          jarsigner -verify "$aab" | grep -q "jar verified" || { echo "::error::The Play bundle is not signed with the upload key."; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-jelly-android-play
+          path: apps/mobile/src-tauri/gen/android/app/build/outputs/bundle/**/*.aab
+          if-no-files-found: error

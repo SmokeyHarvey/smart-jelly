@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- The DMG window's background (scripts/dmg/dmg_settings.py). Rendered to
+     background.png and background@2x.png by render-background.mjs; Finder
+     draws the real icons on top: Smart Jelly at (200, 138), Applications at
+     (200, 348), 100 pt. 400 x 490 points, the size of the reference window. Nothing here may sit under an icon or its label. -->
+<html><head><meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 400px; height: 490px; overflow: hidden; }
+  body {
+    position: relative;
+    background: #F7F5EF;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  .glow {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(ellipse 180px 170px at 200px 270px, rgba(237,138,103,.32), rgba(237,138,103,.10) 55%, rgba(237,138,103,0) 75%),
+      radial-gradient(ellipse 120px 100px at 200px 345px, rgba(208,73,25,.16), rgba(208,73,25,0) 70%);
+  }
+  .dots {
+    position: absolute; inset: 0;
+    background-image: radial-gradient(rgba(208,73,25,.22) 1px, transparent 1.2px);
+    background-size: 9px 9px;
+    -webkit-mask-image: radial-gradient(ellipse 160px 150px at 200px 270px, #000 20%, transparent 75%);
+            mask-image: radial-gradient(ellipse 160px 150px at 200px 270px, #000 20%, transparent 75%);
+  }
+  svg { position: absolute; left: 182px; top: 224px; }
+  .hint {
+    position: absolute; left: 228px; top: 244px;
+    font-size: 9.5px; letter-spacing: .14em; color: #C0532E;
+  }
+  .foot {
+    position: absolute; left: 0; right: 0; bottom: 18px; text-align: center;
+    font-size: 8.5px; letter-spacing: .14em; color: #A3ADA6;
+  }
+</style></head>
+<body>
+  <div class="glow"></div>
+  <div class="dots"></div>
+  <svg width="36" height="52" viewBox="0 0 36 52" fill="none" stroke="#D04919" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18 3v36" stroke-dasharray="4 6"/>
+    <path d="M8 31l10 10 10-10"/>
+  </svg>
+  <div class="hint">DRAG TO INSTALL</div>
+  <div class="foot">© 2026 · KEYSTONE INTELLIGENCE TECHNOLOGIES INC.</div>
+</body></html>

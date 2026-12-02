@@ -1,0 +1,1750 @@
+//! What the answering model may reach for on its own.
+//!
+//! Until this, `ask` was push-only: one hybrid search guessed what was
+//! relevant, the model got that and nothing else, and a thin result was
+//! the end of the road -- rule 3 said refuse. Now the model can say what
+//! it is missing and fetch it: search again with different words, look a
+//! person up, list the open loops, read back recent activity. Up to four
+//! rounds, then it must answer.
+//!
+//! Every tool runs locally against the encrypted database. What leaves
+//! the machine is the tool's name, the arguments the model chose, and the
+//! text the tool returned -- the same class of content the prompt already
+//! carries, never more of it than one search's worth per call.
+
+use std::sync::OnceLock;
+
+use crate::storage::Storage;
+use crate::vector_store::VectorStore;
+
+/// OpenAI function-tool schemas, built once.
+pub fn schemas() -> &'static [serde_json::Value] {
+    static SCHEMAS: OnceLock<Vec<serde_json::Value>> = OnceLock::new();
+    SCHEMAS.get_or_init(|| {
+        vec![
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "search_memory",
+                    "description": "Searches what Jelly has kept from the user's screen (messages, documents, pages, code) for a phrase. A period written in the query is understood.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string", "description": "A few specific words to look for."},
+                            "start_date": {"type": "string", "description": "YYYY-MM-DD, inclusive. Only for an exact period the user named."},
+                            "end_date": {"type": "string", "description": "YYYY-MM-DD, inclusive. Only together with start_date."},
+                            "kind": {"type": "string", "enum": ["people", "events", "all"], "description": "people for who someone is, events for what happened, all for both. Optional."}
+                        },
+                        "required": ["query"]
+                    }
+                }
+            }),
+            // What is true now about one of their projects, read before
+            // answering about it or writing for it, so nothing is written
+            // from a plan later decisions replaced.
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": crate::work_now::TOOL,
+                    "description": "The current state of one of the user's projects: what it is, the present plan, decisions with dates, what they replaced, and open questions. Read it before answering about a project or writing for it.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"about": {"type": "string", "description": "The project, by name or a short description."}},
+                        "required": ["about"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "lookup_person",
+                    "description": "What Jelly knows about a person: their relation to the user, role, employer, and recent context.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string"}},
+                        "required": ["name"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "how_they_work",
+                    "description": "How the user usually does things: routines, workflow steps, how they write in each app and to each person, and how they like to be helped. Read it before writing in their voice or doing their regular work.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string", "description": "The activity, in a few words."},
+                            "person": {"type": "string", "description": "The person involved, if any."}
+                        },
+                        "required": ["query"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "search_x_posts",
+                    "description": "Posts on X and LinkedIn the user has seen in their browser, saved, liked or written, and their Studio collections.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string", "description": "Words to look for; empty for the most recent."},
+                            "where": {"type": "string", "description": "all (default), bookmarks, likes, mine, or the name of a collection."},
+                            "platform": {"type": "string", "description": "x or linkedin; empty for both."}
+                        },
+                        "required": ["query"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "studio_skill",
+                    "description": "The user's Studio writing skills for X and LinkedIn, and the built-in posting guides. Lists them with no name; returns one with a name.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string", "description": "A skill's name or kind, 'x guide' or 'linkedin guide'. Empty to list."}}
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "draft_x_post",
+                    "description": "Writes three drafts of a post for X or LinkedIn on a topic, in the user's voice, from what Jelly remembers. Takes about half a minute. It writes drafts only.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "topic": {"type": "string", "description": "What the post is about."},
+                            "platform": {"type": "string", "description": "linkedin or x. Default x."},
+                            "thread": {"type": "boolean", "description": "True for a thread on X."},
+                            "skills": {"type": "array", "items": {"type": "string"}, "description": "Names of Studio skills to use, if the user asked for any."}
+                        },
+                        "required": ["topic"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "recent_notes",
+                    "description": "The user's notes, meeting notes and the cards Jelly showed during calls, newest first.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"days": {"type": "integer", "description": "How many days back, 1 to 90. Default 7."}}
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "show_what_i_can_do",
+                    "description": "Opens a short tour of Smart Jelly's features on the user's screen. Use it only when they ask what the app can do or how to use it.",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "show_coding_setup",
+                    "description": "Opens the steps for connecting a coding tool on the user's screen. Use it when they ask how to connect one or how Jelly writes code for them.",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "open_loops",
+                    "description": "The user's open to-do list, with ids, deadlines and who each item is with.",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "related_memories",
+                    "description": "The workstreams, people, meetings and tasks most closely linked to a person, a piece of work or a thing.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"about": {"type": "string", "description": "A person's name, a project, or a thing."}},
+                        "required": ["about"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "correct_memory",
+                    "description": "Records what the user stated about a person: a correction, a date, or a standing instruction. Only when they said it explicitly. pronoun: he, she or they. reach_on: an app. writes_in: a language or style. note: any other instruction.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "person": {"type": "string"},
+                            "fact_type": {"type": "string", "enum": ["relation", "role", "employer", "works_on", "birthday", "anniversary", "pronoun", "reach_on", "writes_in", "note"]},
+                            "new_value": {"type": "string", "description": "The true value; empty if only the old one was called wrong. Dates as day and month, e.g. \"14 October\"."},
+                            "old_value": {"type": "string", "description": "The value the user said is wrong, if named."}
+                        },
+                        "required": ["person", "fact_type"]
+                    }
+                }
+            }),
+            // Doing things for the user (2026-10-09). Each only PROPOSES:
+            // the user confirms on a card before anything is created or
+            // sent (`actions.rs`).
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "create_presentation",
+                    "description": "Proposes a Google Slides deck with real content. Start with a cover slide and end with a closing slide. The user confirms on a card before it is created.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "theme": {"type": "string", "enum": ["ember", "midnight", "forest", "mono", "ocean"], "description": "ember (warm cream, coral), midnight (dark navy), forest (cream, green), mono (white, black), ocean (pale blue, teal)."},
+                            "image_style": {"type": "string", "description": "One picture style used for every image in the deck."},
+                            "slides": {"type": "array", "items": {"type": "object", "properties": {
+                                "layout": {"type": "string", "enum": ["cover", "section", "bullets", "cards", "stats", "quote", "timeline", "image", "closing"]},
+                                "title": {"type": "string"},
+                                "subtitle": {"type": "string", "description": "A lead line under the title."},
+                                "points": {"type": "array", "items": {"type": "string"}, "description": "bullets: short lines. cards: 'Heading: one line'. stats: 'value: what it measures'. timeline: 'When: what happens'. cover: footer items."},
+                                "image": {"type": "string", "description": "What the slide's picture shows. Only on cover, bullets, image or closing slides."},
+                                "notes": {"type": "string", "description": "Speaker notes."}
+                            }, "required": ["layout", "title"]}}
+                        },
+                        "required": ["title", "theme", "slides"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "revise_presentation",
+                    "description": "Changes a deck Smart Jelly made, under the same link, once the user confirms. Call with no slides to read the deck, then with the complete new version.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "deck": {"type": "string", "description": "The deck's Google Slides link. Omit for the latest one made in this chat."},
+                            "title": {"type": "string"},
+                            "theme": {"type": "string", "enum": ["ember", "midnight", "forest", "mono", "ocean"], "description": "ember (warm cream, coral), midnight (dark navy), forest (cream, green), mono (white, black), ocean (pale blue, teal)."},
+                            "image_style": {"type": "string", "description": "One picture style used for every image in the deck."},
+                            "slides": {"type": "array", "items": {"type": "object", "properties": {
+                                "layout": {"type": "string", "enum": ["cover", "section", "bullets", "cards", "stats", "quote", "timeline", "image", "closing"]},
+                                "title": {"type": "string"},
+                                "subtitle": {"type": "string", "description": "A lead line under the title."},
+                                "points": {"type": "array", "items": {"type": "string"}, "description": "bullets: short lines. cards: 'Heading: one line'. stats: 'value: what it measures'. timeline: 'When: what happens'. cover: footer items."},
+                                "image": {"type": "string", "description": "What the slide's picture shows. Only on cover, bullets, image or closing slides."},
+                                "notes": {"type": "string", "description": "Speaker notes."}
+                            }, "required": ["layout", "title"]}}
+                        },
+                        "required": []
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "create_document",
+                    "description": "Proposes a Google Doc with its full text. The user confirms before it is created.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"title": {"type": "string"}, "content": {"type": "string", "description": "The whole document as plain text, with blank lines between sections."}},
+                        "required": ["title", "content"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "create_spreadsheet",
+                    "description": "Proposes a Google Sheet with real rows; the first row of each tab is its headers and formulas are allowed. The user confirms before it is created.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "tabs": {"type": "array", "items": {"type": "object", "properties": {
+                                "name": {"type": "string"},
+                                "rows": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}, "description": "Rows of cells; the first row is the headers."}
+                            }, "required": ["name", "rows"]}}
+                        },
+                        "required": ["title", "tabs"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "change_calendar_event",
+                    "description": "Moves or cancels events on the user's Google Calendar; guests are emailed. If several match it lists them: call again with pick or every_match. The user confirms first.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "enum": ["move", "cancel"]},
+                            "event": {"type": "string", "description": "The event's title, or who it is with."},
+                            "date": {"type": "string", "description": "YYYY-MM-DD the event is on now. Default: the next 14 days."},
+                            "new_start": {"type": "string", "description": "For move: YYYY-MM-DDTHH:MM, local time."},
+                            "duration_minutes": {"type": "integer", "description": "For move: new length in minutes. Default: unchanged."},
+                            "every_match": {"type": "boolean", "description": "True to act on every matching event."},
+                            "pick": {"type": "integer", "description": "Number of the event in the returned list, starting at 1."}
+                        },
+                        "required": ["action", "event"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "create_calendar_event",
+                    "description": "Proposes a Google Calendar event. Attendees are invited by email with a Google Meet link, so list everyone the meeting is with. The user confirms before it is added.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "start": {"type": "string", "description": "YYYY-MM-DDTHH:MM, local time."},
+                            "duration_minutes": {"type": "integer", "description": "Length in minutes. Default 30."},
+                            "attendees": {"type": "array", "items": {"type": "string"}, "description": "Names from contacts or email addresses. Empty for an event with nobody else."},
+                            "video_call": {"type": "boolean", "description": "Whether to add a Google Meet link. Default true with attendees."},
+                            "description": {"type": "string"}
+                        },
+                        "required": ["title", "start", "attendees"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "look_at_screen",
+                    "description": "Reads the window the user is looking at (behind Smart Jelly) and returns its content as text. Use it when a question is about what is on their screen.",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "type_into_app",
+                    "description": "Types text at the cursor in the app the user was in, only when they ask for that. It never removes text: if the box has text it types nothing and says so. Sends only with send: true. Tag people with @Name in text plus mention.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "text": {"type": "string", "description": "Exactly what to type."},
+                            "app": {"type": "string", "description": "The app's name, if not the one they were just in."},
+                            "mention": {"type": "array", "items": {"type": "string"}, "description": "People to tag, by the name the chat shows; write each as @Name in text."},
+                            "send": {"type": "boolean", "description": "True only when the user asked to send; otherwise it is typed and left."},
+                            "field": {"type": "string", "description": "The box, when there are several: \"title\", \"body\", or its placeholder text."},
+                            "add_after": {"type": "boolean", "description": "True only once the user agreed to append to the text in the box."},
+                            "as_is": {"type": "boolean", "description": "True to type it exactly: the user's own words or text already written."}
+                        },
+                        "required": ["text"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "type_saved_note",
+                    "description": "Types a piece saved in the user's Notepad back into the app they were in, unchanged. If several notes could match, ask which.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "note": {"type": "string", "description": "The saved note's title, or \"last\" for the newest."},
+                            "app": {"type": "string", "description": "The app's name, if not the one they were just in."},
+                            "field": {"type": "string", "description": "The box, when there are several: \"body\", \"title\", or its placeholder text."},
+                            "add_after": {"type": "boolean", "description": "True only once the user agreed to append to the text in the box."}
+                        },
+                        "required": ["note"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "draft_email",
+                    "description": "Proposes an email from the user's Gmail. `to` is a name or address, comma separated for several; an unclear name comes back with the people it could mean. The user chooses Send or Save as draft on a card; nothing is sent before that.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}},
+                        "required": ["to", "body"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "contacts",
+                    "description": "The user's Google Contacts: finds people by name, email or company, or with no query gives a count and a few of them.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"query": {"type": "string", "description": "A name, email or company. Empty for a count."}}
+                    }
+                }
+            }),
+            // The Google apps (2026-10-09). Search finds a meeting or a doc by
+            // meaning; these answer what search can't: "what's on Friday",
+            // "how many presentations do I have", "what needs my attention
+            // in my mail".
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "calendar",
+                    "description": "The user's Google Calendar events between two dates, with times, titles, guests and call links.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "start_date": {"type": "string", "description": "YYYY-MM-DD, inclusive. Default: today."},
+                            "end_date": {"type": "string", "description": "YYYY-MM-DD, inclusive. Default: the start date."}
+                        }
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "documents",
+                    "description": "Lists the user's Google Docs, Sheets and Slides edited in the last six months, newest first. With a name that matches one document, its full text is returned too.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {"type": "string", "enum": ["docs", "sheets", "slides", "all"], "description": "Which kind. Default all."},
+                            "name": {"type": "string", "description": "Words from the document's name."}
+                        }
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "mail",
+                    "description": "The user's Gmail. With search, searches all their mail and reads the matches in full; with needs_attention, mail judged to need them and replies they owe; otherwise recent mail, newest first.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "needs_attention": {"type": "boolean", "description": "True for mail that needs the user's attention or a reply."},
+                            "days": {"type": "integer", "description": "How many days back, 1 to 30. Default 7."},
+                            "about": {"type": "string", "description": "A sender, subject or words to narrow by."},
+                            "search": {"type": "string", "description": "A Gmail search query over all mail, any date, e.g. 'from:name topic'."}
+                        }
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "recent_activity",
+                    "description": "What the user was doing over the last N days, as titled stretches of activity with times, apps and summaries.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"days": {"type": "integer", "minimum": 1, "maximum": 14}},
+                        "required": ["days"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "list_agents",
+                    "description": "The user's agents (named helpers that do jobs on websites in their own browser), each with its state, last message and jobs.",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "agent_status",
+                    "description": "What one agent is doing now: its job, step and time spent, whether it waits for the user, its plan, results so far and what is queued.",
+                    "parameters": {"type": "object", "properties": {"name": {"type": "string", "description": "The agent's name."}}, "required": ["name"]}
+                }
+            }),
+            // Every chat can also talk about the agents, their history
+            // and skills, not only memory.
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "agent_history",
+                    "description": "What the user's agents have done and learned: finished jobs with outcomes, the skills they wrote, and their Library. With a query, the matching chat lines and skill in full. Read-only.",
+                    "parameters": {"type": "object", "properties": {
+                        "name": {"type": "string", "description": "The agent's name. Empty for all agents."},
+                        "query": {"type": "string", "description": "What to look for, in a few words. Leave out for an overview."}
+                    }}
+                }
+            }),
+            // An agent's learned skills can be exported from a chat.
+            // It writes a file, so it waits
+            // in the agents group with the other tools that act.
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "export_agent_skills",
+                    "description": concat!("Saves the skills an agent learned as a Markdown file, one per agent, in Downloads, Smart Jelly, Agent skills. It only writes on ", crate::os_words::by_os!("this Mac", "this PC"), "; nothing is sent anywhere."),
+                    "parameters": {"type": "object", "properties": {
+                        "name": {"type": "string", "description": "The agent's name, as the user said it. Empty for every agent, one file each."},
+                        "format": {"type": "string", "description": "markdown, the only format. Leave out."}
+                    }}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "message_agent",
+                    "description": "Sends one agent a message as if the user typed it: a job, an answer or a correction. Its reply comes back. Set confirmed_by_user only when the user said yes in this turn to an order or payment.",
+                    "parameters": {"type": "object", "properties": {
+                        "name": {"type": "string", "description": "The agent's name."},
+                        "text": {"type": "string", "description": "The message."},
+                        "confirmed_by_user": {"type": "boolean", "description": "True only when the user said yes in this turn to what the message confirms."}
+                    }, "required": ["name", "text"]}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "stop_agent",
+                    "description": "Stops an agent's running job, when the user asks. Nothing is paid.",
+                    "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "make_agent",
+                    "description": "Creates a new agent with a short name (one to three words) and a brief saying what it does, uses and never does. Prefer an existing agent whose brief fits.",
+                    "parameters": {"type": "object", "properties": {"name": {"type": "string"}, "brief": {"type": "string"}}, "required": ["name", "brief"]}
+                }
+            }),
+        ]
+        .into_iter()
+        // Smart Jelly's own features (app_tools.rs, 2026-11-18).
+        .chain(crate::app_tools::schemas())
+        .collect()
+    })
+}
+
+/// Runs one tool call and returns its text. Unknown tools and bad
+/// arguments return a sentence saying so rather than an error: the model
+/// reads the result either way, and a plain "no such tool" lets it move
+/// on where an error would end the whole answer.
+/// `now_ms` is the clock the question is asked on -- the wall clock for
+/// the app, the question's own date in the benchmark. The tools read it
+/// from the wall until 2026-09-27, so "last Saturday" in a tool call
+/// asked from 2023 searched September 2026 and found nothing.
+/// Studio's tools, offered only while the admin has Studio on for this
+/// person (`screen_studio`): a hidden screen must not answer by voice.
+pub const STUDIO_TOOLS: [&str; 3] = ["search_x_posts", "studio_skill", "draft_x_post"];
+
+/// The tools this reader may use right now: every one, less Studio's when
+/// Studio is switched off for them.
+/// The tools that work in the reader's Google account, hidden while the
+/// admin's "google_apps" switch is off for them.
+/// Only with the admin's `agents` switch on (the same gate as the sidebar).
+const AGENT_TOOLS: &[&str] = &["list_agents", "agent_status", "agent_history", "message_agent", "stop_agent", "make_agent", "export_agent_skills"];
+
+const GOOGLE_TOOLS: &[&str] = &[
+    "create_presentation",
+    "revise_presentation",
+    "create_document",
+    "create_spreadsheet",
+    "create_calendar_event",
+    "change_calendar_event",
+    "draft_email",
+    "calendar",
+    "contacts",
+    "documents",
+    "mail",
+];
+
+/// The public web, for Ask Jelly: without it a question about something
+/// outside memory was answered from general knowledge.
+/// Only in `schemas_for`: the voice reads `schemas()` and a web search
+/// takes longer than a spoken turn can wait; the benchmarks read it too.
+pub const WEB_TOOL: &str = "search_web";
+
+fn web_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": WEB_TOOL,
+            "description": "Searches the public web for facts about companies, products, people and news. Not for the user's own life, which is in memory. One question per call.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "The question or search phrase."}},
+                "required": ["query"]
+            }
+        }
+    })
+}
+
+const WEB_INSTRUCTIONS: &str = "Search the public web for what is asked and report what the pages say, in short lines, each with the page it came from. Prefer the company's own site and docs, then recent independent sources. Include specifics (what it does, how, limits, prices) when the pages give them. Say plainly when nothing matches; never guess.";
+
+/// One web search for an answer: what the pages say, with their links.
+/// `None` when it did not go through.
+/// The tools an answer starts with: without the web search when the web
+/// was already searched for this question.
+pub fn answer_tools(storage: &Storage, web_already: bool) -> Vec<serde_json::Value> {
+    let mut tools = starting_tools(storage);
+    if web_already {
+        tools.retain(|t| t.pointer("/function/name").and_then(|n| n.as_str()) != Some(WEB_TOOL));
+    }
+    tools
+}
+
+pub fn web_lookup(query: &str) -> Option<String> {
+    web_lookup_fresh(query, crate::ask_plan::DEFAULT_FRESH_MINUTES)
+}
+
+/// `web_lookup`, reusing a search for the same words made within
+/// `fresh_minutes` (the planner's judgement of how fast it changes).
+pub fn web_lookup_fresh(query: &str, fresh_minutes: u32) -> Option<String> {
+    // The pages themselves when Context.dev has them: the answer reads them.
+    match crate::meeting_assist::web_pages("ask_web", query, fresh_minutes) {
+        Ok(pages) => return Some(format!("What the pages say (cite the page a fact comes from):\n\n{pages}")),
+        Err(why) => crate::db_lock::note_timing(&format!("[web] OpenAI search ({why}) (ask_web)")),
+    }
+    // Low context: a fact and its page, fast. At "medium" one pricing
+    // search took 38.8 s (2026-10-23); the live helper's web answers went
+    // from 18-22 s to about 6 s on the same switch.
+    match crate::meeting_assist::web_search_for("ask_web", "low", WEB_INSTRUCTIONS, query) {
+        Ok((text, sources)) => {
+            let mut out = text;
+            if !sources.is_empty() {
+                out.push_str("\nSources: ");
+                out.push_str(&sources.iter().map(|(url, _)| url.as_str()).take(6).collect::<Vec<_>>().join(", "));
+            }
+            Some(out)
+        }
+        Err(e) => {
+            println!("[ask] web search failed: {e}");
+            None
+        }
+    }
+}
+
+fn search_web(args: &serde_json::Value) -> String {
+    let query = args.get("query").and_then(|q| q.as_str()).unwrap_or("").trim();
+    if query.is_empty() {
+        return "Say what to search for.".to_string();
+    }
+    web_lookup(query).unwrap_or_else(|| "The web search did not go through. Answer from what you have, and say the web could not be checked.".to_string())
+}
+
+/// Jelly's own measured speed on this Mac (`speed.rs`).
+pub const SPEED_TOOL: &str = "jelly_speed";
+
+fn speed_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": SPEED_TOOL,
+            "description": "Jelly's own measured speed on this computer over the last 30 days: meeting help, Ask Jelly answers, web searches and voice replies.",
+            "parameters": {"type": "object", "properties": {}}
+        }
+    })
+}
+
+pub fn schemas_for(storage: &Storage) -> Vec<serde_json::Value> {
+    let studio = crate::features::enabled(storage, "screen_studio");
+    let google = crate::features::enabled(storage, "google_apps");
+    let agents = crate::features::enabled(storage, "agents");
+    [web_schema(), speed_schema()].into_iter().chain(schemas().iter().cloned()).collect::<Vec<_>>()
+        .iter()
+        .filter(|t| {
+            let name = t.pointer("/function/name").and_then(|n| n.as_str()).unwrap_or("");
+            (studio || !STUDIO_TOOLS.contains(&name))
+                && (google || !GOOGLE_TOOLS.contains(&name))
+                // Offered and then refused in `handle` until 2026-10-22: a
+                // tool the reader cannot use is only one more to choose
+                // between.
+                && (agents || !AGENT_TOOLS.contains(&name))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The tools that MAKE or SEND something, or reach outside memory: kept
+/// back from a question until it needs them (`more_tools`).
+///
+/// Context confusion: every Ask Jelly question was offered up to 26 tools, so "what
+/// did Pranav say?" also chose past build-a-deck, make-an-agent and
+/// draft-an-X-post. Most questions are answered by looking things up; the
+/// lookups are always offered, and a question that has to make something
+/// asks for that group first with one cheap round. Nothing is taken away:
+/// every group a reader may use is one call away, by name.
+pub const TOOL_GROUPS: &[(&str, &str, &[&str])] = &[
+    (
+        "app",
+        "Smart Jelly's own features and their data; add or close an open loop; save a note",
+        &["dream_report", "watched_numbers", "your_words", "writing_style", "notes_and_drafts", "connected_apps", "app_features", "add_open_loop", "close_open_loop", "write_note"],
+    ),
+    (
+        "make",
+        "propose a deck, document, spreadsheet, email or calendar event, change a deck or event, or type into the user's app",
+        &["create_presentation", "revise_presentation", "create_document", "create_spreadsheet", "create_calendar_event", "change_calendar_event", "draft_email", "type_into_app", "type_saved_note"],
+    ),
+    // Reading the agents (list_agents, agent_status, agent_history) is
+    // offered from the start, so every chat can talk about them;
+    // only what acts on them waits for this group.
+    (
+        "agents",
+        "message, stop or make an agent, or export an agent's skills to a file",
+        &["message_agent", "stop_agent", "make_agent", "export_agent_skills"],
+    ),
+    (
+        "posts",
+        "search posts the user saw, read a writing skill, or draft a post",
+        &["search_x_posts", "studio_skill", "draft_x_post"],
+    ),
+];
+
+/// The tool that hands over a group.
+pub const MORE_TOOLS: &str = "more_tools";
+
+fn grouped(name: &str) -> bool {
+    TOOL_GROUPS.iter().any(|(_, _, tools)| tools.contains(&name))
+}
+
+/// The groups this reader may open: a group with none of its tools
+/// allowed (Google, Studio or agents switched off) is not offered at all.
+fn open_groups(allowed: &[serde_json::Value]) -> Vec<&'static (&'static str, &'static str, &'static [&'static str])> {
+    TOOL_GROUPS
+        .iter()
+        .filter(|(_, _, tools)| allowed.iter().any(|t| t.pointer("/function/name").and_then(|n| n.as_str()).is_some_and(|n| tools.contains(&n))))
+        .collect()
+}
+
+/// What a question starts with: every lookup, plus `more_tools` naming
+/// the groups this reader can open. The list is the same for every
+/// question, so the cached prompt prefix holds.
+pub fn starting_tools(storage: &Storage) -> Vec<serde_json::Value> {
+    let allowed = schemas_for(storage);
+    let groups = open_groups(&allowed);
+    let mut out: Vec<serde_json::Value> = allowed
+        .iter()
+        .filter(|t| !t.pointer("/function/name").and_then(|n| n.as_str()).is_some_and(grouped))
+        .cloned()
+        .collect();
+    if !groups.is_empty() {
+        let list = groups.iter().map(|(g, what, _)| format!("{g}: {what}")).collect::<Vec<_>>().join("; ");
+        out.push(serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": MORE_TOOLS,
+                "description": format!("Opens a group of tools for the rest of this answer. Call it before making, sending or booking something or giving an agent a job. Groups: {list}."),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"group": {"type": "string", "enum": groups.iter().map(|(g, _, _)| *g).collect::<Vec<_>>()}},
+                    "required": ["group"]
+                }
+            }
+        }));
+    }
+    out
+}
+
+/// `more_tools`: the group's schemas this reader may use, handed to the
+/// running answer (`openai::offer_tools`), and a line saying what opened.
+fn open_group(storage: &Storage, args: &serde_json::Value) -> String {
+    let group = args.get("group").and_then(|g| g.as_str()).unwrap_or("").trim();
+    let Some((name, _, tools)) = TOOL_GROUPS.iter().find(|(g, _, _)| *g == group) else {
+        return format!("No group called \"{group}\". The groups are: {}.", TOOL_GROUPS.iter().map(|(g, _, _)| *g).collect::<Vec<_>>().join(", "));
+    };
+    let opened: Vec<serde_json::Value> = schemas_for(storage)
+        .into_iter()
+        .filter(|t| t.pointer("/function/name").and_then(|n| n.as_str()).is_some_and(|n| tools.contains(&n)))
+        .collect();
+    if opened.is_empty() {
+        return format!("The {name} tools aren't available for this account.");
+    }
+    let names: Vec<String> = opened.iter().filter_map(|t| t.pointer("/function/name").and_then(|n| n.as_str()).map(str::to_string)).collect();
+    crate::openai::offer_tools(opened);
+    format!("Open now: {}. Call the one you need.", names.join(", "))
+}
+
+/// A Studio tool called while Studio is off for this person.
+fn studio_blocked(storage: &Storage, name: &str) -> bool {
+    STUDIO_TOOLS.contains(&name) && !crate::features::enabled(storage, "screen_studio")
+}
+
+/// What the person's agents may do with their data inside Smart Jelly:
+/// the same tools Ask Jelly has, reads and acts alike: agents know every
+/// feature and its data, and are meant to do things. A tool added to
+/// either list is named to every agent by `agent_access_line`.
+///
+/// These only read.
+pub const AGENT_READS: &[&str] = &[
+    "open_loops", crate::work_now::TOOL, "lookup_person", "how_they_work", "recent_notes", "recent_activity", "related_memories", "contacts", "look_at_screen", "search_x_posts",
+    // Smart Jelly's own features (app_tools.rs).
+    "dream_report", "watched_numbers", "your_words", "writing_style", "notes_and_drafts", "connected_apps", "app_features",
+    // The person's other agents.
+    "list_agents", "agent_status", "agent_history",
+];
+/// These make, change or send something. Each waits for the person's yes
+/// on a card in the agent's chat, once, or always after "Always allow"
+/// ("nothing is sent, posted, pushed, merged or paid without the person's
+/// explicit OK").
+pub const AGENT_ACTS: &[&str] = &[
+    "draft_email", "create_calendar_event", "change_calendar_event", "create_document", "create_spreadsheet", "create_presentation", "revise_presentation", "correct_memory",
+    // Smart Jelly's own features (app_tools.rs).
+    "add_open_loop", "close_open_loop", "write_note",
+    // The person's other agents: give one a job, make a new one, stop one.
+    "message_agent", "make_agent", "stop_agent",
+    // Typing into the app in front of the person. The card is the ask the
+    // typing rules need: it shows the app, the words, and whether it sends.
+    "type_into_app", "type_saved_note",
+];
+/// The acts the person said "Always allow" to, as a JSON list of names.
+const AGENT_ALLOWED_KEY: &str = "agent_acts_allowed";
+
+fn always_allowed(storage: &Storage, tool: &str) -> bool {
+    serde_json::from_str::<Vec<String>>(&storage.get_string_setting(AGENT_ALLOWED_KEY, "[]")).unwrap_or_default().iter().any(|t| t == tool)
+}
+
+/// One use by an agent (line.rs "jelly"). `approved`: the person said yes
+/// on the card. `allow`: they said "Always allow", which is kept. An act
+/// not yet approved answers NEEDS_YES and what it would do, and does
+/// nothing; the agent's server shows the card on that word.
+pub fn for_agent(storage: &Storage, vectors: &VectorStore, tool: &str, args: &serde_json::Value, approved: bool, allow: bool, now_ms: i64) -> String {
+    let act = AGENT_ACTS.contains(&tool);
+    if !act && !AGENT_READS.contains(&tool) {
+        return format!("There is no tool called \"{tool}\" here. YOUR ACCESS lists the ones under Smart Jelly.");
+    }
+    storage.mark_usage("agent_recall");
+    if allow {
+        let mut kept: Vec<String> = serde_json::from_str(&storage.get_string_setting(AGENT_ALLOWED_KEY, "[]")).unwrap_or_default();
+        if act && !kept.iter().any(|t| t == tool) {
+            kept.push(tool.to_string());
+            storage.set_string_setting(AGENT_ALLOWED_KEY, &serde_json::to_string(&kept).unwrap_or_default());
+        }
+        return "kept".into();
+    }
+    // Read only: looking at what is related does not strengthen it, as it
+    // does when the person asks themselves.
+    if tool == "related_memories" {
+        return related(storage, args.get("about").and_then(|v| v.as_str()).unwrap_or("").trim(), now_ms, false);
+    }
+    if !act {
+        return handle(storage, vectors, tool, args, now_ms);
+    }
+    let yes = approved || always_allowed(storage, tool);
+    // A memory correction has no card of its own in Ask Jelly: it is the
+    // call itself that waits.
+    let types = tool == "type_into_app" || tool == "type_saved_note";
+    if tool == "correct_memory" || crate::app_tools::ACTS.contains(&tool) || AGENT_TOOLS.contains(&tool) || types {
+        if !yes {
+            let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let what = match tool {
+                "correct_memory" => format!("Correct what Smart Jelly remembers about {}: {} is {}", s("person"), s("fact_type"), s("new_value")),
+                "add_open_loop" => format!("Add to Tasks: {}", s("text")),
+                "message_agent" => format!("Tell the agent {}: {}", s("name"), s("text").chars().take(300).collect::<String>()),
+                "make_agent" => format!("Make a new agent called {}: {}", s("name"), s("brief").chars().take(300).collect::<String>()),
+                "stop_agent" => format!("Stop the agent {}", s("name")),
+                "type_into_app" => format!(
+                    "Type this into {}{}: {}",
+                    if s("app").is_empty() { "the app in front of you".to_string() } else { s("app") },
+                    if args.get("send").and_then(|v| v.as_bool()) == Some(true) { " and send it" } else { ", without sending" },
+                    s("text").chars().take(400).collect::<String>()
+                ),
+                "type_saved_note" => format!("Type your saved note \"{}\" into {}", s("note"), if s("app").is_empty() { "the app in front of you".to_string() } else { s("app") }),
+                "close_open_loop" => format!("Mark this open loop {}: {}", if s("how") == "dismissed" { "dismissed" } else { "done" }, storage.get_task(&s("id")).map(|t| t.description).unwrap_or_else(|| s("id"))),
+                _ => format!("Save a note in Notepad: {}", if s("title").is_empty() { s("body").chars().take(80).collect() } else { s("title") }),
+            };
+            return format!("NEEDS_YES {what}");
+        }
+        if types {
+            // The yes on the card is the person asking for exactly this to
+            // be typed (and sent, when the card said so): the checks that
+            // typing and sending were asked for read it as their request.
+            let send = args.get("send").and_then(|v| v.as_bool()) == Some(true);
+            let before = crate::actions::current_question();
+            let app = args.get("app").and_then(|v| v.as_str()).unwrap_or("the app in front of me");
+            let asked = if tool == "type_saved_note" {
+                format!("Yes, type my saved note \"{}\" into {app}.", args.get("note").and_then(|v| v.as_str()).unwrap_or(""))
+            } else {
+                format!("Yes, type this into {app}{}: {}", if send { " and send it" } else { ", do not send it" }, args.get("text").and_then(|v| v.as_str()).unwrap_or(""))
+            };
+            crate::actions::set_current_question(Some(asked));
+            let out = handle(storage, vectors, tool, args, now_ms);
+            crate::actions::set_current_question(Some(before).filter(|q| !q.is_empty()));
+            return out;
+        }
+        return handle(storage, vectors, tool, args, now_ms);
+    }
+    // The rest propose first (the same check of who is meant, the same
+    // voice, the same preview Ask Jelly's card shows), then are carried out.
+    let proposed = match crate::actions::proposed_by(|| handle(storage, vectors, tool, args, now_ms)) {
+        Ok(a) => a,
+        // Nothing to propose: the tool's own words say what is missing.
+        Err(said) => return said,
+    };
+    let send = tool == "draft_email" && args.get("send").and_then(|v| v.as_bool()) == Some(true);
+    if !yes {
+        let what = if proposed.kind == "email" { if send { "Send this email" } else { "Save this email as a draft" } } else { "Do this" };
+        let preview: String = proposed.preview.chars().take(600).collect();
+        return format!("NEEDS_YES {what}: {}\n{preview}", proposed.title);
+    }
+    crate::actions::run_for_agent(storage, &proposed, send)
+}
+
+/// The line in an agent's YOUR ACCESS that names those tools, written from
+/// their own definitions so it never falls behind them.
+pub fn agent_access_line() -> String {
+    let mut out = String::from("Smart Jelly (the person's own data in this app, and what this app can do for them, used with the jelly tool: jelly {tool, args}; draft_email also takes send: true to send it once they say yes, and saves a draft without it):");
+    for s in schemas() {
+        let f = &s["function"];
+        let Some(name) = f["name"].as_str().filter(|n| AGENT_READS.contains(n) || AGENT_ACTS.contains(n)) else { continue };
+        let asks = if AGENT_ACTS.contains(&name) { " [makes or changes something: the person is asked on a card before it runs]" } else { "" };
+        let required: Vec<&str> = f["parameters"]["required"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
+        let takes: Vec<String> = f["parameters"]["properties"]
+            .as_object()
+            .map(|p| p.keys().map(|k| if required.contains(&k.as_str()) { format!("{k}*") } else { k.clone() }).collect())
+            .unwrap_or_default();
+        let about: String = f["description"].as_str().unwrap_or("").chars().take(170).collect();
+        out.push_str(&format!("\n- {name}({}){asks} {about}", takes.join(", ")));
+    }
+    out
+}
+
+pub fn handle(storage: &Storage, vectors: &VectorStore, name: &str, args: &serde_json::Value, now_ms: i64) -> String {
+    let args = &crate::openai::plain_args(args);
+    if studio_blocked(storage, name) {
+        return "Studio is not available.".to_string();
+    }
+    if GOOGLE_TOOLS.contains(&name) && !crate::features::enabled(storage, "google_apps") {
+        return "Google apps aren't available.".to_string();
+    }
+    if AGENT_TOOLS.contains(&name) && !crate::features::enabled(storage, "agents") {
+        return "Agents aren't available on this account yet.".to_string();
+    }
+    if let Some(out) = crate::app_tools::handle(storage, name, args, now_ms) {
+        return out;
+    }
+    match name {
+        MORE_TOOLS => open_group(storage, args),
+        WEB_TOOL => search_web(args),
+        SPEED_TOOL => crate::speed::report(storage, now_ms),
+        // The user's agents: seen and steered from here.
+        "list_agents" => crate::agents::tool_list_agents(),
+        "agent_status" => crate::agents::tool_agent_status(args.get("name").and_then(|v| v.as_str()).unwrap_or("")),
+        "agent_history" => crate::agent_context::tool_agent_history(storage, args.get("name").and_then(|v| v.as_str()).unwrap_or(""), args.get("query").and_then(|v| v.as_str()).unwrap_or("")),
+        "message_agent" => crate::agents::tool_message_agent(storage, args.get("name").and_then(|v| v.as_str()).unwrap_or(""), args.get("text").and_then(|v| v.as_str()).unwrap_or(""), args.get("confirmed_by_user").and_then(|v| v.as_bool()).unwrap_or(false), ""),
+        "stop_agent" => crate::agents::tool_stop_agent(args.get("name").and_then(|v| v.as_str()).unwrap_or("")),
+        "make_agent" => crate::agents::tool_make_agent(args.get("name").and_then(|v| v.as_str()).unwrap_or(""), args.get("brief").and_then(|v| v.as_str()).unwrap_or("")),
+        "export_agent_skills" => crate::agent_context::tool_export_agent_skills(storage, args),
+        "search_x_posts" => {
+            let query = args.get("query").and_then(|q| q.as_str()).unwrap_or("");
+            let place = args.get("where").and_then(|q| q.as_str()).unwrap_or("all");
+            let platform = args.get("platform").and_then(|q| q.as_str()).map(str::trim).filter(|p| !p.is_empty()).map(crate::drafts::platform_of);
+            let posts = crate::social::search_on(storage, query, place, platform, 8);
+            if posts.is_empty() {
+                return format!(
+                    "No posts on {} match that{}. Jelly only knows posts the user scrolled past in Chrome.",
+                    match platform {
+                        Some("linkedin") => "LinkedIn",
+                        Some(_) => "X",
+                        None => "X or LinkedIn",
+                    },
+                    if place == "all" || place.is_empty() { String::new() } else { format!(" in {place}") }
+                );
+            }
+            posts
+                .iter()
+                .map(|p| {
+                    let linkedin = p.platform == "linkedin";
+                    let kept = match (p.is_mine, p.bookmarked, p.liked, linkedin) {
+                        (true, ..) => " · their own post",
+                        (_, true, _, true) => " · they saved it",
+                        (_, true, _, false) => " · they bookmarked it",
+                        (_, _, true, true) => " · they reacted to it",
+                        (_, _, true, false) => " · they liked it",
+                        _ => "",
+                    };
+                    let when = p.posted_at.map(crate::episodes::clock_date).unwrap_or_default();
+                    if linkedin {
+                        return format!(
+                            "- LinkedIn · {}{} {} · {} reactions, {} comments{kept}\n  \"{}\"",
+                            p.author,
+                            p.headline.as_deref().map(|h| format!(" ({h})")).unwrap_or_default(),
+                            when,
+                            p.likes.unwrap_or(0),
+                            p.replies.unwrap_or(0),
+                            p.text.chars().take(600).collect::<String>().replace('\n', " "),
+                        );
+                    }
+                    format!(
+                        "- @{} ({}) {} · {} likes, {} replies, {} views{kept}\n  \"{}\"\n  {}",
+                        p.handle,
+                        p.author,
+                        when,
+                        p.likes.unwrap_or(0),
+                        p.replies.unwrap_or(0),
+                        p.views.unwrap_or(0),
+                        p.text.chars().take(400).collect::<String>().replace('\n', " "),
+                        p.url
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        "studio_skill" => {
+            let which = args.get("name").and_then(|q| q.as_str()).unwrap_or("").trim().to_lowercase();
+            let guide = |platform: &str| {
+                let g = crate::drafts::guide_for(platform);
+                g.split("\n## Sources").next().unwrap_or(g).split("\n---\n").nth(1).unwrap_or(g).trim().to_string()
+            };
+            if which.contains("guide") || which.starts_with("posting on") {
+                return guide(if which.contains("linkedin") { "linkedin" } else { "x" });
+            }
+            if which.is_empty() {
+                let mut lines = vec![
+                    "- Posting on X (built-in guide): what X's ranking rewards and punishes, each rule marked by its evidence.".to_string(),
+                    "- Posting on LinkedIn (built-in guide): what LinkedIn's feed rewards and punishes, each rule marked by its evidence.".to_string(),
+                ];
+                for r in crate::skills::list(storage) {
+                    lines.push(format!("- {} ({}): learned from {} posts, {}", r.name, r.kind, r.posts, r.source.label));
+                }
+                return format!("The user's Studio skills:\n{}", lines.join("\n"));
+            }
+            match crate::skills::find(storage, &which) {
+                Some(row) => match crate::skills::read(storage, &crate::skills::skills_dir(), &row.id) {
+                    Ok(f) => {
+                        let body = f.skill_md.split("\n---\n").nth(1).unwrap_or(&f.skill_md);
+                        format!("{} ({} skill, version {}):\n{}", row.name, row.kind, row.version, body.chars().take(7000).collect::<String>())
+                    }
+                    Err(e) => e,
+                },
+                None => "No Studio skill by that name. Call studio_skill with no name to list them.".to_string(),
+            }
+        }
+        "draft_x_post" => {
+            let topic = args.get("topic").and_then(|q| q.as_str()).unwrap_or("").trim();
+            if topic.is_empty() {
+                return "draft_x_post needs a topic.".to_string();
+            }
+            let thread = args.get("thread").and_then(|t| t.as_bool()).unwrap_or(false);
+            let skills: Vec<String> = args
+                .get("skills")
+                .and_then(|s| s.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            let platform = args.get("platform").and_then(|p| p.as_str()).unwrap_or("x");
+            match crate::drafts::write_from_request(storage, vectors, "chat", platform, topic, thread, &skills, now_ms) {
+                Ok(set) => crate::drafts::as_text(&set),
+                Err(e) => format!("Could not draft that: {e}"),
+            }
+        }
+        "search_memory" => {
+            let query = args.get("query").and_then(|q| q.as_str()).unwrap_or("").trim();
+            if query.is_empty() {
+                return "search_memory needs a query.".to_string();
+            }
+            let terms = crate::retrieval::extract_keywords(query);
+            // An explicit span from the model wins over the words; the
+            // words are still read for one when it gives none.
+            let day = |key: &str| -> Option<chrono::NaiveDate> {
+                chrono::NaiveDate::parse_from_str(args.get(key)?.as_str()?.trim(), "%Y-%m-%d").ok()
+            };
+            let explicit = match (day("start_date"), day("end_date")) {
+                (Some(s), Some(e)) if s <= e => Some((
+                    crate::tasks::at_time_ms(s, 0, 0).unwrap_or(0),
+                    crate::tasks::at_time_ms(e + chrono::Duration::days(1), 0, 0).unwrap_or(i64::MAX),
+                )),
+                _ => None,
+            };
+            // The model routes: "people" leans on what Jelly knows,
+            // "events" on what it saw, nothing lets the question decide.
+            let shape = match args.get("kind").and_then(|k| k.as_str()) {
+                Some("people") => Some(crate::memory_search::Shape::Semantic),
+                Some("events") => Some(crate::memory_search::Shape::Episodic),
+                _ => None,
+            };
+            let fused = crate::memory_search::search(storage, vectors, query, now_ms, explicit, shape);
+            if fused.hits.is_empty() {
+                storage.mark_usage("memory_miss");
+                return format!("Nothing observed matches {query:?}.");
+            }
+            // The current-state page of the work these belong to comes
+            // first, and a memory it replaced says so (work_now.rs).
+            let hits: Vec<crate::memory_search::MemoryHit> = fused.hits.into_iter().take(6).collect();
+            let n = std::cell::Cell::new(0usize);
+            crate::work_now::render_with_now(storage, &hits, |hit| {
+                if matches!(hit, crate::memory_search::MemoryHit::Event(_)) {
+                    n.set(n.get() + 1);
+                }
+                crate::memory_search::render_hit(hit, n.get(), &terms, 420, true)
+            })
+        }
+        crate::work_now::TOOL => crate::work_now::tool_answer(storage, vectors, args.get("about").and_then(|a| a.as_str()).unwrap_or("")),
+        "how_they_work" => {
+            let query = args.get("query").and_then(|q| q.as_str()).unwrap_or("").trim();
+            if query.is_empty() {
+                return "how_they_work needs a query.".to_string();
+            }
+            crate::procedural::tool_answer(storage, query, args.get("person").and_then(|p| p.as_str()))
+        }
+        "lookup_person" => {
+            let name = args.get("name").and_then(|n| n.as_str()).unwrap_or("").trim();
+            if name.is_empty() {
+                return "lookup_person needs a name.".to_string();
+            }
+            let Some(pid) = storage.find_person_by_name(name) else {
+                return format!("Jelly does not know anyone called {name:?}.");
+            };
+            let blurb = storage.people_context_for(&pid).unwrap_or_default();
+            // Plus anything the world model holds under that name.
+            let words: Vec<String> = name.to_lowercase().split_whitespace().map(str::to_string).collect();
+            let entities = storage.world_entities_for(&words, 3);
+            let mut out = if blurb.is_empty() { format!("{name}: known, but nothing settled about them yet.") } else { blurb };
+            // What their Google contact card says, when Google is connected.
+            if let Some(card) = storage.gcontact_line(&storage.person_display_name(&pid).unwrap_or_else(|| name.to_string())) {
+                out.push_str(&format!("\n{card}"));
+            }
+            for e in entities {
+                out.push_str(&format!("\n- {} ({}): {}", e.name, e.kind, e.summary));
+                if let Some(s) = e.status {
+                    out.push_str(&format!(" Currently: {s}"));
+                }
+            }
+            out
+        }
+        "show_coding_setup" => match crate::agents::app() {
+            Some(app) => crate::coding_setup::show_for_question(app),
+            None => "Could not open the coding steps just now. Say it is in Settings, Connected apps.".to_string(),
+        },
+        "show_what_i_can_do" => match crate::agents::app() {
+            Some(app) => crate::commands::show_feature_tour(app),
+            None => "Could not open the tour just now. Say in two or three short lines what Smart Jelly does instead.".to_string(),
+        },
+        "recent_notes" => {
+            let days = args.get("days").and_then(|d| d.as_i64()).unwrap_or(7).clamp(1, 90);
+            let notes = storage.recent_notes(now_ms - days * 86_400_000, 20);
+            if notes.is_empty() {
+                return format!("Nothing written down, no call cards and no meeting notes in the last {days} day(s).");
+            }
+            notes
+                .iter()
+                .map(|n| {
+                    let body: String = n.body.chars().take(300).collect::<String>().replace('\n', " ");
+                    let with = if n.with.is_empty() { String::new() } else { format!(" with {}", n.with.join(", ")) };
+                    let label = match n.kind.as_str() {
+                        "card" => "call card",
+                        "meeting" => "meeting",
+                        _ => "note",
+                    };
+                    format!("- {} [{label}] {}{with}: {body}", crate::episodes::clock_date(n.at), n.title)
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        "open_loops" => {
+            let open: Vec<_> = storage.list_tasks().into_iter().filter(|t| t.status == "open").collect();
+            if open.is_empty() {
+                return "Nothing is open.".to_string();
+            }
+            let states = crate::loop_owner::state_words(storage);
+            open.iter()
+                .map(|t| {
+                    format!(
+                        "- [{}] {}{}{}{}",
+                        t.id,
+                        t.description,
+                        t.contact.as_deref().map(|c| format!(" -- with {c}")).unwrap_or_default(),
+                        t.deadline_label.as_deref().filter(|d| !d.is_empty()).map(|d| format!(" -- due {d}")).unwrap_or_default(),
+                        states.get(&t.id).map(|w| format!(" -- {w}")).unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        "create_presentation" => crate::actions::propose_presentation(args),
+        "revise_presentation" => crate::actions::propose_revision(storage, args),
+        "create_document" => crate::actions::propose_document(args),
+        "create_spreadsheet" => crate::actions::propose_spreadsheet(args),
+        "create_calendar_event" => crate::actions::propose_event(storage, args),
+        "change_calendar_event" => crate::actions::propose_change(storage, args, now_ms),
+        "draft_email" => crate::actions::propose_email(storage, args),
+        // The screen, read now; a reply typed where they will send it.
+        "look_at_screen" => match crate::screen_look::read_now() {
+            Ok((w, text)) => format!("ON THEIR SCREEN NOW ({}{}):\n{}", w.app, if w.title.is_empty() { String::new() } else { format!(", \"{}\"", w.title) }, text),
+            Err(why) => format!("Could not look: {why}"),
+        },
+        "type_into_app" => {
+            let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let app = args.get("app").and_then(|v| v.as_str());
+            let asked = crate::actions::current_question();
+            if let Some(no) = crate::screen_look::may_type(&format!("User: {asked}"), text, app.unwrap_or("the app they were in")) {
+                return format!("Not typed: {no}");
+            }
+            // In their voice (`your_voice.rs`), measured against their own
+            // messages in the chat in front.
+            let target = crate::your_voice::Target::seen(storage, app.unwrap_or(""), "");
+            let first = text;
+            // A title, their words or a long piece is typed as given; only a
+            // new message gets their voice.
+            let as_is = args.get("as_is").and_then(|v| v.as_bool()).unwrap_or(false)
+                || args.get("field").and_then(|v| v.as_str()).is_some_and(|f| !f.trim().is_empty())
+                || first.chars().count() > 600
+                || first.contains("\n\n");
+            let (text, first_score, score) = if as_is {
+                (first.to_string(), None, None)
+            } else {
+                crate::your_voice::in_their_voice(storage, &target, &format!("User: {asked}"), first)
+            };
+            let text = text.as_str();
+            let typed = match crate::screen_look::type_into(app, text, &crate::screen_look::mentions_arg(args), crate::screen_look::Place::from_args(args)) {
+                Ok(t) => crate::screen_look::typed_report(&t, text.split_whitespace().count()),
+                Err(why) => return format!("Not typed: {}", why.for_model()),
+            };
+            if !as_is {
+                crate::your_voice::record(storage, "ask", &target, &[crate::your_voice::Ranked { text: text.to_string(), score }], Some((first, first_score)));
+            }
+            if !args.get("send").and_then(|v| v.as_bool()).unwrap_or(false) {
+                return typed;
+            }
+            match crate::screen_look::may_send(&format!("User: {asked}")) {
+                Some(no) => format!("{typed} Not sent: {no}"),
+                None => match crate::screen_look::send_typed(false) {
+                    Ok(sent) => format!("Typed and sent. {sent}"),
+                    Err(why) => format!("{typed} Not sent: {why}"),
+                },
+            }
+        }
+        // The copy in the Notepad, typed back word for word (a lost
+        // article must be restored, not rewritten).
+        "type_saved_note" => {
+            let note = args.get("note").and_then(|v| v.as_str()).unwrap_or("");
+            let app = args.get("app").and_then(|v| v.as_str());
+            let asked = crate::actions::current_question();
+            crate::screen_look::type_saved_note(storage, note, &format!("User: {asked}"), app, crate::screen_look::Place::from_args(args))
+        }
+        "calendar" => google_calendar(storage, args, now_ms),
+        "contacts" => google_contacts(storage, args),
+        "documents" => google_documents(storage, args),
+        "mail" => google_mail(storage, args, now_ms),
+        "recent_activity" => {
+            let days = args.get("days").and_then(|d| d.as_i64()).unwrap_or(1).clamp(1, 14);
+            let now = now_ms;
+            let episodes = storage.episodes_between(now - days * 86_400_000, now);
+            if episodes.is_empty() {
+                return format!("No activity recorded in the last {days} day(s).");
+            }
+            episodes
+                .iter()
+                .take(30)
+                .map(|e| {
+                    format!(
+                        "- {} {} ({} min) [{}] {}{}{}",
+                        crate::episodes::clock_date(e.started_at),
+                        crate::episodes::clock_time(e.started_at),
+                        e.duration_minutes.max(1),
+                        e.activity,
+                        e.title,
+                        e.subject.as_deref().map(|s| format!(" -- {s}")).unwrap_or_default(),
+                        e.summary.as_deref().map(|s| format!("\n    {s}")).unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        "related_memories" => {
+            let about = args.get("about").and_then(|a| a.as_str()).unwrap_or("").trim();
+            related(storage, about, now_ms, true)
+        }
+        "correct_memory" => {
+            let person = args.get("person").and_then(|p| p.as_str()).unwrap_or("").trim();
+            let fact_type = args.get("fact_type").and_then(|f| f.as_str()).unwrap_or("").trim().to_lowercase();
+            let new_value = args.get("new_value").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let old_value = args.get("old_value").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if person.is_empty()
+                || !matches!(fact_type.as_str(), "relation" | "role" | "employer" | "works_on" | "birthday" | "anniversary" | "pronoun" | "reach_on" | "writes_in" | "note")
+            {
+                return "correct_memory needs a person and a fact type.".to_string();
+            }
+            let pronoun_value;
+            let new_value = if fact_type == "pronoun" && !new_value.is_empty() {
+                match crate::memory_tools::pronoun_of(new_value) {
+                    Some(p) => {
+                        pronoun_value = p.to_string();
+                        pronoun_value.as_str()
+                    }
+                    None => return format!("{new_value:?} isn't he, she or they. Ask the user which."),
+                }
+            } else {
+                new_value
+            };
+            // A date is kept in one written form, "14 October", so the
+            // reminder pass can read it and a rejection matches what is
+            // stored however the user phrased it.
+            let (new_value, old_value) = if crate::storage::is_date_fact(&fact_type) {
+                let norm = |v: &str| {
+                    crate::remembered_dates::parse_value(v).map(|(m, d)| crate::remembered_dates::format_value(m, d))
+                };
+                match (new_value.is_empty(), norm(new_value)) {
+                    (false, None) => {
+                        return format!("{new_value:?} is not a day and month Jelly can keep -- say it like \"14 October\".")
+                    }
+                    (_, n) => (n.unwrap_or_default(), norm(old_value).unwrap_or_else(|| old_value.to_string())),
+                }
+            } else {
+                (new_value.to_string(), old_value.to_string())
+            };
+            let (new_value, old_value) = (new_value.as_str(), old_value.as_str());
+            let Some(pid) = storage.find_person_by_name(person) else {
+                return format!("Jelly does not know anyone called {person:?}, so there is nothing to correct.");
+            };
+            // The same two paths the People screen's buttons use: a
+            // confirmed value retires the others; a rejection drops one.
+            if !new_value.is_empty() {
+                if fact_type == "relation" {
+                    storage.confirm_person_relation(&pid, new_value);
+                } else if fact_type == "note" {
+                    storage.add_person_note(&pid, new_value, crate::jobs::now_ms());
+                } else if fact_type == "pronoun" || fact_type == "reach_on" || fact_type == "writes_in" {
+                    // One value at a time: the new word retires the old.
+                    storage.retire_other_user_facts(&pid, &fact_type, new_value);
+                    storage.set_person_fact_user_confirmed(&pid, &fact_type, new_value);
+                } else {
+                    storage.set_person_fact_user_confirmed(&pid, &fact_type, new_value);
+                }
+                storage.mark_usage("memory_correction");
+                println!("[people] corrected in conversation: {person} {fact_type} = {new_value:?}");
+                format!("Noted: {person}'s {fact_type} is now {new_value:?}. Earlier values are retired as of today.")
+            } else if !old_value.is_empty() {
+                storage.reject_person_fact(&pid, &fact_type, old_value);
+                storage.mark_usage("memory_correction");
+                println!("[people] rejected in conversation: {person} {fact_type} != {old_value:?}");
+                format!("Noted: {old_value:?} is no longer held as {person}'s {fact_type}.")
+            } else {
+                "correct_memory needs either what is true now or which value is wrong.".to_string()
+            }
+        }
+        other => format!("No tool called {other:?}."),
+    }
+}
+
+/// He, she or they, however the user said it: "male" or "a guy" is he.
+pub fn pronoun_of(v: &str) -> Option<&'static str> {
+    let v = v.trim().to_lowercase();
+    let v = v.trim_start_matches("a ").trim_start_matches("an ");
+    match v {
+        "he" | "him" | "his" | "male" | "man" | "boy" | "guy" | "he/him" => Some("he"),
+        "she" | "her" | "hers" | "female" | "woman" | "girl" | "she/her" => Some("she"),
+        "they" | "them" | "their" | "they/them" | "non-binary" | "nonbinary" => Some("they"),
+        _ => None,
+    }
+}
+
+fn day_arg(args: &serde_json::Value, key: &str) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(args.get(key)?.as_str()?.trim(), "%Y-%m-%d").ok()
+}
+
+fn not_connected(app: &str) -> String {
+    format!("{app} isn't connected to Smart Jelly. The user can connect it in Settings › Connected apps › Google apps.")
+}
+
+fn google_calendar(storage: &Storage, args: &serde_json::Value, now_ms: i64) -> String {
+    use chrono::TimeZone;
+    let today = chrono::Local.timestamp_millis_opt(now_ms).single().map(|t| t.date_naive()).unwrap_or_default();
+    let start = day_arg(args, "start_date").unwrap_or(today);
+    let end = day_arg(args, "end_date").filter(|e| *e >= start).unwrap_or(start);
+    let (Some(s), Some(e)) = (crate::tasks::at_time_ms(start, 0, 0), crate::tasks::at_time_ms(end + chrono::Duration::days(1), 0, 0)) else {
+        return "That isn't a date range Smart Jelly can read.".into();
+    };
+    let events = storage.gcal_events_between(s, e);
+    if events.is_empty() {
+        if !crate::google_auth::connected() {
+            return not_connected("Google Calendar");
+        }
+        return format!("Nothing on the calendar from {start} to {end}.");
+    }
+    let lines: Vec<String> = events
+        .iter()
+        .take(60)
+        .map(|ev| {
+            let when = if ev.all_day {
+                format!("{} (all day)", crate::episodes::clock_date(ev.start_ms))
+            } else {
+                format!("{} {} to {}", crate::episodes::clock_date(ev.start_ms), crate::episodes::clock_time(ev.start_ms), crate::episodes::clock_time(ev.end_ms))
+            };
+            let with = ev.attendee_names();
+            let declined = if ev.my_response.as_deref() == Some("declined") { " [the user declined]" } else { "" };
+            let state = if ev.end_ms <= now_ms {
+                " [already over]"
+            } else if ev.start_ms <= now_ms {
+                " [happening now]"
+            } else {
+                ""
+            };
+            format!(
+                "- {when}: {}{}{}{declined}{state}",
+                ev.title,
+                if with.is_empty() { String::new() } else { format!(" -- with {}", with.join(", ")) },
+                if ev.meet_link.is_some() { " (video call)" } else { "" }
+            )
+        })
+        .collect();
+    format!("Google Calendar, {start} to {end}:\n{}", lines.join("\n"))
+}
+
+fn google_contacts(storage: &Storage, args: &serde_json::Value) -> String {
+    let query = args.get("query").and_then(|q| q.as_str()).unwrap_or("").trim();
+    let (saved, other, lines) = storage.gcontact_search(query, 25);
+    if saved + other == 0 {
+        if !crate::google_auth::connected() {
+            return not_connected("Google Contacts");
+        }
+        return "No contacts have been read from Google yet.".into();
+    }
+    let head = format!("Google Contacts: {saved} saved, plus {other} people the user emailed but never saved (\"other contacts\").");
+    if lines.is_empty() {
+        return format!("{head}\nNobody matches {query:?}.");
+    }
+    let which = if query.is_empty() { "Some of them".to_string() } else { format!("Matching {query:?}") };
+    let lines: Vec<String> = lines.iter().map(|l| crate::google_sync::with_address_note(l)).collect();
+    format!("{head}\n{which}:\n{}", lines.join("\n"))
+}
+
+fn google_documents(storage: &Storage, args: &serde_json::Value) -> String {
+    let (kind, label) = match args.get("kind").and_then(|k| k.as_str()).unwrap_or("all") {
+        "docs" => (Some("document"), "Google Docs"),
+        "sheets" => (Some("spreadsheet"), "Google Sheets"),
+        "slides" => (Some("presentation"), "Google Slides presentations"),
+        _ => (None, "Google Docs, Sheets and Slides"),
+    };
+    let name = args.get("name").and_then(|n| n.as_str()).filter(|n| !n.trim().is_empty());
+    let (total, files) = storage.gdrive_list(kind, name, 40);
+    // One match by name: hand over what it says, so "summarise the Q4
+    // plan" reads the Q4 plan rather than whatever search ranks first.
+    if name.is_some() && total == 1 {
+        if let Some(f) = files.first().and_then(|f| storage.gdrive_file(&f.id)) {
+            let text: String = f.text.chars().take(12_000).collect();
+            return format!(
+                "{}: {} (last edited {}{})\n\n{}",
+                f.kind_label(),
+                f.name,
+                crate::episodes::clock_date(f.modified_ms),
+                if f.owners.is_empty() { String::new() } else { format!(", owned by {}", f.owners) },
+                if text.trim().is_empty() { "(Smart Jelly couldn't read its text.)".to_string() } else { text }
+            );
+        }
+    }
+    if total == 0 {
+        if !crate::google_auth::connected() {
+            return not_connected("Google Drive");
+        }
+        return format!("No {label}{} edited in the last six months.", name.map(|n| format!(" named like {n:?}")).unwrap_or_default());
+    }
+    let lines: Vec<String> = files
+        .iter()
+        .map(|f| {
+            format!(
+                "- {} ({}, last edited {}{})",
+                f.name,
+                f.kind_label(),
+                crate::episodes::clock_date(f.modified_ms),
+                if f.owners.is_empty() { String::new() } else { format!(", owned by {}", f.owners) }
+            )
+        })
+        .collect();
+    format!(
+        "{total} {label}{} edited in the last six months (Smart Jelly reads Drive back that far){}:\n{}",
+        name.map(|n| format!(" named like {n:?}")).unwrap_or_default(),
+        if total > files.len() { format!("; the newest {}", files.len()) } else { String::new() },
+        lines.join("\n")
+    )
+}
+
+fn google_mail(storage: &Storage, args: &serde_json::Value, now_ms: i64) -> String {
+    let about = args.get("about").and_then(|a| a.as_str()).map(str::trim).filter(|a| !a.is_empty());
+    if let Some(search) = args.get("search").and_then(|a| a.as_str()).map(str::trim).filter(|a| !a.is_empty()) {
+        return match crate::google_sync::gmail_read(storage, search, 6) {
+            Ok(mails) if mails.is_empty() => format!("Nothing in the user's Gmail matches {search:?} (all of Gmail searched, any date)."),
+            Ok(mails) => format!(
+                "Searched all of the user's Gmail for {search:?}, any date; the matching mails, newest first, with what each says:\n{}",
+                crate::google_sync::mails_block(&mails, 1_500)
+            ),
+            Err(_) if !crate::google_auth::connected() => not_connected("Gmail"),
+            Err(e) => {
+                println!("[mail] gmail search {search:?} failed: {e}");
+                "Gmail could not be searched just now.".into()
+            }
+        };
+    }
+    if args.get("needs_attention").and_then(|n| n.as_bool()).unwrap_or(false) {
+        // Each item says which inbox it is from (items read off the
+        // screen from other accounts would otherwise be named as if they
+        // were in the connected Gmail, and could not be found there). The
+        // connected account's own mail comes first.
+        let connected = crate::google_auth::load().map(|t| t.email).filter(|e| !e.is_empty());
+        let mut api: Vec<String> = Vec::new();
+        let mut screen: Vec<String> = Vec::new();
+        for m in storage.list_mail_items(&["pending", "seen", "kept", "remind_pending"]).into_iter().take(40) {
+            if about.is_some_and(|a| !format!("{} {}", m.sender, m.summary).to_lowercase().contains(&a.to_lowercase())) {
+                continue;
+            }
+            let via_api = storage.mail_item_via_gmail_api(&m.id);
+            let account = if via_api {
+                format!("in Gmail {}", connected.clone().unwrap_or_else(|| "(connected account)".into()))
+            } else {
+                match m.account_id.as_deref().filter(|a| !a.is_empty()) {
+                    Some(a) => format!("seen on screen in {a}"),
+                    None => format!("seen on screen in {}", m.site.clone().unwrap_or_else(|| m.app_name.clone())),
+                }
+            };
+            let line = format!("- [{}] {} -- {} ({}; {account})", m.category, m.sender, m.summary, crate::episodes::clock_date(m.created_at));
+            if via_api { api.push(line) } else { screen.push(line) }
+        }
+        let mut lines: Vec<String> = api.into_iter().take(15).chain(screen.into_iter().take(10)).collect();
+        let replies: Vec<String> = storage
+            .list_tasks()
+            .into_iter()
+            .filter(|t| t.status == "open" && (t.kind == "reply" || t.also_needs_reply))
+            .filter(|t| crate::home::source_key(t.source_site.as_deref().unwrap_or(&t.source_app_name)) == "gmail")
+            .take(15)
+            .map(|t| format!("- reply owed: {}{}", t.description, t.contact.as_deref().map(|c| format!(" (to {c})")).unwrap_or_default()))
+            .collect();
+        lines.extend(replies);
+        if lines.is_empty() {
+            if !crate::google_auth::connected() {
+                return "No mail is waiting on the user that Smart Jelly has seen. Gmail isn't connected, so only mail read on screen counts; the user can connect it in Settings › Connected apps.".into();
+            }
+            // Nothing sorted as needing attention (the sorting runs in the
+            // background and may not have run): the newest mail itself,
+            // for the model to judge, rather than "nothing waiting" (live
+            // 2026-10-25, with a bill due and a security notice unread).
+            let recent = storage.gmail_recent(now_ms - 3 * 86_400_000, about, 15);
+            if recent.is_empty() {
+                return format!(
+                    "Nothing in the user's mail has been sorted as waiting on them, and no mail from the last 3 days is here yet (newest mail here: {}).",
+                    storage.newest_gmail_ts().map(crate::episodes::clock_date).unwrap_or_else(|| "none".into())
+                );
+            }
+            let lines: Vec<String> = recent
+                .iter()
+                .map(|e| {
+                    let field = |k: &str| e.content.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").trim().to_string();
+                    let body: String = e.content.split("\n\n").nth(1).unwrap_or("").replace('\n', " ").chars().take(160).collect();
+                    format!("- {} -- {} ({}): {body}", field("From:"), field("Subject:"), crate::episodes::clock_date(e.ts_utc))
+                })
+                .collect();
+            return format!("Nothing has been sorted as needing attention yet. The newest mail from the last 3 days, for you to judge what needs the user (requests, bills, deadlines, security, replies owed):\n{}", lines.join("\n"));
+        }
+        return format!(
+            "Mail that needs the user's attention, each with the inbox it is from{}. Say which inbox each item is in when you answer:\n{}",
+            connected.as_deref().map(|e| format!(" (the connected Gmail is {e})")).unwrap_or_default(),
+            lines.join("\n")
+        );
+    }
+    let days = args.get("days").and_then(|d| d.as_i64()).unwrap_or(7).clamp(1, 30);
+    let mails = storage.gmail_recent(now_ms - days * 86_400_000, about, 30);
+    if mails.is_empty() {
+        if !crate::google_auth::connected() {
+            return not_connected("Gmail");
+        }
+        return format!("No mail{} in the last {days} day(s) that Smart Jelly has read yet.", about.map(|a| format!(" about {a:?}")).unwrap_or_default());
+    }
+    let lines: Vec<String> = mails
+        .iter()
+        .map(|e| {
+            let field = |k: &str| e.content.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").trim().to_string();
+            let body = e.content.split("\n\n").nth(1).unwrap_or("").replace('\n', " ");
+            let start: String = body.chars().take(140).collect();
+            format!("- {} · from {} · {}: {}", crate::episodes::clock_date(e.ts_utc), field("From:"), field("Subject:"), start)
+        })
+        .collect();
+    let account = crate::google_auth::load().map(|t| t.email).filter(|e| !e.is_empty()).unwrap_or_else(|| "the connected account".into());
+    format!("Recent mail in Gmail {account} (last {days} day(s), newest first; read through the Google connection):\n{}", lines.join("\n"))
+}
+
+/// What is associated with a person, workstream or thing. `rehearse`:
+/// recalling strengthens the associations that answered (Ask Jelly);
+/// off for MCP, which only ever reads.
+pub fn related(storage: &Storage, about: &str, now_ms: i64, rehearse: bool) -> String {
+    if about.is_empty() {
+        return "related_memories needs something to start from.".to_string();
+    }
+    let now = now_ms;
+    let mut seeds: Vec<(String, String)> = Vec::new();
+    if let Some(pid) = storage.find_person_by_name(about) {
+        seeds.push(("person".to_string(), pid));
+    }
+    for w in storage.list_workstreams() {
+        if w.title.eq_ignore_ascii_case(about) || Storage::descriptions_are_similar(&w.title, about) {
+            seeds.push(("workstream".to_string(), w.id));
+        }
+    }
+    if seeds.is_empty() {
+        storage.mark_usage("memory_miss");
+        return format!("Nothing in memory is associated with {about:?} yet.");
+    }
+    let hits = storage.activate(&seeds, 2, 12, now);
+    if hits.is_empty() {
+        storage.mark_usage("memory_miss");
+        return format!("{about:?} is known, but nothing is associated with it yet.");
+    }
+    // Recalling is rehearsal (when `rehearse`): the edges that answered
+    // are held a little longer for it. Weakly -- a retrieval is not a fresh
+    // observation, and a question asked twice must not make a
+    // faint association look strong.
+    // Reconsolidation: only an association between two things
+    // that are still current is strengthened by being recalled.
+    // Recalling a finished task or a dropped meeting is not
+    // evidence the link should be held longer; it is left to fade.
+    for seed in seeds.iter().filter(|_| rehearse) {
+        for e in storage.edges_touching((&seed.0, &seed.1), now) {
+            if !hits.iter().any(|(n, _)| *n == e.src || *n == e.dst) {
+                continue;
+            }
+            if storage.edge_endpoint_live(&e.src.0, &e.src.1) && storage.edge_endpoint_live(&e.dst.0, &e.dst.1) {
+                storage.reinforce_edge((&e.src.0, &e.src.1), (&e.dst.0, &e.dst.1), &e.relation, now, 0.25);
+            }
+        }
+    }
+    hits.iter()
+        .map(|((kind, id), act)| {
+            let label = match kind.as_str() {
+                "person" => storage.person_display_name(id).unwrap_or_else(|| id.clone()),
+                "workstream" => storage.list_workstreams().into_iter().find(|w| w.id == *id).map(|w| format!("{} ({}, {} min)", w.title, w.status, w.minutes)).unwrap_or_else(|| id.clone()),
+                "meeting" => storage.meeting_brief(id).map(|(t, with, _)| if with.is_empty() { t } else { format!("{t} with {with}") }).unwrap_or_else(|| id.clone()),
+                "task" => storage.list_tasks().into_iter().find(|t| t.id == *id).map(|t| t.description).unwrap_or_else(|| id.clone()),
+                "episode" => "a stretch of activity".to_string(),
+                _ => id.clone(),
+            };
+            format!("- [{kind}] {label} (association {:.0}%)", act * 100.0)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn every_read_an_agent_has_is_a_real_tool_and_is_named_to_it() {
+        let line = super::agent_access_line();
+        for name in super::AGENT_READS.iter().chain(super::AGENT_ACTS) {
+            assert!(super::schemas().iter().any(|s| s["function"]["name"] == *name), "{name} has no definition");
+            assert!(line.contains(&format!("- {name}(")), "{name} is not named to agents: {line}");
+        }
+        // Whatever makes, changes or sends waits for a yes: it is an act, never a read.
+        for acts in ["draft_email", "create_calendar_event", "change_calendar_event", "create_document", "correct_memory", "type_into_app", "type_saved_note", "message_agent"] {
+            assert!(super::AGENT_ACTS.contains(&acts) && !super::AGENT_READS.contains(&acts));
+        }
+    }
+    #[test]
+    fn an_answer_that_has_the_web_already_does_not_search_again() {
+        let storage = Storage::in_memory_for_tests();
+        let names = |t: &[serde_json::Value]| t.iter().filter_map(|x| x.pointer("/function/name").and_then(|n| n.as_str()).map(str::to_string)).collect::<Vec<_>>();
+        assert!(names(&answer_tools(&storage, false)).contains(&WEB_TOOL.to_string()));
+        let without = names(&answer_tools(&storage, true));
+        assert!(!without.contains(&WEB_TOOL.to_string()) && without.contains(&"search_memory".to_string()), "{without:?}");
+    }
+
+    use super::*;
+
+    fn names(tools: &[serde_json::Value]) -> Vec<String> {
+        tools.iter().filter_map(|t| t.pointer("/function/name").and_then(|n| n.as_str()).map(str::to_string)).collect()
+    }
+
+    /// Context confusion (2026-10-22): a question starts with the lookups
+    /// only, and `more_tools` opens the rest by group, for this answer.
+    #[test]
+    fn a_question_starts_with_lookups_and_opens_the_rest_by_group() {
+        let s = Storage::in_memory_for_tests();
+        s.set_string_setting("admin_features", r#"{"google_apps":true,"agents":true,"screen_studio":true}"#);
+        let start = names(&starting_tools(&s));
+        assert!(start.contains(&"search_memory".to_string()) && start.contains(&"mail".to_string()));
+        for (_, _, tools) in TOOL_GROUPS {
+            for t in *tools {
+                assert!(!start.contains(&t.to_string()), "{t} offered before it was asked for");
+            }
+        }
+        assert!(start.contains(&MORE_TOOLS.to_string()));
+        // Every chat can read the agents from the start;
+        // what acts on them waits for the group.
+        for t in ["list_agents", "agent_status", "agent_history"] {
+            assert!(start.contains(&t.to_string()), "{t} not offered from the start");
+        }
+        for t in ["message_agent", "stop_agent", "make_agent", "export_agent_skills"] {
+            assert!(!start.contains(&t.to_string()) && grouped(t), "{t} should wait for the agents group");
+        }
+        // Exporting skills writes a file: it opens with the agents group.
+        assert!(open_group(&s, &serde_json::json!({"group": "agents"})).contains("export_agent_skills"));
+        assert!(names(&crate::openai::take_offered_for_tests()).contains(&"export_agent_skills".to_string()));
+        // The web is a lookup for typed questions; the voice and the
+        // benchmarks, which read `schemas()`, do not get it.
+        assert!(start.contains(&WEB_TOOL.to_string()));
+        assert!(!names(schemas()).contains(&WEB_TOOL.to_string()));
+        // Every tool the reader may use is either offered or in a group.
+        for t in names(&schemas_for(&s)) {
+            assert!(start.contains(&t) || grouped(&t), "{t} can never be reached");
+        }
+
+        let said = open_group(&s, &serde_json::json!({"group": "make"}));
+        assert!(said.contains("draft_email"), "{said}");
+        let offered = crate::openai::take_offered_for_tests();
+        assert!(names(&offered).contains(&"create_presentation".to_string()));
+        assert!(open_group(&s, &serde_json::json!({"group": "nonsense"})).contains("make"));
+    }
+
+    /// Writes what an Ask Jelly question is offered, before and after
+    /// tool groups, for the replay in the scratchpad (no model is called):
+    /// `ASK_TOOLS_OUT=/path cargo test --lib dump_ask_tools -- --ignored`.
+    #[test]
+    #[ignore]
+    fn dump_ask_tools() {
+        let Ok(out) = std::env::var("ASK_TOOLS_OUT") else { return };
+        let s = Storage::in_memory_for_tests();
+        s.set_string_setting("admin_features", r#"{"google_apps":true,"agents":true,"screen_studio":true}"#);
+        let groups: serde_json::Map<String, serde_json::Value> = TOOL_GROUPS.iter().map(|(g, _, t)| (g.to_string(), serde_json::json!(t))).collect();
+        let v = serde_json::json!({
+            "system": crate::deliberation::ask_system(),
+            "all": schemas_for(&s),
+            "start": starting_tools(&s),
+            "groups": groups,
+        });
+        std::fs::write(out, v.to_string()).unwrap();
+    }
+
+    /// A group with nothing allowed in it is not offered, and agents' tools
+    /// are not offered while agents are off.
+    #[test]
+    fn switched_off_groups_are_not_offered() {
+        let s = Storage::in_memory_for_tests();
+        s.set_string_setting("admin_features", r#"{"google_apps":false,"agents":false,"screen_studio":false}"#);
+        assert!(!names(&schemas_for(&s)).contains(&"make_agent".to_string()));
+        assert!(!names(&schemas_for(&s)).contains(&"export_agent_skills".to_string()));
+        let start = starting_tools(&s);
+        for t in ["list_agents", "agent_status", "agent_history"] {
+            assert!(!names(&start).contains(&t.to_string()), "{t} offered while agents are off");
+        }
+        // Without Google, "make" still opens for typing a reply into the
+        // app they are in (2026-10-30), and only for that.
+        assert!(names(&start).contains(&MORE_TOOLS.to_string()), "make can open for type_into_app");
+        let all = names(&schemas_for(&s));
+        assert!(all.contains(&"type_into_app".to_string()) && !all.contains(&"create_calendar_event".to_string()));
+        assert!(open_group(&s, &serde_json::json!({"group": "agents"})).contains("aren't available"));
+        assert!(crate::openai::take_offered_for_tests().is_empty());
+    }
+
+    /// A person's gender is read however it is said.
+    #[test]
+    fn he_she_or_they_however_it_is_said() {
+        assert_eq!(pronoun_of("male"), Some("he"));
+        assert_eq!(pronoun_of("a guy"), Some("he"));
+        assert_eq!(pronoun_of("She"), Some("she"));
+        assert_eq!(pronoun_of("they/them"), Some("they"));
+        assert_eq!(pronoun_of("tall"), None);
+    }
+
+    /// Studio's tools exist only while the admin has Studio on for this
+    /// person: a hidden screen must not answer by chat or voice.
+    #[test]
+    fn studio_tools_follow_the_admin_switch() {
+        let storage = Storage::in_memory_for_tests();
+        let names = |s: &Storage| schemas_for(s).iter().filter_map(|t| t.pointer("/function/name").and_then(|n| n.as_str()).map(String::from)).collect::<Vec<_>>();
+        assert!(!names(&storage).iter().any(|n| STUDIO_TOOLS.contains(&n.as_str())), "off by default");
+        assert!(studio_blocked(&storage, "draft_x_post"), "a call is refused too, not just hidden");
+        assert!(!studio_blocked(&storage, "search_memory"));
+        storage.set_string_setting("admin_features", r#"{"screen_studio":true}"#);
+        for t in STUDIO_TOOLS {
+            assert!(names(&storage).iter().any(|n| n == t), "{t} offered when Studio is on");
+        }
+        assert!(!studio_blocked(&storage, "draft_x_post"));
+    }
+}

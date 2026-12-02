@@ -1,0 +1,2008 @@
+//! Look and explain. Holding ⌥A (a tap still opens Talk) brings up a
+//! clear layer over the screen: the person circles what they mean and asks
+//! out loud. Only the circled area is pictured. gpt-6.2-sol answers with a
+//! drawing plan (what to say, where to point, a card that builds step by
+//! step), the layer draws it in time with Talk's voice, and the whole
+//! explanation is kept as an Ask Jelly chat.
+//!
+//! Nothing is read until the key is held; never-read apps are never
+//! pictured; while Jelly takes its own picture the layer shows only its
+//! board, so a circle on the board asks about the board (screenshots see
+//! the layer).
+
+#[cfg(target_os = "macos")]
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+#[cfg(target_os = "macos")]
+use objc2_app_kit::{NSEvent, NSPanel, NSScreen, NSWindowSharingType};
+#[cfg(target_os = "macos")]
+use objc2_foundation::MainThreadMarker;
+use tauri::{AppHandle, Emitter, Manager};
+
+pub const WINDOW_LABEL: &str = "look";
+/// How long ⌥A is held before the layer comes up (a tap is Talk's).
+const HOLD_MS: u64 = 350;
+/// A circled area answers questions for this long.
+const REGION_FRESH: Duration = Duration::from_secs(300);
+
+/// ⌥A is down right now.
+static HOLD: AtomicBool = AtomicBool::new(false);
+/// The layer is up (circling, thinking or drawing).
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The cursor draws (⌥A held, nothing circled yet).
+static CIRCLING: AtomicBool = AtomicBool::new(false);
+/// An explanation is being worked out.
+static THINKING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone)]
+pub struct Region {
+    /// Global screen points, top-left origin (the layer's own coordinates).
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub jpeg: Vec<u8>,
+    pub img_w: u32,
+    pub img_h: u32,
+    pub app: String,
+    /// The app in front when the area was circled: the drawing shows only
+    /// while it still is.
+    pub pid: i32,
+    pub at: Instant,
+}
+
+static REGION: Mutex<Option<Region>> = Mutex::new(None);
+/// The card's place on the layer, so the mouse can reach it (its close
+/// button) while every other click goes through to the apps underneath.
+static CARD_RECT: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
+static POINTER_IN_CARD: AtomicBool = AtomicBool::new(false);
+/// The main (menu bar) screen's height in points, for turning AppKit's
+/// bottom-up cursor position into the layer's top-down one. Read on the
+/// main thread when the layer is placed.
+static PRIMARY_H: Mutex<f64> = Mutex::new(0.0);
+static PRIMARY_W: Mutex<f64> = Mutex::new(0.0);
+/// Where the cursor went while ⌥A was held (layer points), and when the
+/// circling began: whatever they said from then on is the question.
+static PATH: Mutex<Vec<(f64, f64)>> = Mutex::new(Vec::new());
+static CIRCLE_AT: Mutex<Option<Instant>> = Mutex::new(None);
+/// Let go, the area is being pictured: a question Talk passes on now is
+/// kept for it, never answered from the area circled before.
+static PICTURING: AtomicBool = AtomicBool::new(false);
+static PENDING_Q: Mutex<Option<String>> = Mutex::new(None);
+/// Talk set a question aside while ⌘⌥ was held and nothing was circled yet:
+/// let go without a circle and it is handed back to be answered as usual
+/// (live 2026-11-03: "Looking, sir", then Ask Jelly closed with no answer).
+static HELD_ASK: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+fn panel(app: &AppHandle) -> Option<&'static NSPanel> {
+    let w = app.get_webview_window(WINDOW_LABEL)?;
+    let ptr = w.ns_window().ok()?;
+    // SAFETY: the live NSPanel backing the look window (converted at build).
+    Some(unsafe { &*ptr.cast::<NSPanel>() })
+}
+
+/// Windows: the layer is an always-on-top window that is shown without
+/// taking the keyboard. Its methods carry the Mac panel's names so the
+/// code that shows, hides and un-clicks it reads one way.
+#[cfg(windows)]
+struct Layer(tauri::WebviewWindow);
+
+/// Screen pixels per layer point on the main screen. The layer draws in
+/// points; the cursor and the picture are in pixels.
+#[cfg(windows)]
+static SCALE: Mutex<f64> = Mutex::new(1.0);
+
+#[cfg(windows)]
+fn panel(app: &AppHandle) -> Option<Layer> {
+    app.get_webview_window(WINDOW_LABEL).map(Layer)
+}
+
+#[cfg(windows)]
+#[allow(non_snake_case)]
+impl Layer {
+    fn hwnd(&self) -> Option<windows::Win32::Foundation::HWND> {
+        self.0.hwnd().ok().map(|h| windows::Win32::Foundation::HWND(h.0 as *mut core::ffi::c_void))
+    }
+
+    fn setIgnoresMouseEvents(&self, ignores: bool) {
+        let _ = self.0.set_ignore_cursor_events(ignores);
+    }
+
+    fn orderOut(&self, _sender: Option<()>) {
+        let _ = self.0.hide();
+    }
+
+    /// Shown above everything without coming to the front as an app:
+    /// whatever the person was typing in keeps the keyboard.
+    fn orderFrontRegardless(&self) {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE};
+        let Some(hwnd) = self.hwnd() else { return };
+        // SAFETY: plain calls on our own live window.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/// Sizes the layer to the main screen, above other windows, ignoring the
+/// mouse until it is needed, and never taking the keyboard on a click.
+#[cfg(windows)]
+pub fn install(app: &AppHandle) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, SetWindowLongW, GWL_EXSTYLE, WS_EX_NOACTIVATE};
+    let Some(p) = panel(app) else { return };
+    if let Ok(Some(screen)) = p.0.primary_monitor() {
+        let scale = screen.scale_factor().max(0.1);
+        let (size, at) = (*screen.size(), *screen.position());
+        *SCALE.lock().unwrap() = scale;
+        *PRIMARY_W.lock().unwrap() = size.width as f64 / scale;
+        *PRIMARY_H.lock().unwrap() = size.height as f64 / scale;
+        let _ = p.0.set_position(tauri::PhysicalPosition::new(at.x, at.y));
+        let _ = p.0.set_size(tauri::PhysicalSize::new(size.width, size.height));
+    }
+    p.setIgnoresMouseEvents(true);
+    let _ = p.0.set_always_on_top(true);
+    if let Some(hwnd) = p.hwnd() {
+        // SAFETY: reads and sets one style word of our own window.
+        unsafe {
+            let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as i32);
+        }
+    }
+}
+
+/// Sizes the layer to the main screen, above full-screen apps, and ignoring
+/// the mouse until it is needed.
+#[cfg(target_os = "macos")]
+pub fn install(app: &AppHandle) {
+    let Some(p) = panel(app) else { return };
+    if let Some(mtm) = MainThreadMarker::new() {
+        // The first screen holds the menu bar and the global origin.
+        if let Some(screen) = NSScreen::screens(mtm).firstObject() {
+            let frame = screen.frame();
+            *PRIMARY_H.lock().unwrap() = frame.size.height;
+            *PRIMARY_W.lock().unwrap() = frame.size.width;
+            p.setFrame_display(frame, false);
+        }
+    }
+    // Seen in screenshots and screen shares, so the board can be
+    // screenshotted. Hidden only while Jelly takes its own
+    // picture of the circled area (`picture_area`).
+    p.setSharingType(NSWindowSharingType::ReadOnly);
+    p.setIgnoresMouseEvents(true);
+    p.setLevel(1000); // above menus and full-screen video
+    // A panel made non-activating after it was built can still activate the
+    // app on a click (AppKit keeps the old window-server flag); this
+    // private switch sets it for real. Asked only when it exists.
+    unsafe {
+        let sel = objc2::sel!(_setPreventsActivation:);
+        let responds: bool = objc2::msg_send![p, respondsToSelector: sel];
+        if responds {
+            let _: () = objc2::msg_send![p, _setPreventsActivation: true];
+        }
+    }
+}
+
+fn set_mouse(app: &AppHandle, takes: bool) {
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(p) = panel(&app2) {
+            p.setIgnoresMouseEvents(!takes);
+        }
+    });
+}
+
+fn show(app: &AppHandle) {
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        install(&app2);
+        if let Some(p) = panel(&app2) {
+            if CIRCLING.load(Ordering::SeqCst) || !AWAY.load(Ordering::SeqCst) {
+                p.orderFrontRegardless();
+            }
+        }
+    });
+}
+
+/// Puts the layer away and forgets the drawing (not the circled area, which
+/// follow-ups reuse).
+pub fn clear(app: &AppHandle) {
+    // Whatever was being worked out or said stops with it.
+    cancel_explanations();
+    ACTIVE.store(false, Ordering::SeqCst);
+    BOARD_UP.store(false, Ordering::SeqCst);
+    AWAY.store(false, Ordering::SeqCst);
+    CIRCLING.store(false, Ordering::SeqCst);
+    *CARD_RECT.lock().unwrap() = None;
+    let _ = app.emit("look-mode", serde_json::json!({ "mode": "idle" }));
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(p) = panel(&app2) {
+            p.setIgnoresMouseEvents(true);
+            p.orderOut(None);
+        }
+    });
+}
+
+/// ⌥A went down (lib.rs `ptt_pressed`): after HOLD_MS still down, the layer
+/// comes up and the cursor draws.
+pub fn hold_started(app: &AppHandle) {
+    HOLD.store(true, Ordering::SeqCst);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(HOLD_MS));
+        if !HOLD.load(Ordering::SeqCst) {
+            return;
+        }
+        // Both kinds of explanation switched off (Settings › Features,
+        // 2026-11-24): holding only asks, nothing is circled.
+        if !crate::user_features::look_any_on(&app.state::<crate::storage::Storage>()) {
+            return;
+        }
+        ACTIVE.store(true, Ordering::SeqCst);
+        CIRCLING.store(true, Ordering::SeqCst);
+        *CARD_RECT.lock().unwrap() = None;
+        PATH.lock().unwrap().clear();
+        AWAY.store(false, Ordering::SeqCst);
+        *CIRCLE_AT.lock().unwrap() = Some(Instant::now());
+        show(&app);
+        // The layer never takes the mouse while circling: the cursor is
+        // followed here, and a click on the layer brought Smart Jelly to the
+        // front.
+        set_mouse(&app, false);
+        let _ = app.emit("look-mode", serde_json::json!({ "mode": "circle" }));
+        crate::modifier_chord::log("[look] circling");
+        crate::agent::note_circling();
+        follow_cursor(app);
+    });
+}
+
+/// The cursor, in layer points (top-left origin).
+#[cfg(windows)]
+fn cursor() -> (f64, f64) {
+    let mut at = windows::Win32::Foundation::POINT::default();
+    // SAFETY: writes one POINT.
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) };
+    let scale = *SCALE.lock().unwrap();
+    (at.x as f64 / scale, at.y as f64 / scale)
+}
+
+/// The cursor, in layer points (top-left origin).
+#[cfg(target_os = "macos")]
+fn cursor() -> (f64, f64) {
+    let loc = NSEvent::mouseLocation();
+    let h = *PRIMARY_H.lock().unwrap();
+    (loc.x, if h > 0.0 { h - loc.y } else { loc.y })
+}
+
+/// While ⌥A is held the cursor draws, button down or not (drawing only on
+/// a drag meant moving the cursor drew nothing). Each new point goes to
+/// the layer.
+fn follow_cursor(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last = (f64::NAN, f64::NAN);
+        while CIRCLING.load(Ordering::SeqCst) {
+            let (x, y) = cursor();
+            if last.0.is_nan() || (x - last.0).abs() + (y - last.1).abs() >= 2.0 {
+                last = (x, y);
+                PATH.lock().unwrap().push((x, y));
+                let _ = app.emit("look-path", serde_json::json!({ "x": x, "y": y }));
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    });
+}
+
+/// How far round its own middle a path goes, in radians.
+fn swept(path: &[(f64, f64)], cx: f64, cy: f64) -> f64 {
+    let mut total = 0.0;
+    let mut last: Option<f64> = None;
+    for &(x, y) in path {
+        // Right at the middle the angle jumps about; those points say nothing.
+        if (x - cx).hypot(y - cy) < 3.0 {
+            continue;
+        }
+        let a = (y - cy).atan2(x - cx);
+        if let Some(l) = last {
+            let mut d = a - l;
+            while d > std::f64::consts::PI {
+                d -= 2.0 * std::f64::consts::PI;
+            }
+            while d < -std::f64::consts::PI {
+                d += 2.0 * std::f64::consts::PI;
+            }
+            total += d;
+        }
+        last = Some(a);
+    }
+    total.abs()
+}
+
+/// A circle goes most of the way round (2026-11-02: moving the
+/// cursor to the tour's Next button while holding ⌘⌥ was taken as circling
+/// 487x300, and Look explained over the tour). A move, an L or a U-turn
+/// sweeps half to three quarters of a turn; even a sloppy circle sweeps
+/// more than this.
+const CIRCLE_SWEEP: f64 = 1.6 * std::f64::consts::PI;
+
+/// The area the cursor went round, padded and kept on the screen; None for
+/// a cursor that barely moved or only moved somewhere without going round.
+fn path_area(path: &[(f64, f64)]) -> Option<(f64, f64, f64, f64)> {
+    if path.len() < 4 {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for &(x, y) in path {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    if x1 - x0 < 24.0 || y1 - y0 < 24.0 {
+        return None;
+    }
+    if swept(path, (x0 + x1) / 2.0, (y0 + y1) / 2.0) < CIRCLE_SWEEP {
+        return None;
+    }
+    let pad = 8.0;
+    let (x, y) = ((x0 - pad).max(0.0), (y0 - pad).max(0.0));
+    Some((x, y, x1 + pad - x, y1 + pad - y))
+}
+
+/// ⌥A came up (lib.rs `ptt_released`). Nothing circled: the layer goes; the
+/// held question goes to Talk as before. Circled: the layer stays for the
+/// answer, letting clicks through.
+pub fn hold_ended(app: &AppHandle) {
+    HOLD.store(false, Ordering::SeqCst);
+    if !CIRCLING.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    let area = path_area(&PATH.lock().unwrap());
+    // How the cursor moved, in the shortcuts log: "circling does not work
+    // sometimes" (a report on Windows) can be answered from it.
+    {
+        let path = PATH.lock().unwrap();
+        let (x0, x1) = path.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        let (y0, y1) = path.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+        let turn = if path.is_empty() { 0.0 } else { swept(&path, (x0 + x1) / 2.0, (y0 + y1) / 2.0) / (2.0 * std::f64::consts::PI) };
+        crate::modifier_chord::log(&format!("[look] let go: {} point(s), {:.0}x{:.0}, {:.2} of a turn, {}", path.len(), (x1 - x0).max(0.0), (y1 - y0).max(0.0), turn, if area.is_some() { "a circle" } else { "not a circle" }));
+    }
+    let Some((x, y, w, h)) = area else {
+        if BOARD_UP.load(Ordering::SeqCst) || THINKING.load(Ordering::SeqCst) {
+            // Held to ask a follow-up by voice: the board stays (it once
+            // vanished whenever ⌥A was held again), and so
+            // does an explanation still being worked out ("is it ready?").
+            println!("[look] let go without circling: the board stays");
+            set_mouse(app, false);
+            // Still being worked out: its "Drawing it…" note comes back.
+            let mode = if BOARD_UP.load(Ordering::SeqCst) { "render" } else { "thinking" };
+            let _ = app.emit("look-mode", serde_json::json!({ "mode": mode }));
+            start_pointer_watch(app.clone());
+        } else {
+            println!("[look] let go without circling anything (no loop drawn)");
+            clear(app);
+            if HELD_ASK.swap(false, Ordering::SeqCst) {
+                let since = CIRCLE_AT.lock().unwrap().unwrap_or_else(Instant::now);
+                let said = crate::agent::said_since(since).unwrap_or_default();
+                println!("[look] nothing circled: the held question goes back to Talk");
+                crate::agent::answer_uncircled(&said);
+            }
+        }
+        return;
+    };
+    set_mouse(app, false);
+    HELD_ASK.store(false, Ordering::SeqCst);
+    let since = CIRCLE_AT.lock().unwrap().unwrap_or_else(Instant::now);
+    PICTURING.store(true, Ordering::SeqCst);
+    *PENDING_Q.lock().unwrap() = None;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let pictured = circle(&app, x, y, w, h);
+        PICTURING.store(false, Ordering::SeqCst);
+        if pictured.is_err() {
+            return;
+        }
+        if let Some(q) = PENDING_Q.lock().unwrap().take() {
+            explain(&app, &q);
+            return;
+        }
+        // Asked while holding (push-to-talk): the words come in as ⌥A goes
+        // up, or just after. Answered here, so Talk never reads the whole
+        // window for it (live 2026-10-30: it called whats_in_front).
+        let waited = Instant::now();
+        while waited.elapsed() < Duration::from_millis(3_000) {
+            if let Some(q) = crate::agent::said_since(since) {
+                println!("[look] question heard while circling: {q}");
+                explain(&app, &q);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        // Circled but nothing asked while holding: nothing is drawn, and
+        // the area is forgotten (visuals only for a
+        // circle AND a question in the same hold).
+        println!("[look] circled but nothing was asked: put away");
+        *REGION.lock().unwrap() = None;
+        clear(&app);
+    });
+}
+
+/// Whether Talk should leave the screen to the layer: circling, working
+/// out an answer, or just circled.
+pub fn busy() -> bool {
+    CIRCLING.load(Ordering::SeqCst) || circled()
+}
+
+/// An area really was circled (being pictured, worked out, or just now),
+/// not only the key held.
+pub fn circled() -> bool {
+    PICTURING.load(Ordering::SeqCst) || THINKING.load(Ordering::SeqCst) || REGION.lock().unwrap().as_ref().is_some_and(|r| r.at.elapsed() < Duration::from_secs(20))
+}
+
+/// ⌘⌥ is held and nothing is circled yet: whether they will circle is not
+/// known until they let go, so the question waits for that.
+pub fn holding_without_circle() -> bool {
+    CIRCLING.load(Ordering::SeqCst) && !circled()
+}
+
+/// Talk set the question aside until the key comes up (agent.rs).
+pub fn hold_question() {
+    HELD_ASK.store(true, Ordering::SeqCst);
+}
+
+/// A self-test for the developer, never for the person: a file
+/// `look-demo.txt` in the data folder ("x,y,w,h" then the question) runs
+/// one look a few seconds after launch, with screenshots of it so it can
+/// be checked. The file is removed as it is read.
+pub fn demo_if_asked(app: &AppHandle) {
+    // A test hook for staging builds only.
+    if option_env!("JELLY_ENV") != Some("staging") {
+        return;
+    }
+    let path = crate::app_paths::db_dir().join("look-demo.txt");
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let _ = std::fs::remove_file(&path);
+    let mut lines = text.lines();
+    let nums: Vec<f64> = lines.next().unwrap_or("").split(',').filter_map(|n| n.trim().parse().ok()).collect();
+    let question = lines.collect::<Vec<_>>().join(" ");
+    // "topic" on the first line: nothing circled (show_how_it_works).
+    let topic = text.lines().next().is_some_and(|l| l.trim() == "topic");
+    if nums.len() != 4 && !topic {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(8));
+        println!("[look] self-test: {nums:?} {question}");
+        // Pictures of the whole screen while it plays, for checking.
+        std::thread::spawn(|| {
+            let dir = crate::app_paths::db_dir().join("look-demo");
+            let _ = std::fs::create_dir_all(&dir);
+            for n in 0..70 {
+                std::thread::sleep(Duration::from_millis(1_500));
+                #[cfg(target_os = "macos")]
+                let _ = Command::new("/usr/sbin/screencapture").args(["-x", "-t", "jpg"]).arg(dir.join(format!("{n:02}.jpg"))).status();
+                #[cfg(windows)]
+                if let Ok(shot) = screen_shot() {
+                    let _ = std::fs::write(dir.join(format!("{n:02}.jpg")), shot);
+                }
+            }
+        });
+        ACTIVE.store(true, Ordering::SeqCst);
+        if topic {
+            show_topic(&app, &question);
+            // Asked again while it is built, as Talk does when a person
+            // waits: it must say it is coming, not start a second one.
+            std::thread::sleep(Duration::from_secs(6));
+            println!("[look] self-test second call: {}", show_topic(&app, &question));
+        } else if circle(&app, nums[0], nums[1], nums[2], nums[3]).is_ok() {
+            // The app just launched and was in front: not the app to follow.
+            if let Some(r) = REGION.lock().unwrap().as_mut() {
+                r.pid = 0;
+            }
+            explain(&app, &question);
+        }
+    });
+}
+
+/// Whether a circled area is waiting for its question (for Talk's prompt).
+pub fn circled_app() -> Option<String> {
+    REGION.lock().unwrap().as_ref().filter(|r| r.at.elapsed() < REGION_FRESH).map(|r| r.app.clone())
+}
+
+/// The app whose window is under a point (front to back; the layer and
+/// Jelly's other panels float above the normal windows and are not in the
+/// list), for what the circle is of, with its process.
+fn app_at(x: f64, y: f64) -> (String, i32) {
+    crate::screen_look::windows()
+        .into_iter()
+        .find(|w| w.width > 0.0 && x >= w.x && x <= w.x + w.width && y >= w.y && y <= w.y + w.height && !w.app.is_empty() && w.app != "Window Server")
+        .map(|w| (w.app, w.pid))
+        .unwrap_or_else(|| ("the screen".to_string(), 0))
+}
+
+#[cfg(windows)]
+fn front_pid() -> i32 {
+    crate::capture::win_ax::front_pid()
+}
+
+/// Whether the system lets Jelly picture the screen. Windows asks no
+/// permission for it.
+#[cfg(windows)]
+fn may_picture() -> bool {
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn may_picture() -> bool {
+    objc2_core_graphics::CGPreflightScreenCaptureAccess()
+}
+
+#[cfg(target_os = "macos")]
+fn front_pid() -> i32 {
+    objc2::rc::autoreleasepool(|_| objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication().map(|a| a.processIdentifier())).unwrap_or(0)
+}
+
+/// A board is on the screen (until closed): circling again keeps it, and a
+/// follow-up knows what it said.
+static BOARD_UP: AtomicBool = AtomicBool::new(false);
+static LAST_BOARD: Mutex<Option<String>> = Mutex::new(None);
+
+/// What Jelly itself has drawn over their screen now, in a few words, or
+/// None. Talk could not see its own board, picture or references and said
+/// "there aren't any visuals" while they were up.
+pub fn drawn_now() -> Option<String> {
+    if !BOARD_UP.load(Ordering::SeqCst) && !PICTURING.load(Ordering::SeqCst) {
+        return None;
+    }
+    let board = LAST_BOARD.lock().unwrap().clone().unwrap_or_default();
+    let title = board.split(": ").next().unwrap_or("").trim().to_string();
+    Some(if title.is_empty() {
+        "an explanation Jelly drew (a board or 3D model, with a picture and real references beside it)".to_string()
+    } else {
+        format!("Jelly's explanation \"{title}\" (a board or 3D model, with a picture of what it looks like and real references beside it)")
+    })
+}
+
+static FOLLOWING_APP: AtomicBool = AtomicBool::new(false);
+/// The circled app is not in front: the layer stays hidden.
+static AWAY: AtomicBool = AtomicBool::new(false);
+
+/// The drawing belongs to the app it explains (it once stayed
+/// over the next app switched to). While the layer is up it hides when
+/// another app comes to the front and comes back with the circled one.
+/// Jelly's own windows coming forward change nothing.
+fn follow_app(app: AppHandle) {
+    if FOLLOWING_APP.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let me = std::process::id() as i32;
+        let mut away = AWAY.load(Ordering::SeqCst);
+        while ACTIVE.load(Ordering::SeqCst) {
+            let target = REGION.lock().unwrap().as_ref().map(|r| r.pid).unwrap_or(0);
+            let front = front_pid();
+            if target > 0 && front > 0 && front != me && !CIRCLING.load(Ordering::SeqCst) {
+                let now_away = front != target;
+                if now_away != away {
+                    away = now_away;
+                    AWAY.store(now_away, Ordering::SeqCst);
+                    println!("[look] {}", if now_away { "another app in front: drawing hidden" } else { "back to the circled app: drawing shown" });
+                    let app2 = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        if let Some(p) = panel(&app2) {
+                            if now_away {
+                                p.orderOut(None);
+                            } else {
+                                p.orderFrontRegardless();
+                            }
+                        }
+                    });
+                }
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        FOLLOWING_APP.store(false, Ordering::SeqCst);
+    });
+}
+
+/// The size a picture is kept at: no wider than `max_w`, same shape.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn fit_width(w: u32, h: u32, max_w: u32) -> (u32, u32) {
+    if w <= max_w || w == 0 {
+        return (w, h);
+    }
+    (max_w, ((h as u64 * max_w as u64 + w as u64 / 2) / w as u64).max(1) as u32)
+}
+
+/// A picture of one area of the screen, JPEG, no wider than 1,600 pixels,
+/// with its size in pixels. Copied straight off the screen, as the Mac's
+/// own tool does: what is pictured is what the person sees there.
+#[cfg(windows)]
+fn picture_area(x: f64, y: f64, w: f64, h: f64) -> Result<(Vec<u8>, u32, u32), String> {
+    use windows::Win32::Graphics::Gdi::*;
+    let scale = *SCALE.lock().unwrap();
+    let (sx, sy) = ((x * scale).round() as i32, (y * scale).round() as i32);
+    let (sw, sh) = (((w * scale).round() as i32).max(8), ((h * scale).round() as i32).max(8));
+    let (ow, oh) = fit_width(sw as u32, sh as u32, 1600);
+    let mut pixels = vec![0u8; ow as usize * oh as usize * 4];
+    // SAFETY: every handle made here is released here; `pixels` holds
+    // exactly the rows and bytes the header asks for.
+    let copied = unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return Err("the picture could not be taken".into());
+        }
+        let mem = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, ow as i32, oh as i32);
+        let before = SelectObject(mem, bitmap.into());
+        // Smooth scaling, so small text stays readable when shrunk.
+        SetStretchBltMode(mem, HALFTONE);
+        let _ = SetBrushOrgEx(mem, 0, 0, None);
+        let drawn = StretchBlt(mem, 0, 0, ow as i32, oh as i32, Some(screen), sx, sy, sw, sh, ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0)).as_bool();
+        // A bitmap is read back only when no drawing surface holds it.
+        SelectObject(mem, before);
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: ow as i32,
+                // Negative: rows from the top down.
+                biHeight: -(oh as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let rows = if drawn { GetDIBits(mem, bitmap, 0, oh, Some(pixels.as_mut_ptr() as *mut core::ffi::c_void), &mut info, DIB_RGB_COLORS) } else { 0 };
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        rows == oh as i32
+    };
+    if !copied {
+        return Err("the picture could not be taken".into());
+    }
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 75)
+        .encode(&pixels, ow as u16, oh as u16, jpeg_encoder::ColorType::Bgra)
+        .map_err(|_| "the picture could not be taken".to_string())?;
+    if jpeg.len() < 1_000 {
+        return Err("the picture came out empty".into());
+    }
+    Ok((jpeg, ow, oh))
+}
+
+/// A picture of one area of the screen, JPEG, no wider than 1,600 pixels,
+/// with its size in pixels.
+#[cfg(target_os = "macos")]
+fn picture_area(x: f64, y: f64, w: f64, h: f64) -> Result<(Vec<u8>, u32, u32), String> {
+    let dir = std::env::temp_dir().join(format!("jelly-look-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("area.jpg");
+    let rect = format!("-R{},{},{},{}", x.round(), y.round(), w.round().max(8.0), h.round().max(8.0));
+    let ok = Command::new("/usr/sbin/screencapture").args(["-x", "-t", "jpg", &rect]).arg(&path).status().map(|s| s.success()).unwrap_or(false);
+    if !ok || !path.exists() {
+        return Err("the picture could not be taken".into());
+    }
+    let _ = Command::new("/usr/bin/sips").args(["-Z", "1600", "-s", "formatOptions", "75"]).arg(&path).output();
+    let dims = Command::new("/usr/bin/sips").args(["-g", "pixelWidth", "-g", "pixelHeight"]).arg(&path).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let num = |key: &str| dims.lines().find(|l| l.contains(key)).and_then(|l| l.split(':').nth(1)).and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
+    let (iw, ih) = (num("pixelWidth"), num("pixelHeight"));
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string());
+    let _ = std::fs::remove_file(&path);
+    let bytes = bytes?;
+    if bytes.len() < 1_000 || iw == 0 || ih == 0 {
+        return Err("the picture came out empty".into());
+    }
+    Ok((bytes, iw, ih))
+}
+
+/// The whole main screen, for the staging self-test (#shot) to see what a
+/// look drew.
+pub fn screen_shot() -> Result<Vec<u8>, String> {
+    let (w, h) = (*PRIMARY_W.lock().unwrap(), *PRIMARY_H.lock().unwrap());
+    picture_area(0.0, 0.0, if w > 0.0 { w } else { 1512.0 }, if h > 0.0 { h } else { 982.0 }).map(|(b, ..)| b)
+}
+
+/// The layer drew a circle around (x, y, w, h), in screen points.
+#[tauri::command(async)]
+pub fn look_circled(app: AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<String, String> {
+    let what = circle(&app, x, y, w, h)?;
+    crate::agent::note_circled(&what);
+    Ok(what)
+}
+
+/// Pictures the circled area and keeps it for the question.
+fn circle(app: &AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<String, String> {
+    if w < 16.0 || h < 16.0 {
+        return Err("too small".into());
+    }
+    if !may_picture() {
+        let _ = app.emit("look-mode", serde_json::json!({ "mode": "error", "text": "Jelly needs Screen Recording to look: Settings, Permissions." }));
+        return Err("no screen recording".into());
+    }
+    let (what, _) = app_at(x + w / 2.0, y + h / 2.0);
+    // The app in front when it was circled: the drawing hides once another
+    // comes forward (a circled window can be visible without being front).
+    let pid = front_pid();
+    if crate::guard::never_read_app(&what) {
+        let _ = app.emit("look-mode", serde_json::json!({ "mode": "error", "text": format!("{what} is one of the apps Jelly never reads.") }));
+        return Err("never read".into());
+    }
+    // The layer shows only the board while the area is pictured: a circle
+    // drawn on Jelly's own board asks about the board, and the dim, line,
+    // pointer and marks are never in
+    // what it reads.
+    let _ = app.emit("look-mode", serde_json::json!({ "mode": "picturing" }));
+    std::thread::sleep(Duration::from_millis(160));
+    let pictured = picture_area(x, y, w, h);
+    let (jpeg, img_w, img_h) = pictured.inspect_err(|e| {
+        println!("[look] picture failed: {e}");
+        let _ = app.emit("look-mode", serde_json::json!({ "mode": "error", "text": "Jelly couldn't see that area. Try again." }));
+    })?;
+    println!("[look] circled {w:.0}x{h:.0} in {what} ({} KB, {img_w}x{img_h})", jpeg.len() / 1024);
+    *REGION.lock().unwrap() = Some(Region { x, y, w, h, jpeg, img_w, img_h, app: what.clone(), pid, at: Instant::now() });
+    follow_app(app.clone());
+    CIRCLING.store(false, Ordering::SeqCst);
+    let _ = app.emit("look-mode", serde_json::json!({ "mode": "listening", "region": { "x": x, "y": y, "w": w, "h": h } }));
+    Ok(what)
+}
+
+/// Where the card sits on the layer, so it can take the mouse.
+#[tauri::command(async)]
+pub fn look_card_rect(app: AppHandle, x: f64, y: f64, w: f64, h: f64) {
+    let first = CARD_RECT.lock().unwrap().is_none();
+    *CARD_RECT.lock().unwrap() = if w > 0.0 && h > 0.0 { Some((x, y, w, h)) } else { None };
+    if first {
+        println!("[look] board at {x:.0},{y:.0} {w:.0}x{h:.0} (active {}, circling {}, watching {})", ACTIVE.load(Ordering::SeqCst), CIRCLING.load(Ordering::SeqCst), WATCHING.load(Ordering::SeqCst));
+    }
+    start_pointer_watch(app);
+}
+
+/// A part of the 3D model was clicked: Jelly explains that part,
+/// going deeper from the model on the screen.
+#[tauri::command(async)]
+pub fn look_ask_part(app: AppHandle, part: String, model: String) {
+    println!("[look] asked about the {part} of the {model}");
+    let q = format!("Tell me about the {part} of the {model}: what it is, what it does, and how it works with the parts around it. Keep the 3D model and light up this part.");
+    explain(&app, &q);
+}
+
+/// An error inside the layer, written to the log (its console is not seen).
+#[tauri::command(async)]
+pub fn look_log(text: String) {
+    println!("[look] layer: {}", text.chars().take(600).collect::<String>());
+}
+
+/// The card's close button, Esc on the layer, or the end of a drawing.
+#[tauri::command(async)]
+pub fn look_close(app: AppHandle) {
+    println!("[look] closed from the board");
+    clear(&app);
+}
+
+static WATCHING: AtomicBool = AtomicBool::new(false);
+
+/// While a card is up: the layer takes the mouse only with the cursor on
+/// the card, so the apps underneath keep every other click.
+fn start_pointer_watch(app: AppHandle) {
+    if WATCHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        while ACTIVE.load(Ordering::SeqCst) && !CIRCLING.load(Ordering::SeqCst) {
+            let rect = *CARD_RECT.lock().unwrap();
+            let inside = rect.is_some_and(|(x, y, w, h)| {
+                let (cx, cy) = cursor();
+                cx >= x && cx <= x + w && cy >= y && cy <= y + h
+            });
+            if POINTER_IN_CARD.swap(inside, Ordering::SeqCst) != inside {
+                println!("[look] pointer {} the board", if inside { "over" } else { "off" });
+                set_mouse(&app, inside);
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        WATCHING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// The design skill: how to draw an explanation that is read at a glance.
+pub const DESIGN_SKILL: &str = crate::named_prompt!("look.design_skill", include_str!("look_design_skill.md"));
+
+/// The whole system prompt: what to send, then how to draw it well. The
+/// same bytes every time, so it is cached.
+pub fn look_system() -> String {
+    format!("{LOOK_SYSTEM}{}\n\n{SCENE_IN_PLAN}\n\n{SCENE_GUIDE}\n\n{DESIGN_SKILL}", library_text())
+}
+
+/// The free 3D models we host (CC0 or public domain, checked one by one;
+/// models3d.ts on the server): name and what it is, as the planner sees
+/// them. Kept in step with what is uploaded under models3d/library/.
+pub const LIBRARY: &[(&str, &str)] = &[
+    ("astronaut", "an astronaut in a white spacesuit, realistic"),
+    ("space_shuttle", "the Space Shuttle orbiter, realistic"),
+    ("saturn_v", "the Saturn V moon rocket, realistic"),
+    ("satellite", "an Earth-observation satellite with its solar panel, realistic"),
+    ("earth", "the planet Earth with clouds, realistic"),
+    ("heart", "a human heart, realistic anatomy"),
+    ("person", "a man standing, simple low-poly"),
+    ("car", "a sedan car, simple low-poly"),
+    ("helicopter", "a helicopter, simple low-poly"),
+    ("ship", "a cruise ship, simple low-poly"),
+    ("dog", "a dog, low-poly"),
+    ("cat", "a cat, blocky low-poly"),
+    ("horse", "a horse, low-poly"),
+    ("bird", "a bird, low-poly"),
+    ("shark", "a shark, low-poly"),
+    ("tree", "a tree, low-poly"),
+];
+
+fn library_text() -> String {
+    if LIBRARY.is_empty() {
+        return String::new();
+    }
+    let list = LIBRARY.iter().map(|(n, d)| format!("{n} ({d})")).collect::<Vec<_>>().join("; ");
+    format!("\n\n{}", library_block(&list))
+}
+
+/// The library as the planner reads it, named, with the list as its value.
+fn library_block(list: &str) -> String {
+    crate::prompts::named("look.model_library", &[("list", list)], &format!("MODEL LIBRARY: free real models, ready at once. For an asset that is one of these, send \"model\": \"<name>\" instead of a \"prompt\" (a prompt may not be possible): {list}."))
+}
+
+/// The last scene written (its model's title and code): a follow-up about
+/// the same model reuses it instead of writing it again.
+static LAST_SCENE: Mutex<Option<(String, String, String)>> = Mutex::new(None);
+/// The layer's word on the scene it was given: 0 waiting, 1 drawn, 2 failed.
+static SCENE_STATE: AtomicU8 = AtomicU8::new(0);
+
+/// A real 3D model for a scene (a figure built from shapes reads as a toy):
+/// this Mac's own copy, or made through Smart Jelly's server (Tripo), which
+/// keeps one per description for everyone. None when it cannot be had.
+fn fetch_model(prompt: &str) -> Option<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    let library = prompt.strip_prefix("lib:");
+    let dir = crate::app_paths::db_dir().join("models3d");
+    let path = match library {
+        Some(name) => dir.join("library").join(format!("{name}.glb")),
+        None => {
+            let norm = prompt.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+            dir.join(format!("{:x}.glb", Sha256::digest(norm.as_bytes())))
+        }
+    };
+    if let Ok(b) = std::fs::read(&path) {
+        if b.starts_with(b"glTF") {
+            return Some(b);
+        }
+    }
+    let token = crate::backend::session_token()?;
+    let base = crate::backend::proxy_base_public();
+    let started = Instant::now();
+    let got = crate::rt::block_on(async {
+        let res = reqwest::Client::new()
+            .post(format!("{base}/v1/models3d"))
+            .bearer_auth(&token)
+            .header("x-jelly-purpose", "look_model")
+            .json(&match library {
+                Some(name) => serde_json::json!({ "library": name }),
+                None => serde_json::json!({ "prompt": prompt }),
+            })
+            .timeout(Duration::from_secs(110))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let status = res.status().as_u16();
+        let cache = res.headers().get("x-jelly-cache").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let bytes = res.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        Ok::<_, String>((status, cache, bytes))
+    });
+    match got {
+        Ok((200, cache, bytes)) if bytes.starts_with(b"glTF") => {
+            println!("[look] model \"{prompt}\" ({cache}) {} KB in {} ms", bytes.len() / 1024, started.elapsed().as_millis());
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(&path, &bytes);
+            Some(bytes)
+        }
+        Ok((status, _, bytes)) => {
+            println!("[look] model \"{prompt}\" not made ({status}): {}", String::from_utf8_lossy(&bytes[..bytes.len().min(200)]));
+            None
+        }
+        Err(e) => {
+            println!("[look] model \"{prompt}\" not reached: {e}");
+            None
+        }
+    }
+}
+
+/// Writes the 3D scene for a plan's model as code (real gears and
+/// pianos, showing how the thing really works): the plan
+/// says what is said and which parts light up and move; the scene is the
+/// real object, built and animated to match. None when it fails.
+fn write_scene(question: &str, plan: &serde_json::Value) -> Option<String> {
+    let model = plan.get("model")?;
+    let parts: Vec<String> = model.get("parts")?.as_array()?.iter().map(|p| format!("- {} \"{}\" ({} at {})", p.get("id").and_then(|x| x.as_str()).unwrap_or(""), p.get("name").and_then(|x| x.as_str()).unwrap_or(""), p.get("shape").and_then(|x| x.as_str()).unwrap_or(""), p.get("pos").map(|x| x.to_string()).unwrap_or_default())).collect();
+    let segs: Vec<String> = plan.get("segments").and_then(|x| x.as_array()).map(|a| a.iter().enumerate().map(|(i, sg)| {
+        let mut line = format!("{i}. says \"{}\"; lights up {}", sg.get("say").and_then(|x| x.as_str()).unwrap_or(""), sg.get("show").map(|x| x.to_string()).unwrap_or_else(|| "[]".into()));
+        for k in ["moves", "apart", "view"] {
+            if let Some(v) = sg.get(k) { line.push_str(&format!("; {k} {v}")); }
+        }
+        line
+    }).collect()).unwrap_or_default();
+    let prompt = format!(
+        "THEIR QUESTION: {}\nTHE MODEL: {}\nITS PARTS (use these ids with kit.part; the positions are the planner's rough layout, improve them to the real one):\n{}\nTHE SENTENCES, in order (seg = the index):\n{}",
+        question,
+        model.get("title").and_then(|x| x.as_str()).unwrap_or(""),
+        parts.join("\n"),
+        segs.join("\n"),
+    );
+    let started = Instant::now();
+    let raw = crate::openai::generate_text(&scene_system(), &prompt, "look_scene").ok()?;
+    let code = raw.trim().trim_start_matches("```javascript").trim_start_matches("```js").trim_start_matches("```").trim_end_matches("```").trim().to_string();
+    println!("[look] scene written in {} ms: {} lines", started.elapsed().as_millis(), code.lines().count());
+    (code.contains("kit.part") && code.len() > 200).then_some(code)
+}
+
+/// A picture of the scene as drawn, with the code it was drawn from.
+static SNAPSHOT: Mutex<Option<(String, Vec<u8>)>> = Mutex::new(None);
+
+/// The scene's own picture of itself, a moment after it was drawn.
+#[tauri::command(async)]
+pub fn look_scene_snapshot(data: String, code: String) {
+    use base64::Engine;
+    let b64 = data.split_once(',').map(|(_, b)| b).unwrap_or(&data);
+    if let Ok(jpeg) = base64::engine::general_purpose::STANDARD.decode(b64) {
+        *SNAPSHOT.lock().unwrap() = Some((code, jpeg));
+    }
+}
+
+/// Jelly looks at the scene it drew and makes it right, so an unusual
+/// ask does not get a poor drawing: the picture of it as drawn is judged against what was asked
+/// and how the real thing looks; when it falls short, the scene is
+/// rewritten once and drawn again. A rewrite that fails to draw gives the
+/// first scene back.
+fn review_scene(app: AppHandle, my: u64, question: String, plan: serde_json::Value, title: String, code: String, assets: serde_json::Map<String, serde_json::Value>) {
+    std::thread::spawn(move || {
+        let alive = || GEN.load(Ordering::SeqCst) == my && ACTIVE.load(Ordering::SeqCst);
+        let t = Instant::now();
+        let jpeg = loop {
+            if let Some(j) = SNAPSHOT.lock().unwrap().take_if(|(c, _)| *c == code).map(|(_, j)| j) {
+                break j;
+            }
+            if t.elapsed() > Duration::from_secs(10) || !alive() {
+                println!("[look] scene not reviewed: no picture of it");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        };
+        let looks = plan.get("looks_like").and_then(|l| l.get("picture")).and_then(|p| p.as_str()).unwrap_or("");
+        let say: Vec<String> = plan.get("segments").and_then(|s| s.as_array()).map(|a| a.iter().enumerate().map(|(i, s)| format!("{i}: {}", s.get("say").and_then(|x| x.as_str()).unwrap_or(""))).collect()).unwrap_or_default();
+        let ids: Vec<String> = plan.get("model").and_then(|m| m.get("parts")).and_then(|p| p.as_array()).map(|a| a.iter().filter_map(|p| p.get("id").and_then(|x| x.as_str()).map(str::to_string)).collect()).unwrap_or_default();
+        let prompt = format!(
+            "WHAT THEY ASKED: {question}\nWHAT IT REALLY LOOKS LIKE: {}\nWHAT JELLY SAYS WHILE IT SHOWS (f.seg, sentence):\n{}\nPART IDS (keep every one, with kit.part): {}\nASSETS AVAILABLE (kit.asset): {}\n\nTHE SCENE'S CODE:\n{code}\n\nThe picture is this scene as it is drawn on their screen now.",
+            if looks.is_empty() { "(not given)" } else { looks },
+            say.join("\n"),
+            ids.join(", "),
+            assets.keys().cloned().collect::<Vec<_>>().join(", "),
+        );
+        let started = Instant::now();
+        let Ok(raw) = crate::openai::generate_json_with_image(&review_system(), &prompt, &jpeg, "look_scene_review") else {
+            println!("[look] scene review could not run");
+            return;
+        };
+        let v: serde_json::Value = serde_json::from_str(raw.get(raw.find('{').unwrap_or(0)..=raw.rfind('}').unwrap_or(raw.len().saturating_sub(1))).unwrap_or("{}")).unwrap_or_default();
+        let good = v.get("good").and_then(|g| g.as_bool()).unwrap_or(true);
+        let problems: Vec<String> = v.get("problems").and_then(|p| p.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        let better = v.get("scene").and_then(|x| x.as_str()).map(|c| c.trim().trim_start_matches("```javascript").trim_start_matches("```js").trim_start_matches("```").trim_end_matches("```").trim().to_string()).unwrap_or_default();
+        println!("[look] scene reviewed in {} ms: {}{}", started.elapsed().as_millis(), if good { "looks right" } else { "redrawing" }, if problems.is_empty() { String::new() } else { format!(" ({})", problems.join("; ")) });
+        if good || !better.contains("kit.part") || better.len() < 200 || !alive() {
+            return;
+        }
+        if LAST_SCENE.lock().unwrap().as_ref().is_some_and(|(t, ..)| *t != title) {
+            return;
+        }
+        SCENE_STATE.store(0, Ordering::SeqCst);
+        let _ = app.emit("look-scene", serde_json::json!({ "title": title, "code": better, "assets": assets, "backdrop": BACKDROP.load(Ordering::SeqCst) }));
+        let waited = Instant::now();
+        while SCENE_STATE.load(Ordering::SeqCst) == 0 && waited.elapsed() < Duration::from_secs(16) && alive() {
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        if SCENE_STATE.load(Ordering::SeqCst) == 1 {
+            println!("[look] better scene on screen ({} lines)", better.lines().count());
+            let _ = std::fs::write(crate::app_paths::db_dir().join("looks").join("last-scene.js"), &better);
+            if let Some(last) = LAST_SCENE.lock().unwrap().as_mut() {
+                last.1 = better;
+            }
+        } else if alive() {
+            println!("[look] the better scene did not draw; the first one is back");
+            SCENE_STATE.store(0, Ordering::SeqCst);
+            let _ = app.emit("look-scene", serde_json::json!({ "title": title, "code": code, "assets": assets, "backdrop": BACKDROP.load(Ordering::SeqCst) }));
+        }
+    });
+}
+
+const REVIEW_INTRO: &str = crate::named_prompt!("look.review_intro", "You wrote a 3D scene for Jelly's spoken explanation, and the picture shows it as it now appears on the person's screen. Judge it at a glance: does it look like the real thing, is the subject well framed and fully in view, is anything broken, floating, empty or hidden? Flat grey is transparent by design (the scene floats over their screen): never add a background for it.\n\
+If it looks right, answer {\"good\": true}. Otherwise answer {\"good\": false, \"problems\": [\"3 to 6 short lines, worst first\"], \"scene\": \"the WHOLE corrected code\"}, keeping every part id (kit.part), the timing on f.seg and what already works. JSON only.");
+
+fn review_system() -> String {
+    format!("{SCENE_INTRO}\n\n{SCENE_GUIDE}\n\n{REVIEW_INTRO}\n\n{DESIGN_SKILL}")
+}
+
+/// The layer drew the scene, or could not (then the parts model stays).
+#[tauri::command(async)]
+pub fn look_scene_status(ok: bool, why: String) {
+    println!("[look] scene {}{}", if ok { "drawn" } else { "failed: " }, why);
+    SCENE_STATE.store(if ok { 1 } else { 2 }, Ordering::SeqCst);
+}
+
+/// How a 3D scene is written: what the kit gives and how to build the
+/// real thing. Shared by the planner (which writes the scene with its
+/// plan) and the standalone scene writer.
+pub const SCENE_GUIDE: &str = crate::named_prompt!("look.scene_guide", "WHAT YOU HAVE\n\
+- kit.part(id, object3D): registers a part the plan names (labelled, highlighted while spoken, clickable). Use every plan id, exactly. Returns the object.\n\
+- kit.add(object3D): anything else.\n\
+- kit.mat(kind, color?): a material. kind: paint, steel, metal, aluminium, brass, gold, copper, bronze, ruby, glass, rubber, plastic, wood, enamel, glow.\n\
+- kit.gear({ radius, teeth, thickness, hole, spokes, toothDepth, material }): a toothed gear, flat (axis y), centred.\n\
+- kit.spiral({ inner, outer, turns, width, material }): a flat spiral, axis y. kit.helix({ radius, length, turns, width, material }): a coil spring, axis y.\n\
+- kit.ring(outer, inner, height, material): a ring, axis y.\n\
+- kit.dial({ radius, ticks, majorEvery, numerals, start, sweep, face, tickColor, numeralColor, numeralSize }): a clock or gauge face with its ticks and numerals placed for you, flat (axis y), 12 o'clock toward -z. Use it for every dial.\n\
+- kit.hand({ length, width, tail, shape: \"baton\" | \"sword\" | \"needle\", material }): a hand pivoted at its own centre, pointing at 12.\n\
+- kit.clockwise(object, degrees): turns a flat part clockwise as seen from above, measured from 12 o'clock. Use it for hands, dials and knobs, including inside kit.onFrame.\n\
+- kit.roundedBox(width, height, depth, radius, material): a rounded box (height is y).\n\
+- kit.arrow([x,y,z], [x,y,z], { color, radius, bend }): a flow or force arrow.\n\
+- kit.text(string, { size, color, bold, flat }): text in the scene; flat: true lays it on the x-z plane.\n\
+- kit.style({ space: true }): for things made of light (a star, fire, a laser, a black hole): glow, no outline, no shadow. Call it first. sky: true adds space and stars, shown only when the person asked for surroundings (see \"backdrop\").\n\
+- kit.blackHole({ size, tilt, spin, brightness }): a physically rendered black hole. Returns { group, shadow, disk, ring, lensed }, which you name with kit.part. Use it for any black hole.\n\
+- kit.asset(id, { size, turn }): the ready-made model for one of your \"assets\", standing on y = 0, centred, its largest side \"size\" long, turned \"turn\" degrees about y (a plain stand-in when it could not be made). Use assets for people, animals, vehicles and spacecraft instead of building them from primitives.\n\
+- Worlds (a place, a landscape, the sea, weather):\n  - kit.world({ sky, sun, fog, size, stars, exposure }): call it first for any place; it fills the frame with sky, light and fog. sky: \"day\" | \"dusk\" | \"night\" | \"overcast\" | \"storm\" | \"alien\", or { top, horizon, ground } colours; sun: [x, y, z] toward the sun; fog 0 to 1; size: the extent of what the view is about, in your units.\n  - kit.ocean({ size, waveHeight, waveLength, color, choppy, speed, foam }): moving water to the horizon. Returns { mesh, heightAt(x, z) }.\n  - kit.terrain({ size, height, roughness, colors: { low, mid, high, peak }, shape(x, z), valley, seed }): land with relief; shape returns your own height from 0 to 1. Returns { mesh, heightAt(x, z) }.\n  - kit.surface({ size, segments, height(x, z, t), moving, water, color, roughness, opacity, ripple, foam }): any surface from a height function, updated each frame when moving.\n  - kit.planet({ radius, kind: \"rocky\" | \"ocean\" | \"earth\" | \"ice\" | \"desert\" | \"lava\" | \"gas\", colors, atmosphere, clouds, rings: { inner, outer, color }, seed }): a planet or moon; use it with kit.style({ space: true }), not kit.world.\n  - kit.clouds({ count, area: [x, y, z], center, color, opacity, puff, wind: [x, z] }): clouds, mist or smoke.\n  - kit.particles({ kind: \"rain\" | \"snow\" | \"dust\" | \"sparks\" | \"embers\" | \"bubbles\" | \"stars\", count, area, center, color, size, speed }): many small moving things.\n  - kit.noise(x, y, z) and kit.fbm(x, y, z, octaves): smooth noise for organic shapes.\n\
+- kit.facing(object): keeps it turned toward the viewer.\n\
+- kit.onFrame(function (f) { ... }): runs every frame with f.t (seconds since start), f.dt, f.seg (index of the sentence being said; -1 before the first) and f.segT (seconds into it).\n\
+- kit.view([x, y, z]): the first view, as the direction from the object to the viewer. Each sentence's own \"view\" is applied for you.\n\
+- kit.fly({ distance, dir, fov }): moves the viewer; call it inside kit.onFrame on every frame it should hold. distance is a share of the fitted view (1 shows everything, smaller is closer), dir the direction from the object to the viewer, fov the lens in degrees.\n\
+- All of THREE: Group, Mesh, Shape with ExtrudeGeometry, LatheGeometry, TubeGeometry and the standard geometries.\n\
+\n\
+HOW TO BUILD IT\n\
+- y is up. Units are yours; the scene is centred and scaled to fit.\n\
+- Build the whole object in real proportions so it is recognised at once, then add real detail where the explanation goes. Get the facts of the real thing right.\n\
+- Keep everything solid and opaque except real glass. To show an inside, place it where the planned view sees it, or move the cover away in the sentence that goes inside.\n\
+- Put each moving part in a THREE.Group whose origin is its real pivot, and turn the group.\n\
+- In kit.onFrame, animate what each sentence describes while it is said (f.seg), the way it really moves. Keep a gentle normal motion before the first sentence and after the last.\n\
+- The kit lights up a part's label, not the part. Set a material's emissive only when lighting up is part of how the thing works.\n\
+- Put thin geometry (lines, wires, text) on something solid.\n\
+- For a place, call kit.world, add the ground with kit.ocean or kit.terrain, then the subject at its real scale, with the camera where a person would stand. For a journey, the camera is the viewer: move it with kit.fly across the segments.\n\
+- Never build your own sky, backdrop or stars: kit.style and kit.world provide the background (see \"backdrop\").\n\
+- Keep it under about 250 lines of plain JavaScript: no import, export, DOM, fetch, timers, async or randomness.");
+
+/// The standalone scene writer, for a plan that came without its scene.
+pub const SCENE_INTRO: &str = crate::named_prompt!("look.scene_intro", "You write the 3D scene for Jelly's spoken explanation as JavaScript: the BODY of a function (THREE, kit), where THREE is three.js r179. The scene is drawn over the person's screen while Jelly says the sentences you are given; each sentence highlights parts and may move them. Build the real object as it actually looks and works, with the detail of a technical illustration.");
+
+const SCENE_CODE_ONLY: &str = crate::named_prompt!("look.scene_code_only", "Answer with the code only, no prose and no fences.");
+
+fn scene_system() -> String {
+    format!("{SCENE_INTRO}\n\n{SCENE_GUIDE}\n\n{SCENE_CODE_ONLY}\n\n{DESIGN_SKILL}")
+}
+
+/// In the planner's own prompt: write the scene with the plan, in one call.
+const SCENE_IN_PLAN: &str = crate::named_prompt!("look.scene_in_plan", "THE 3D SCENE. When you send a \"model\", also send \"scene\": a JSON string of JavaScript, the BODY of a function (THREE, kit), that builds and animates the real thing for your segments (f.seg is the segment's index) and registers your model's part ids with kit.part. The model's parts are only a fallback; the scene is what the person sees, so give it real detail in readable code, one statement per line. Whatever a segment explains must be in view while it is said. When YOUR 3D SCENE ON SCREEN is given and they go deeper into the same thing, reuse it: send the same model title and part ids, and \"scene\": \"keep\".");
+
+
+pub const LOOK_SYSTEM: &str = crate::named_prompt!("look.look_system", "You are Jelly. The person circled part of their screen and asked about it, and you explain it out loud while showing it on their screen: on a board, with a labelled picture, or with a 3D model. You are given a picture of the circled area and their question. Teach in plain words, grounded in what is visible. Never invent what is not there; if the picture is unclear, say what you can see.\n\
+\n\
+Answer with a drawing plan, JSON only:\n\
+{\n  \"segments\": [ { \"say\": \"one or two short spoken sentences\", \"marks\": [ { \"kind\": \"circle|underline|arrow|box\", \"box\": [x, y, w, h] } ], \"show\": [\"ids that appear with this sentence\"] } ],\n  \"card\": { \"title\": \"the idea in a few words\", \"subtitle\": \"the topic, 2 to 4 words\", \"items\": [ ITEM, ... ] },\n  \"title\": \"what this explanation is about, 3 to 6 words\"\n\
+}\n\
+Send exactly one of \"card\" (a board), \"stage\" (pictures) or \"model\" (3D).\n\
+\n\
+CHOOSE THE VISUAL that teaches it best:\n\
+- \"model\" for a real thing understood by seeing it work or move (a machine, an instrument, a device, the body, a vehicle, a physical process), for anything the scene kit draws for real (black holes, planets, seas, landscapes), and whenever they ask for 3D, a model, an animation, or to travel into something.\n\
+- \"stage\" for what 3D cannot draw realistically: a real place and its history, an animal, a person, a plant, a scene from a film, game or book.\n\
+- \"card\" for text, numbers, code, data, a UI, a list, a plan or an argument.\n\
+- If they ask for 2D or a board, send a card. If they ask for 3D, send a model.\n\
+\n\
+BOARD ITEMS (\"card\"). 3 to 5 items that form a diagram, not notes, each shown with the sentence about it. Prefer the real values from the screen. Kinds:\n\
+- row: { \"id\": \"r1\", \"kind\": \"row\", \"n\": 1, \"label\": \"optional heading\", \"parts\": [ PART, ... ], \"loop\": false, \"caption\": \"optional\" }. \"n\" numbers a step; \"loop\": true draws an arrow back under the row. PART is one of { \"chips\": [\"a\", \"b\"], \"tone\": \"in\" }, { \"box\": \"text\", \"tone\": \"out\" }, { \"icon\": \"network\" }, { \"text\": \"a label\" }, { \"arrow\": true }. Tones: in, out, good, plain. Icons: network, stack, check, loop, doc, chip, user, gear, chart.\n\
+- pair: { \"id\": \"p1\", \"kind\": \"pair\", \"left_label\": \"...\", \"left\": \"...\", \"right_label\": \"...\", \"right\": \"...\", \"caption\": \"optional\" }\n\
+- flow: { \"id\": \"f1\", \"kind\": \"flow\", \"steps\": [\"...\", \"...\"] }\n\
+- text: { \"id\": \"t1\", \"kind\": \"text\", \"text\": \"one short line\" }\n\
+- sketch: { \"id\": \"s1\", \"kind\": \"sketch\", \"view\": \"which view this is\", \"shapes\": [ SHAPE, ... ] }, a simple line drawing of the real thing on a 100 x 60 grid (x to the right, y down). SHAPE is one of:\n    { \"type\": \"path\", \"d\": \"an SVG path using M, L, Q, C, Z\", \"tone\": \"plain\" }\n    { \"type\": \"poly\", \"points\": [[x, y], ...], \"tone\": \"plain\" }\n    { \"type\": \"rect\", \"x\": 0, \"y\": 0, \"w\": 10, \"h\": 5, \"tone\": \"in\" }\n    { \"type\": \"ellipse\", \"cx\": 50, \"cy\": 30, \"rx\": 8, \"ry\": 4, \"tone\": \"out\" }\n    { \"type\": \"line\", \"points\": [[x, y], ...] }\n    { \"type\": \"arrow\", \"from\": [x, y], \"to\": [x, y], \"tone\": \"in\" }\n    { \"type\": \"label\", \"x\": 40, \"y\": 12, \"text\": \"a name\", \"to\": [42, 26] }\n  Sketch tones: in, out, good, warm, plain, none. A shape may carry \"at\": the segment number (from 0) at which it is drawn. Use 10 to 30 shapes: a recognisable outline, the parts that matter, arrows for forces or flow, and short labels clear of the lines.\n\
+\n\
+STAGE. Send \"stage\": { \"pictures\": [ { \"id\": \"p1\", \"era\": \"a year or stage name\", \"caption\": \"2 to 4 words\", \"picture\": \"...\" } ] }. \"picture\" describes the image for an image maker: exactly how the thing looks, the framing, the light and the details it is recognised by, photorealistic, with every part you will pin clearly visible. Use one picture, or 2 to 5 in time order with the same viewpoint when the explanation is about change over time. Each segment adds \"picture\": the id it is said over, and \"pins\": [ { \"label\": \"1 to 4 words\", \"find\": \"where that part is in the picture\" } ], 1 to 3 per segment, each part pinned once. Also send \"looks_like\" (below); its \"picture\" may be \"\".\n\
+\n\
+3D MODEL. Send \"model\": { \"title\": \"...\", \"view\": [x, y, z], \"parts\": [ PART3D, ... ] }. A part lights up and gets its label when a segment lists its id in \"show\".\n\
+- \"view\" is the direction from the object to the viewer.\n\
+- PART3D: { \"id\": \"fan\", \"name\": \"Fan\", \"shape\": \"blades\", \"size\": [...], \"pos\": [x, y, z], \"axis\": \"x\", \"rot\": [0, 0, 0], \"color\": \"#c0c6cc\", \"material\": \"metal\", \"count\": 24, \"spin\": true, \"speed\": 1, \"apart\": [dx, dy, dz] }\n\
+- Shapes and their \"size\": box [width, height, depth]; cylinder [radius, length]; tube [outer radius, inner radius, length]; cone [radius, length]; sphere [radius]; torus [radius, thickness]; capsule [radius, length]; blades [radius, hub radius, blade width] with \"count\"; gear [radius, thickness] with \"count\" teeth; coil [radius, length] with \"count\" turns; board [width, depth]; chip [width, depth]; arrow [length] with \"dir\"; flow [thickness] with \"path\": [[x, y, z], ...]; arm [length, width, thickness] with \"angle\" (it turns about the end at \"pos\"; degrees clockwise from 12 o'clock seen along \"axis\"); hull with \"stations\": [[x, half width, half height, centre height], ...] and \"section\": \"round\", \"chine\" or \"box\" (a smooth main body along x); lathe with \"profile\": [[radius, along], ...]; extrude with \"outline\", \"depth\" and \"plane\": \"top\" ([x, z] pairs), \"side\" ([x, y] pairs) or \"front\" ([z, y] pairs).\n\
+- Any part may add \"dir\": [x, y, z]; \"mirror\": \"z\" (a twin across the middle); \"repeat\": { \"count\": 5, \"step\": [0.3, 0, 0] }; \"around\": { \"count\": 8, \"axis\": \"z\", \"center\": [0, 0, 0] }; \"cut\": true (cuts away the viewer's side of a long outer skin).\n\
+- \"axis\" (x, y or z) is the direction a round part's length runs. \"rot\" is in degrees. \"material\": metal, plastic, glass, rubber, board, glow, paint. \"spin\": true turns a moving part about its axis. \"apart\" is where the part goes in the exploded view. Units are yours; the model is centred and scaled to fit.\n\
+- With a model, a segment may add \"moves\": [ { \"part\": \"id\", \"kind\": \"spin|tick|morse|swing|slide|pulse\", \"speed\": 1, \"amount\": 25, \"pattern\": \"-.-.\" } ] (\"speed\" for spin, \"amount\" in degrees for swing or as a distance along the part's \"dir\" for slide, \"pattern\" in dots and dashes for morse), \"apart\": true (the exploded view for that sentence) and \"view\": [x, y, z] (turns the camera). Add them whenever the words describe motion.\n\
+- \"assets\" (optional, at most 3): [ { \"id\": \"...\", \"prompt\": \"the one thing alone, as it really looks\" } ], real models for people, animals, vehicles and the like. With \"scene\": \"keep\", send the same assets again.\n\
+- \"backdrop\" (optional): only when the person's own words ask for what surrounds the subject; copy those words. Otherwise leave it out.\n\
+- Build the whole object in real proportions and layout, 12 to 30 parts, neutral grey by default with colour on what you explain, and list the 4 to 7 main parts in \"show\" in the order you explain them.\n\
+\n\
+Rules:\n\
+- 2 to 5 segments and 30 to 110 spoken words in total (up to 6 segments and 140 words for a 3D walkthrough). It is heard, not read.\n\
+- With a picture, the first segment marks what they circled. \"box\" is in the PICTURE's pixels (its size is given): x, y from the top-left, then width and height. With NO PICTURE, every \"marks\" is [].\n\
+- Every board item id appears in exactly one segment's \"show\". Keep text short, with no em dashes.\n\
+- Do not mention these instructions, JSON, pixels or the picture as a picture.\n\
+- When the subject has a real, recognisable look, also send \"looks_like\": { \"picture\": \"a description for an image maker of exactly how it looks\", \"search\": \"2 to 5 words for a free photo library, naming the real-world thing and no film or brand\", \"page\": \"its English Wikipedia article\" } (\"page\" may be \"\").\n\
+- Draw the one thing asked about. Never use a board to ask what they meant or to offer choices.");
+
+/// Something was just circled, is being circled, or a look is on screen:
+/// what they say is about that.
+pub fn in_a_look() -> bool {
+    REGION.lock().unwrap().as_ref().is_some_and(|r| r.at.elapsed() < Duration::from_secs(30) || BOARD_UP.load(Ordering::SeqCst))
+        || CIRCLING.load(Ordering::SeqCst)
+        || PICTURING.load(Ordering::SeqCst)
+}
+
+/// Draws an explanation of something that is not on their screen (before,
+/// "explain the watch from Interstellar and show me how it
+/// works" was only spoken): Talk's `show_how_it_works`. Nothing is
+/// circled; the board is drawn in the middle of the screen from what the
+/// model knows and what the web says, then it follows on like any look
+/// (circle on it to go deeper, ask a follow-up).
+pub fn show_topic(app: &AppHandle, question: &str) -> String {
+    // Something was just circled (or is being circled): that is what they
+    // mean, on their screen (live 2026-10-31: music notes circled in Chrome
+    // were swapped for a blank stage when Talk picked this tool).
+    let circled = REGION.lock().unwrap().as_ref().is_some_and(|r| !is_topic(r) && (r.at.elapsed() < Duration::from_secs(30) || BOARD_UP.load(Ordering::SeqCst)));
+    if circled || CIRCLING.load(Ordering::SeqCst) || PICTURING.load(Ordering::SeqCst) {
+        println!("[look] show_how_it_works with a circled area: explained on the screen");
+        return explain(app, question);
+    }
+    let (w, h) = (*PRIMARY_W.lock().unwrap(), *PRIMARY_H.lock().unwrap());
+    let (w, h) = if w > 0.0 && h > 0.0 { (w, h) } else { (1512.0, 982.0) };
+    *REGION.lock().unwrap() = Some(Region {
+        x: w * 0.3,
+        y: h * 0.2,
+        w: w * 0.4,
+        h: h * 0.3,
+        jpeg: Vec::new(),
+        img_w: 0,
+        img_h: 0,
+        app: String::new(),
+        pid: 0,
+        at: Instant::now(),
+    });
+    explain(app, question)
+}
+
+/// Whether a region is a topic (nothing circled, no picture).
+fn is_topic(r: &Region) -> bool {
+    r.jpeg.is_empty()
+}
+
+/// Each explanation's number: a newer one (or closing the layer) makes an
+/// older one stop before it shows or says anything (live 2026-10-31: Talk
+/// called the tool three times while a 3D scene was written, and one
+/// plan's words were spoken over another's model).
+static GEN: AtomicU64 = AtomicU64::new(0);
+/// An explanation is being said (its segments are spoken one by one).
+static SAYING: AtomicBool = AtomicBool::new(false);
+
+/// What the last explanation set out to say, step by step (the self-test
+/// checks each was heard).
+static LAST_SAYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// An explanation is being said now.
+pub fn saying() -> bool {
+    SAYING.load(Ordering::SeqCst)
+}
+
+/// The steps of the last explanation.
+pub fn last_says() -> Vec<String> {
+    LAST_SAYS.lock().unwrap().clone()
+}
+
+/// Working out or saying an explanation: Ask Jelly stays open for it.
+pub fn explaining() -> bool {
+    THINKING.load(Ordering::SeqCst) || SAYING.load(Ordering::SeqCst) || PICTURING.load(Ordering::SeqCst)
+}
+/// The explanation being worked out, until it starts to be said: its
+/// number, the question, when it started.
+static BUILDING: Mutex<Option<(u64, String, Instant)>> = Mutex::new(None);
+
+/// Stops whatever explanation is being worked out or said.
+fn cancel_explanations() {
+    GEN.fetch_add(1, Ordering::SeqCst);
+    *BUILDING.lock().unwrap() = None;
+    THINKING.store(false, Ordering::SeqCst);
+}
+
+fn same_words(a: &str, b: &str) -> bool {
+    let n = |s: &str| s.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    n(a) == n(b)
+}
+
+/// Explains the circled area: Talk's `explain_on_screen`. Returns at once;
+/// the plan is drawn on the layer and its words are spoken when ready.
+pub fn explain(app: &AppHandle, question: &str) -> String {
+    let (three_d, drawn) = {
+        let storage = app.state::<crate::storage::Storage>();
+        (crate::user_features::look_3d_on(&storage), crate::user_features::look_drawn_on(&storage))
+    };
+    if !three_d && !drawn {
+        return "Showing things on their screen is switched off in their settings, so this is an ordinary question: answer it yourself now the usual way. Do not say you are showing or drawing anything.".into();
+    }
+    if PICTURING.load(Ordering::SeqCst) {
+        *PENDING_Q.lock().unwrap() = Some(question.trim().to_string());
+        return "Looking at the area they circled now: the explanation will be drawn and spoken in a few seconds. Say only a few words that you are looking.".into();
+    }
+    if holding_without_circle() {
+        hold_question();
+        return "They are holding the hotkey and have not circled anything. Say nothing yet: when they let go you are told whether to explain a circle or answer this directly.".into();
+    }
+    if CIRCLING.load(Ordering::SeqCst) {
+        return "They are still circling; once they let go of the hotkey the explanation is worked out on its own. Say nothing yet.".into();
+    }
+    // One at a time. The same request again (Talk calling again while the
+    // person waits) is told it is coming; something new they said since
+    // replaces it.
+    if let Some((_, q, at)) = BUILDING.lock().unwrap().clone() {
+        let said_since = crate::agent::last_user_at().is_some_and(|t| t > at);
+        if !said_since || same_words(&q, question) {
+            let left = 30u64.saturating_sub(at.elapsed().as_secs()).max(5);
+            return format!("Still building what they asked for; it appears and is explained in about {left} seconds. Say only that, in a few words. Do not call this again for it.");
+        }
+        println!("[look] a new question replaces the one being worked out");
+    }
+    // A follow-up reuses the area only while its board is still up, or just
+    // after circling: once the layer is put away (closed, tapped, or let go
+    // without a new circle) nothing is circled (live 2026-10-30: "Serious."
+    // from a video re-explained a closed area).
+    let showing = ACTIVE.load(Ordering::SeqCst);
+    let Some(region) = REGION.lock().unwrap().clone().filter(|r| r.at.elapsed() < REGION_FRESH && (showing || r.at.elapsed() < Duration::from_secs(20))) else {
+        return "Nothing is circled, so this is an ordinary question: answer it yourself now the usual way (help_me_with for something to write or reply, whats_on_screen or whats_in_front for what they are looking at). Do not say you are looking.".into();
+    };
+    let my = GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let alive = move || GEN.load(Ordering::SeqCst) == my && ACTIVE.load(Ordering::SeqCst);
+    let question = question.trim().to_string();
+    *BUILDING.lock().unwrap() = Some((my, question.clone(), Instant::now()));
+    THINKING.store(true, Ordering::SeqCst);
+    // Done building (shown, failed or replaced): only this one's own record.
+    let built = move || {
+        let mut b = BUILDING.lock().unwrap();
+        if b.as_ref().is_some_and(|(g, ..)| *g == my) {
+            *b = None;
+            THINKING.store(false, Ordering::SeqCst);
+        }
+    };
+    let asked_at = crate::agent::last_user_at().filter(|t| t.elapsed() < Duration::from_secs(60));
+    // What Talk said about it BEFORE handing it here: an answer of its own.
+    // Its line after the hand-over is the few words this tool asks for
+    // (live 2026-10-31: "Certainly, sir, I'm bringing up a 3D view of the
+    // Interstellar watch and how it works" was 15 words and silenced the
+    // whole explanation).
+    let said_before = asked_at.map(crate::agent::jelly_text_since).unwrap_or_default();
+    let app = app.clone();
+    ACTIVE.store(true, Ordering::SeqCst);
+    show(&app);
+    // Every drawing follows its app, a follow-up's too (live 2026-10-30: a
+    // follow-up after letting go without a circle stayed over VS Code).
+    follow_app(app.clone());
+    let topic = is_topic(&region);
+    let _ = app.emit("look-mode", serde_json::json!({ "mode": "thinking", "region": { "x": region.x, "y": region.y, "w": region.w, "h": region.h, "topic": topic } }));
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        // Did Talk already give this answer itself? Read, not counted (word
+        // counts silenced a 15-word "bringing it up" and let real answers
+        // through), and asked while the plan is written, so no wait.
+        let (atx, arx) = std::sync::mpsc::channel();
+        if said_before.split_whitespace().count() >= 8 {
+            let (q, said) = (question.clone(), said_before.clone());
+            std::thread::spawn(move || {
+                let _ = atx.send(talk_already_answered(&q, &said));
+            });
+        } else {
+            let _ = atx.send(Some(false));
+        }
+        let earlier = if BOARD_UP.load(Ordering::SeqCst) { LAST_BOARD.lock().unwrap().clone() } else { None };
+        let mut prompt = if topic {
+            // From what the model knows: a web search here never came back
+            // within 8 s and only made the wait longer (2026-11-01).
+            format!("THEIR QUESTION: {}\nNO PICTURE: nothing is circled; this is not on their screen. Teach it from what you know, drawn the way that teaches it best (see CHOOSE THE VISUAL): a 3D model of the real thing in use when seeing it used or moving is what makes it clear, otherwise a board. Every segment's \"marks\" is [] (there is nothing on screen to mark). Their question was spoken, so a name may be slightly misheard (\"Cocoa Station\" for Cooper Station): teach the thing they plainly mean.", if question.is_empty() { "Show me how it works." } else { &question })
+        } else {
+            format!("THEIR QUESTION: {}\nTHE APP: {}\nTHE PICTURE: {} x {} pixels.", if question.is_empty() { "What is this?" } else { &question }, region.app, region.img_w, region.img_h)
+        };
+        // One kind switched off (Settings › Features, 2026-11-24): said in
+        // the request, so the system prompt stays the same for the cache.
+        if !three_d {
+            prompt.push_str("\n3D IS OFF in their settings: draw a board; send no model, no scene and no assets.");
+        }
+        if !drawn {
+            prompt.push_str("\nDRAWN BOARDS ARE OFF in their settings: show it as a 3D model only; send no card and no stage.");
+        }
+        if let Some(e) = earlier {
+            // The picture may be part of this board: they are going deeper.
+            prompt.push_str(&format!("\nYOUR BOARD ON SCREEN (what you just explained; the picture may show part of it, and then they are asking you to go deeper into that part): {e}"));
+            if let Some((title, _, parts)) = LAST_SCENE.lock().unwrap().clone() {
+                prompt.push_str(&format!("\nYOUR 3D SCENE ON SCREEN: \"{title}\", parts: {parts}"));
+            }
+        }
+        // The picture of what it looks like starts now, beside the plan:
+        // made from the plan, it arrived after the explanation was over
+        // (live 2026-11-04: Cooper Station's picture at 41 s, speech done at 37 s).
+        let early_picture = topic && {
+            let (q, app2) = (question.clone(), app.clone());
+            std::thread::spawn(move || {
+                if let Some(ll) = picture_brief(&q) {
+                    if GEN.load(Ordering::SeqCst) == my {
+                        EARLY_PICTURE.store(my, Ordering::SeqCst);
+                        looks_like(app2, my, ll, true);
+                    }
+                }
+            });
+            true
+        };
+        // A plan is back within a minute and a half or not at all.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (sys, pr, jpeg) = (look_system(), prompt.clone(), region.jpeg.clone());
+        std::thread::spawn(move || {
+            let raw = if jpeg.is_empty() { crate::openai::generate_json(&sys, &pr, "look_explain") } else { crate::openai::generate_json_with_image(&sys, &pr, &jpeg, "look_explain") };
+            let _ = tx.send(raw.ok());
+        });
+        let raw = rx.recv_timeout(Duration::from_secs(90)).ok().flatten();
+        if !alive() {
+            println!("[look] explanation {my} replaced or closed while it was worked out");
+            built();
+            return;
+        }
+        let plan = raw.and_then(|r| plan_of(&r));
+        // Space or a sky behind the subject only when their own words asked
+        // for it, quoted from the question (asked for a black hole only,
+        // they get no space around it).
+        BACKDROP.store(plan.as_ref().and_then(|p| p.json.get("backdrop")).and_then(|b| b.as_str()).is_some_and(|q| quoted_in(q, &question)), Ordering::SeqCst);
+        let Some(mut plan) = plan else {
+            built();
+            println!("[look] no plan after {} ms", started.elapsed().as_millis());
+            let _ = app.emit("look-mode", serde_json::json!({ "mode": "error", "text": "I couldn't work that out just now." }));
+            let _ = crate::agent::inject_message("I couldn't work that out just now. Try asking again.");
+            return;
+        };
+        // What a switched-off kind sent anyway is dropped.
+        if !three_d && plan.model {
+            plan.model = false;
+            plan.scene = None;
+            plan.assets.clear();
+            if let Some(o) = plan.json.as_object_mut() {
+                o.remove("model");
+            }
+        }
+        if !drawn && (plan.card || plan.stage) {
+            plan.card = false;
+            plan.stage = false;
+            if let Some(o) = plan.json.as_object_mut() {
+                o.remove("card");
+                o.remove("stage");
+            }
+        }
+        if !drawn && !plan.model {
+            built();
+            println!("[look] the plan needed a drawing, and drawings are switched off");
+            let text = "That one needs a drawing, and drawn explanations are off in Settings.";
+            let _ = app.emit("look-mode", serde_json::json!({ "mode": "error", "text": text }));
+            let _ = crate::agent::inject_message(text);
+            return;
+        }
+        // What it looks like, beside the explanation: a picture made to look
+        // like it does in its source, and real stills found for it.
+        // Unless the early brief already started it.
+        let started_early = early_picture && EARLY_PICTURE.load(Ordering::SeqCst) == my;
+        if plan.stage {
+            // The stage makes its own pictures; the references still come.
+            if let Some(ll) = plan.json.get("looks_like").cloned().filter(|_| !started_early) {
+                looks_like(app.clone(), my, ll, false);
+            }
+        } else if let Some(ll) = plan.json.get("looks_like").cloned().filter(|v| !started_early && v.get("picture").and_then(|p| p.as_str()).is_some_and(|p| !p.trim().is_empty())) {
+            looks_like(app.clone(), my, ll, true);
+        }
+        remember_terms(&format!("{} {} {}", question, plan.title, plan.json.get("model").and_then(|m| m.get("title")).and_then(|t| t.as_str()).unwrap_or("")));
+        {
+            let storage = app.state::<crate::storage::Storage>();
+            let kept = recent_terms_kept(&storage);
+            storage.set_string_setting("look_terms", &serde_json::to_string(&kept).unwrap_or_default());
+        }
+        let words = plan.say.split_whitespace().count();
+        println!("[look] plan in {} ms: {} segment(s), {words} words, card {}, 3D {}, stage {}, scene {}", started.elapsed().as_millis(), plan.segments, plan.card, plan.model, plan.stage, match plan.scene.as_deref() { Some("keep") => "kept".to_string(), Some(c) => format!("{} lines", c.lines().count()), None => "none".into() });
+        let region_json = serde_json::json!({ "x": region.x, "y": region.y, "w": region.w, "h": region.h, "img_w": region.img_w, "img_h": region.img_h, "topic": topic });
+        let stage_pics: Vec<String> = if plan.stage { start_stage(&app, my, &plan) } else { Vec::new() };
+        if plan.stage {
+            BOARD_UP.store(true, Ordering::SeqCst);
+            *LAST_BOARD.lock().unwrap() = Some(format!("{}: {}", plan.title, plan.say));
+            *LAST_SCENE.lock().unwrap() = None;
+            start_pointer_watch(app.clone());
+            let _ = app.emit("look-render", serde_json::json!({ "plan": plan.json, "region": region_json }));
+            // Nothing is said before its picture is up.
+            if let Some(first) = stage_pics.first() {
+                let waited = Instant::now();
+                while !stage_ready(my, first) && waited.elapsed() < Duration::from_secs(70) && alive() {
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+                println!("[look] stage on screen {} ms after the question", started.elapsed().as_millis());
+            }
+        } else if plan.model {
+            // The 3D scene: written with the plan, kept from the one on
+            // screen, or (when the plan came without one) written now.
+            let title = plan.json.get("model").and_then(|m| m.get("title")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let parts = plan.json.get("model").and_then(|m| m.get("parts")).and_then(|p| p.as_array()).map(|a| a.iter().map(|p| format!("{} \"{}\"", p.get("id").and_then(|x| x.as_str()).unwrap_or(""), p.get("name").and_then(|x| x.as_str()).unwrap_or(""))).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+            let kept = LAST_SCENE.lock().unwrap().clone().filter(|(t, ..)| *t == title).map(|(_, c, _)| c);
+            let code = match plan.scene.as_deref() {
+                Some("keep") => kept.clone(),
+                Some(c) if c.contains("kit.part") => Some(c.to_string()),
+                _ => None,
+            }
+            .or(kept)
+            .or_else(|| {
+                let _ = app.emit("look-scene", serde_json::json!({ "building": true }));
+                let code = write_scene(&question, &plan.json);
+                let _ = app.emit("look-scene", serde_json::json!({ "building": false }));
+                code
+            });
+            // Real models the scene asks for, made at once and waited for
+            // (at most a minute and a half): what is said must be on screen.
+            let mut assets = serde_json::Map::new();
+            if code.is_some() && !plan.assets.is_empty() {
+                let _ = app.emit("look-scene", serde_json::json!({ "building": true }));
+                let (tx, rx) = std::sync::mpsc::channel();
+                for (id, prompt) in plan.assets.clone() {
+                    let tx = tx.clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send((id, fetch_model(&prompt)));
+                    });
+                }
+                drop(tx);
+                let until = Instant::now() + Duration::from_secs(95);
+                while let Ok((id, glb)) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    if let Some(glb) = glb {
+                        use base64::Engine;
+                        assets.insert(id, serde_json::Value::String(base64::engine::general_purpose::STANDARD.encode(glb)));
+                    }
+                }
+                let _ = app.emit("look-scene", serde_json::json!({ "building": false }));
+                println!("[look] {} of {} model(s) ready {} ms after the question", assets.len(), plan.assets.len(), started.elapsed().as_millis());
+            }
+            if !alive() {
+                built();
+                return;
+            }
+            SCENE_STATE.store(0, Ordering::SeqCst);
+            if let Some(code) = &code {
+                let _ = std::fs::write(crate::app_paths::db_dir().join("looks").join("last-scene.js"), code);
+                // The scene first, so the quick parts model never flashes
+                // up before it.
+                let _ = app.emit("look-scene", serde_json::json!({ "title": title, "code": code, "assets": assets, "backdrop": BACKDROP.load(Ordering::SeqCst) }));
+            }
+            BOARD_UP.store(true, Ordering::SeqCst);
+            *LAST_BOARD.lock().unwrap() = Some(format!("{}: {}", plan.title, plan.say));
+            start_pointer_watch(app.clone());
+            let _ = app.emit("look-render", serde_json::json!({ "plan": plan.json, "region": region_json }));
+            // Nothing is said before it is on the screen: the scene says it
+            // is drawn, or failed (then the parts model shows instead).
+            if let Some(code) = code {
+                let waited = Instant::now();
+                while SCENE_STATE.load(Ordering::SeqCst) == 0 && waited.elapsed() < Duration::from_secs(if plan.assets.is_empty() { 14 } else { 25 }) && alive() {
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+                let ok = SCENE_STATE.load(Ordering::SeqCst) == 1;
+                println!("[look] scene {} {} ms after the question", if ok { "on screen" } else { "not drawn, parts model instead," }, started.elapsed().as_millis());
+                if ok {
+                    review_scene(app.clone(), my, question.clone(), plan.json.clone(), title.clone(), code.clone(), assets.clone());
+                }
+                *LAST_SCENE.lock().unwrap() = ok.then(|| (title, code, parts));
+            } else {
+                *LAST_SCENE.lock().unwrap() = None;
+            }
+        } else {
+            BOARD_UP.store(true, Ordering::SeqCst);
+            *LAST_BOARD.lock().unwrap() = Some(format!("{}: {}", plan.title, plan.say));
+            *LAST_SCENE.lock().unwrap() = None;
+            start_pointer_watch(app.clone());
+            let _ = app.emit("look-render", serde_json::json!({ "plan": plan.json, "region": region_json }));
+        }
+        built();
+        if !alive() {
+            return;
+        }
+        // One part at a time, in Talk's voice: the layer moves the pointer,
+        // draws that part's marks and builds its card items as the part is
+        // said, never on a guessed clock.
+        // Talk already answered this turn itself (more than a "looking"
+        // line): the board is drawn without saying it all again (live
+        // 2026-10-30: the same answer heard twice).
+        let answered = arx.recv_timeout(Duration::from_secs(3)).ok().flatten().unwrap_or(false);
+        if answered {
+            println!("[look] Talk already answered; drawing without speaking");
+        }
+        println!("[look] speaking starts {} ms after the question", started.elapsed().as_millis());
+        SAYING.store(true, Ordering::SeqCst);
+        struct Said;
+        impl Drop for Said {
+            fn drop(&mut self) {
+                SAYING.store(false, Ordering::SeqCst);
+            }
+        }
+        let _said = Said;
+        let says: Vec<String> = plan.json.get("segments").and_then(|v| v.as_array()).map(|a| a.iter().map(|s| s.get("say").and_then(|x| x.as_str()).unwrap_or("").trim().to_string()).collect()).unwrap_or_default();
+        *LAST_SAYS.lock().unwrap() = if answered { Vec::new() } else { says.clone() };
+        for (i, say) in says.iter().enumerate() {
+            if !alive() {
+                return; // closed or replaced while speaking
+            }
+            // A step said over a picture still being made waits for it.
+            if let Some(pic) = stage_pics.get(i) {
+                let waited = Instant::now();
+                while !stage_ready(my, pic) && waited.elapsed() < Duration::from_secs(30) && alive() {
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+            }
+            let _ = app.emit("look-seg", serde_json::json!({ "i": i, "say": say }));
+            if say.is_empty() || answered || !crate::agent::say_when_free(say) {
+                // No conversation to speak in: the drawing keeps its pace.
+                let secs = (say.split_whitespace().count() as f64 / 2.6).max(1.6);
+                std::thread::sleep(Duration::from_secs_f64(secs));
+            }
+        }
+        if !alive() {
+            return;
+        }
+        let _ = app.emit("look-seg", serde_json::json!({ "i": says.len(), "done": true }));
+        println!("[look] explanation said in {} ms", started.elapsed().as_millis());
+        save_to_ask(&app, &question, &plan, &region);
+    });
+    "Working it out now: a board appears in about 10 seconds, a 3D model in about half a minute, and it is explained on their screen when it is up. Tell them in a few words that it is on its way (for 3D, that it takes about half a minute); do not answer it yourself and do not call this again for it.".into()
+}
+
+/// The names of what was just drawn ("Cooper Station", "Interstellar"),
+/// newest first: words Talk's listener should expect next (agent::keyterms).
+static LOOK_TERMS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub fn recent_terms() -> Vec<String> {
+    LOOK_TERMS.lock().unwrap().clone()
+}
+
+/// The same, kept across launches: a restart forgot "Cooper Station" and
+/// it was heard as "Cupertino station" (2026-11-04).
+pub fn recent_terms_kept(storage: &crate::storage::Storage) -> Vec<String> {
+    let mut t = recent_terms();
+    for k in serde_json::from_str::<Vec<String>>(&storage.get_string_setting("look_terms", "[]")).unwrap_or_default() {
+        if !t.iter().any(|x| x.eq_ignore_ascii_case(&k)) {
+            t.push(k);
+        }
+    }
+    t.truncate(8);
+    t
+}
+
+/// Keeps a drawn thing's name for the listener: proper names only (a word
+/// with a capital past the first), at most six.
+fn remember_terms(text: &str) {
+    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).collect();
+    let mut found: Vec<String> = Vec::new();
+    let mut run: Vec<&str> = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 && w.chars().next().is_some_and(|c| c.is_uppercase()) {
+            run.push(w);
+        } else {
+            if !run.is_empty() {
+                found.push(run.join(" "));
+            }
+            run.clear();
+        }
+    }
+    if !run.is_empty() {
+        found.push(run.join(" "));
+    }
+    let mut t = LOOK_TERMS.lock().unwrap();
+    for f in found.into_iter().filter(|f| f.chars().count() >= 4) {
+        t.retain(|x| !x.eq_ignore_ascii_case(&f));
+        t.insert(0, f);
+    }
+    t.truncate(6);
+}
+
+/// Which look already has its picture started by `picture_brief`.
+static EARLY_PICTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The early picture itself, for the look it was made for: a one-picture
+/// stage uses it rather than making another (it started with the question).
+static EARLY_BYTES: Mutex<Option<(u64, Vec<u8>)>> = Mutex::new(None);
+/// The stage pictures ready for the look being explained, by id.
+static STAGE_READY: Mutex<(u64, Vec<String>)> = Mutex::new((0, Vec::new()));
+
+/// Starts the stage: the realistic
+/// picture is the board, and labels are pinned on the real parts as they
+/// are said. Each picture is made (the early one reused for a single
+/// picture), its parts are found in it, and it is sent to the layer the
+/// moment it is ready. Returns the picture id each segment is said over.
+fn start_stage(app: &AppHandle, my: u64, plan: &Plan) -> Vec<String> {
+    let v = &plan.json;
+    let text = |x: &serde_json::Value, k: &str| x.get(k).and_then(|t| t.as_str()).unwrap_or("").trim().to_string();
+    let pictures: Vec<serde_json::Value> = v.get("stage").and_then(|s| s.get("pictures")).and_then(|p| p.as_array()).cloned().unwrap_or_default().into_iter().filter(|p| text(p, "picture").len() > 20).take(5).collect();
+    let ids: Vec<String> = pictures.iter().enumerate().map(|(i, p)| { let id = text(p, "id"); if id.is_empty() { format!("p{}", i + 1) } else { id } }).collect();
+    let segs: Vec<serde_json::Value> = v.get("segments").and_then(|s| s.as_array()).cloned().unwrap_or_default();
+    let seg_pics: Vec<String> = segs.iter().map(|s| { let p = text(s, "picture"); if ids.contains(&p) { p } else { ids[0].clone() } }).collect();
+    let pins_of = |s: &serde_json::Value| -> Vec<(String, String)> {
+        s.get("pins").and_then(|p| p.as_array()).map(|a| a.iter().filter_map(|p| Some((p.get("label")?.as_str()?.trim().to_string(), p.get("find").and_then(|f| f.as_str()).unwrap_or("").trim().to_string()))).filter(|(l, _)| !l.is_empty()).take(3).collect()).unwrap_or_default()
+    };
+    let steps: Vec<serde_json::Value> = segs.iter().zip(&seg_pics).map(|(s, p)| serde_json::json!({ "picture": p, "pins": pins_of(s).into_iter().map(|(l, _)| l).collect::<Vec<_>>() })).collect();
+    let _ = app.emit("look-stage", serde_json::json!({
+        "title": plan.title,
+        "timeline": ids.len() > 1,
+        "pictures": pictures.iter().zip(&ids).map(|(p, id)| serde_json::json!({ "id": id, "era": text(p, "era"), "caption": text(p, "caption") })).collect::<Vec<_>>(),
+        "steps": steps,
+    }));
+    *STAGE_READY.lock().unwrap() = (my, Vec::new());
+    for (i, (p, id)) in pictures.iter().zip(ids.iter()).enumerate() {
+        let finds: Vec<(String, String)> = segs.iter().zip(&seg_pics).filter(|(_, sp)| *sp == id).flat_map(|(s, _)| pins_of(s)).collect();
+        let (app, id, prompt, single) = (app.clone(), id.clone(), text(p, "picture"), ids.len() == 1 && i == 0);
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let current = || GEN.load(Ordering::SeqCst) == my;
+            // The early picture, when this is the only one and it is on its way.
+            let mut bytes: Option<Vec<u8>> = None;
+            if single {
+                while current() && EARLY_PICTURE.load(Ordering::SeqCst) == my && started.elapsed() < Duration::from_secs(40) {
+                    if let Some(b) = EARLY_BYTES.lock().unwrap().as_ref().filter(|(g, _)| *g == my).map(|(_, b)| b.clone()) {
+                        bytes = Some(b);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
+            let bytes = match bytes {
+                Some(b) => Ok(b),
+                None => crate::screen_look::picture_bytes(&format!("{prompt}. Photorealistic, like a real photograph or a frame from the film: natural light, rich real detail, wide composition with every named part clearly visible. No text, letters, labels, arrows, logos or watermarks.")),
+            };
+            if !current() {
+                return;
+            }
+            match bytes {
+                Ok(bytes) => {
+                    let pins = locate_pins(&bytes, &finds);
+                    if !current() {
+                        return;
+                    }
+                    use base64::Engine;
+                    let src = format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes));
+                    println!("[look] stage picture {id} ready in {} ms, {} of {} part(s) found", started.elapsed().as_millis(), pins.iter().filter(|p| p.get("x").is_some_and(|x| x.is_number())).count(), finds.len());
+                    let _ = app.emit("look-stage-picture", serde_json::json!({ "id": id, "src": src, "pins": pins }));
+                }
+                Err(why) => {
+                    println!("[look] stage picture {id} not made: {why}");
+                    let _ = app.emit("look-stage-picture", serde_json::json!({ "id": id, "failed": true }));
+                }
+            }
+            let mut ready = STAGE_READY.lock().unwrap();
+            if ready.0 == my {
+                ready.1.push(id);
+            }
+        });
+    }
+    seg_pics
+}
+
+/// Whether the stage picture `id` is ready for look `my`.
+fn stage_ready(my: u64, id: &str) -> bool {
+    let ready = STAGE_READY.lock().unwrap();
+    ready.0 == my && ready.1.iter().any(|x| x == id)
+}
+
+/// Where each named part is in the picture, found by a model that looks at
+/// it: fractions of its width and height, or no place when it is not seen.
+fn locate_pins(jpeg: &[u8], finds: &[(String, String)]) -> Vec<serde_json::Value> {
+    if finds.is_empty() {
+        return Vec::new();
+    }
+    let prompt = format!("PARTS TO FIND:\n{}", finds.iter().map(|(l, f)| format!("- {l}: {f}")).collect::<Vec<_>>().join("\n"));
+    let raw = match crate::openai::generate_json_with_image(PIN_SYSTEM, &prompt, jpeg, "look_pins") {
+        Ok(r) => r,
+        Err(e) => {
+            println!("[look] parts not found: {}", e.0);
+            return finds.iter().map(|(l, _)| serde_json::json!({ "label": l })).collect();
+        }
+    };
+    let found: Vec<serde_json::Value> = raw
+        .get(raw.find('{').unwrap_or(0)..=raw.rfind('}').unwrap_or(0))
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+        .and_then(|v| v.get("pins").and_then(|p| p.as_array()).cloned())
+        .unwrap_or_default();
+    // The same part, however its label came back: exact, then by its words.
+    let words = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2).map(str::to_string).collect::<Vec<_>>();
+    let out: Vec<serde_json::Value> = finds
+        .iter()
+        .enumerate()
+        .map(|(i, (label, _))| {
+            let lw = words(label);
+            let hit = found
+                .iter()
+                .find(|p| p.get("label").and_then(|l| l.as_str()).is_some_and(|l| l.trim().eq_ignore_ascii_case(label)))
+                .or_else(|| found.iter().find(|p| p.get("label").and_then(|l| l.as_str()).is_some_and(|l| { let w = words(l); !lw.is_empty() && lw.iter().filter(|x| w.contains(x)).count() * 2 >= lw.len() })))
+                .or_else(|| (found.len() == finds.len()).then(|| &found[i]));
+            // Fractions, or percentages when that is what came back.
+            let coord = |k: &str| hit.and_then(|p| p.get(k)).and_then(|x| x.as_f64()).map(|x| if x > 1.0 && x <= 100.0 { x / 100.0 } else { x }).filter(|x| (0.0..=1.0).contains(x));
+            match (coord("x"), coord("y")) {
+                (Some(x), Some(y)) => serde_json::json!({ "label": label, "x": x, "y": y }),
+                _ => serde_json::json!({ "label": label }),
+            }
+        })
+        .collect();
+    if out.iter().all(|p| p.get("x").is_none()) {
+        println!("[look] parts not placed; the model said: {}", raw.chars().take(300).collect::<String>());
+    }
+    out
+}
+
+const PIN_SYSTEM: &str = crate::named_prompt!("look.pin_system", "You locate named parts in a picture so labels can be pinned on them. For each part give its centre point as fractions of the picture's width and height from the top-left corner (x and y from 0 to 1). If a part is small or unclear, give your best estimate of where it is; leave out x and y only when the picture does not show that area at all. Return each label exactly as given before its colon. JSON only: {\"pins\": [{\"label\": \"...\", \"x\": 0.42, \"y\": 0.55}]}");
+
+const PICTURE_BRIEF_SYSTEM: &str = crate::named_prompt!("look.picture_brief_system", "Someone asked to be shown something. If it has a real, recognisable look (a real place, object, machine or animal, or something from a film, game or book), answer {\"picture\": \"...\", \"search\": \"...\", \"page\": \"...\"}. picture describes it for an image maker as faithfully as you can: composition, camera position, light, colours, materials and the details it is recognised by. search is 2 to 5 words a free photo library would match, naming the real-world thing or concept and never a film or brand. page is the English Wikipedia article for it or for the real concept, or \"\". Allow for a misheard name and describe what they plainly mean. If it is abstract, has no single look or is unclear, answer {\"picture\": \"\"}. JSON only.");
+
+/// A quick description of what it looks like, from the question alone, so
+/// the picture is made while the explanation is planned.
+/// Whether the subject may have space or a sky behind it (see "backdrop").
+static BACKDROP: AtomicBool = AtomicBool::new(false);
+
+/// `quote` really is in `question`: the same words in the same order,
+/// ignoring case and punctuation.
+fn quoted_in(quote: &str, question: &str) -> bool {
+    let plain = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let q = plain(quote);
+    !q.is_empty() && format!(" {} ", plain(question)).contains(&format!(" {q} "))
+}
+
+fn picture_brief(question: &str) -> Option<serde_json::Value> {
+    let raw = crate::openai::generate_json(PICTURE_BRIEF_SYSTEM, &format!("WHAT THEY ASKED: {question}"), "look_picture_brief").ok()?;
+    let v: serde_json::Value = serde_json::from_str(raw.get(raw.find('{')?..=raw.rfind('}')?)?).ok()?;
+    v.get("picture").and_then(|p| p.as_str()).is_some_and(|p| p.trim().len() > 20).then_some(v)
+}
+
+/// The picture of what it looks like and real references for it, each on
+/// its own thread and shown the moment it is ready, for this look only.
+fn looks_like(app: AppHandle, my: u64, ll: serde_json::Value, with_picture: bool) {
+    let text = |k: &str| ll.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let (picture, search, page) = (text("picture"), text("search"), text("page"));
+    if with_picture {
+        let _ = app.emit("look-picture", serde_json::json!({ "making": true }));
+    }
+    let current = move || GEN.load(Ordering::SeqCst) == my;
+    {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let found = crate::screen_look::reference_images(&search, &page, 3);
+            println!("[look] {} real reference(s) for \"{search}\"", found.len());
+            if current() && !found.is_empty() {
+                let refs: Vec<serde_json::Value> = found.into_iter().map(|(src, credit)| serde_json::json!({ "src": src, "credit": credit })).collect();
+                let _ = app.emit("look-refs", serde_json::json!({ "refs": refs }));
+            }
+        });
+    }
+    if !with_picture || picture.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let prompt = format!("{picture}. Photorealistic, like a frame from the film or a real photograph of it: cinematic light, rich real detail, wide 16:9 composition. No text, letters, logos or watermarks.");
+        match crate::screen_look::picture_bytes(&prompt) {
+            Ok(bytes) if current() => {
+                *EARLY_BYTES.lock().unwrap() = Some((my, bytes.clone()));
+                use base64::Engine;
+                let src = format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes));
+                println!("[look] picture of what it looks like in {} ms", started.elapsed().as_millis());
+                let _ = app.emit("look-picture", serde_json::json!({ "src": src, "caption": "What it looks like, made by Jelly" }));
+            }
+            Ok(_) => {}
+            Err(why) => {
+                println!("[look] no picture of what it looks like: {why}");
+                if current() {
+                    let _ = app.emit("look-picture", serde_json::json!({ "making": false }));
+                }
+            }
+        }
+    });
+}
+
+const TALK_ANSWERED_SYSTEM: &str = crate::named_prompt!("look.talk_answered_system", "A voice assistant passed a question to a tool that explains it on the person's screen. You get the QUESTION and what the assistant SAID BEFORE HANDING IT OVER. Decide whether the assistant had already given the substance of the explanation itself, so that the person would hear it twice. A greeting, an acknowledgement or a short teaser is not an answer. Reply with JSON only: {\"answered\": true} or {\"answered\": false}.");
+
+/// Whether what Talk said before handing a question to Look already
+/// explained it (then Look draws without saying it all again). None when
+/// it could not be asked.
+fn talk_already_answered(question: &str, said: &str) -> Option<bool> {
+    let raw = crate::openai::generate_json(TALK_ANSWERED_SYSTEM, &format!("QUESTION: {question}\nSAID BEFORE HANDING IT OVER: {said}"), "look_answered").ok()?;
+    let v: serde_json::Value = serde_json::from_str(raw.trim()).ok()?;
+    let answered = v.get("answered")?.as_bool()?;
+    println!("[look] Talk had said {} word(s) first: {}", said.split_whitespace().count(), if answered { "already the answer" } else { "not the answer" });
+    Some(answered)
+}
+
+pub struct Plan {
+    pub json: serde_json::Value,
+    /// The 3D scene's code, written with the plan, or "keep".
+    pub scene: Option<String>,
+    /// Real models the scene asks for (people, vehicles...): id and the
+    /// description they are made from.
+    pub assets: Vec<(String, String)>,
+    pub say: String,
+    pub title: String,
+    pub segments: usize,
+    pub card: bool,
+    pub model: bool,
+    /// The picture is the stage.
+    pub stage: bool,
+}
+
+/// The drawing plan, checked: at least one segment with words.
+pub fn plan_of(raw: &str) -> Option<Plan> {
+    let t = raw.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+    let mut v: serde_json::Value = serde_json::from_str(t).ok()?;
+    // The scene travels on its own (it is code, and the layer gets it
+    // before the plan).
+    let scene = v.as_object_mut().and_then(|o| o.remove("scene")).and_then(|x| x.as_str().map(|c| c.trim().to_string())).filter(|c| !c.is_empty());
+    let assets: Vec<(String, String)> = v
+        .as_object_mut()
+        .and_then(|o| o.remove("assets"))
+        .and_then(|a| a.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|a| {
+            let id = a.get("id")?.as_str()?.trim().to_string();
+            // A free library model by name, or a description to be made.
+            let name = a.get("model").and_then(|m| m.as_str()).map(str::trim).filter(|m| LIBRARY.iter().any(|(n, _)| n == m));
+            let what = match name {
+                Some(n) => format!("lib:{n}"),
+                None => a.get("prompt")?.as_str()?.trim().to_string(),
+            };
+            Some((id, what))
+        })
+        .filter(|(id, p)| !id.is_empty() && !p.is_empty())
+        .take(3)
+        .collect();
+    let segs = v.get("segments")?.as_array()?;
+    let say: Vec<String> = segs.iter().filter_map(|s| s.get("say").and_then(|x| x.as_str())).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    if say.is_empty() {
+        return None;
+    }
+    Some(Plan {
+        say: crate::openai::plain_dashes(&say.join(" ")),
+        title: v.get("title").and_then(|x| x.as_str()).unwrap_or("Explained on your screen").chars().take(60).collect(),
+        segments: say.len(),
+        card: v.get("card").is_some_and(|c| c.is_object()),
+        model: v.get("model").and_then(|m| m.get("parts")).and_then(|p| p.as_array()).is_some_and(|p| !p.is_empty()),
+        stage: v.get("stage").and_then(|m| m.get("pictures")).and_then(|p| p.as_array()).is_some_and(|p| p.iter().any(|x| x.get("picture").and_then(|t| t.as_str()).is_some_and(|t| t.trim().len() > 20))),
+        scene,
+        assets,
+        json: v,
+    })
+}
+
+/// Kept as an Ask Jelly chat: the question, the answer, the
+/// circled picture and the card, so it can be read again.
+fn save_to_ask(app: &AppHandle, question: &str, plan: &Plan, region: &Region) {
+    let storage = app.state::<crate::storage::Storage>();
+    // A real Ask chat row first: turns need their session (live
+    // 2026-10-30: a made-up id failed the foreign key, panicked under the
+    // DB lock and took every later DB call with it).
+    let chat_id = storage.open_session("Jelly Look", "chat", crate::jobs::now_ms());
+    let dir = crate::app_paths::db_dir().join("looks");
+    let _ = std::fs::create_dir_all(&dir);
+    if !region.jpeg.is_empty() {
+        let _ = std::fs::write(dir.join(format!("{chat_id}.jpg")), &region.jpeg);
+    }
+    let _ = std::fs::write(dir.join(format!("{chat_id}.json")), serde_json::json!({ "plan": plan.json, "app": region.app, "question": question }).to_string());
+    storage.update_session_title(&chat_id, &plan.title);
+    let asked = if question.is_empty() { "What is this?" } else { question };
+    let user = if is_topic(region) { asked.to_string() } else { format!("{asked} (circled on screen, in {})", region.app) };
+    storage.insert_session_turn(&chat_id, "user", &user);
+    storage.insert_session_turn(&chat_id, "jelly", &plan.say);
+    storage.close_session(&chat_id, crate::jobs::now_ms());
+    let _ = app.emit("chats-changed", ());
+}
+
+/// Every named prompt in this file, for the registry test.
+#[cfg(test)]
+pub(crate) fn named_prompts() -> Vec<String> {
+    vec![
+        DESIGN_SKILL.to_string(),
+        REVIEW_INTRO.to_string(),
+        SCENE_GUIDE.to_string(),
+        SCENE_INTRO.to_string(),
+        SCENE_CODE_ONLY.to_string(),
+        SCENE_IN_PLAN.to_string(),
+        LOOK_SYSTEM.to_string(),
+        PIN_SYSTEM.to_string(),
+        PICTURE_BRIEF_SYSTEM.to_string(),
+        TALK_ANSWERED_SYSTEM.to_string(),
+        library_block("{list}"),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+
+    /// Space behind the subject only from their own words.
+    #[test]
+    fn backdrop_only_from_their_words() {
+        assert!(super::quoted_in("with the stars behind it", "Show me a black hole with the stars behind it."));
+        assert!(!super::quoted_in("in space", "Show me a black hole"));
+        assert!(!super::quoted_in("", "Show me a black hole"));
+        assert!(!super::quoted_in("pace", "Show me a black hole in space"));
+    }
+
+    /// Heard as "the scoop" and "a stellar movie" right after drawing them
+    /// (live 2026-11-04): the names drawn become words Talk expects.
+    #[test]
+    fn names_just_drawn_are_kept_for_the_listener() {
+        remember_terms("Show me Cooper Station from Interstellar movie Cooper Station, inside");
+        let t = recent_terms();
+        assert!(t.iter().any(|x| x == "Cooper Station"), "{t:?}");
+        assert!(t.iter().any(|x| x == "Interstellar"), "{t:?}");
+        assert!(!t.iter().any(|x| x == "Show" || x == "movie"), "{t:?}");
+    }
+    use super::*;
+
+    #[test]
+    fn the_scene_comes_with_the_plan_and_travels_on_its_own() {
+        let p = plan_of(r#"{"segments":[{"say":"This is the dial.","show":["dial"]}],"model":{"title":"Watch","parts":[{"id":"dial","name":"Dial","shape":"cylinder"}]},"scene":"kit.part('dial', new THREE.Mesh());","title":"Watch"}"#).unwrap();
+        assert_eq!(p.scene.as_deref(), Some("kit.part('dial', new THREE.Mesh());"));
+        assert!(p.json.get("scene").is_none(), "the layer gets the scene before the plan, not inside it");
+        let k = plan_of(r#"{"segments":[{"say":"Deeper.","show":["dial"]}],"model":{"title":"Watch","parts":[{"id":"dial","name":"Dial","shape":"cylinder"}]},"scene":"keep","title":"Watch"}"#).unwrap();
+        assert_eq!(k.scene.as_deref(), Some("keep"));
+        assert!(same_words("Show me the watch in 3D!", "show me the  watch in 3D"));
+        assert!(!same_words("show me the watch", "show me the piano"));
+        assert!(look_system().contains("THE 3D SCENE") && look_system().contains("kit.gear"), "the planner writes the scene too");
+    }
+
+    #[test]
+    fn a_still_cursor_circles_nothing() {
+        assert!(path_area(&[(10.0, 10.0), (11.0, 10.0), (12.0, 11.0), (12.0, 12.0)]).is_none());
+        let a = path_area(&[(100.0, 100.0), (300.0, 110.0), (310.0, 250.0), (90.0, 240.0), (100.0, 102.0)]).unwrap();
+        assert_eq!(a, (82.0, 92.0, 236.0, 166.0));
+    }
+
+    /// Points along a line, `n` of them, from a to b.
+    fn line(a: (f64, f64), b: (f64, f64), n: usize) -> Vec<(f64, f64)> {
+        (0..=n).map(|i| { let t = i as f64 / n as f64; (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t) }).collect()
+    }
+
+    #[test]
+    fn moving_the_cursor_somewhere_is_not_circling() {
+        // Live 2026-11-02: across the screen to the tour's Next button.
+        assert!(path_area(&line((900.0, 300.0), (420.0, 860.0), 60)).is_none(), "a straight move");
+        let mut l = line((100.0, 100.0), (600.0, 100.0), 40);
+        l.extend(line((600.0, 100.0), (600.0, 500.0), 40));
+        assert!(path_area(&l).is_none(), "an L");
+        let mut u = line((100.0, 100.0), (100.0, 400.0), 30);
+        u.extend(line((100.0, 400.0), (400.0, 400.0), 30));
+        u.extend(line((400.0, 400.0), (400.0, 100.0), 30));
+        assert!(path_area(&u).is_none(), "a U-turn");
+        // A real circle, and a sloppy oval that stops short of closing.
+        let ring = |turn: f64| -> Vec<(f64, f64)> { (0..=80).map(|i| { let a = turn * i as f64 / 80.0; (500.0 + 220.0 * a.cos(), 400.0 + 120.0 * a.sin()) }).collect() };
+        assert!(path_area(&ring(2.0 * std::f64::consts::PI)).is_some(), "a full circle");
+        assert!(path_area(&ring(1.75 * std::f64::consts::PI)).is_some(), "an oval left a little open");
+        assert!(path_area(&ring(1.2 * std::f64::consts::PI)).is_none(), "a curve, not a circle");
+    }
+
+    #[test]
+    fn a_plan_needs_words_and_keeps_its_card() {
+        let p = plan_of(r#"{"segments":[{"say":"Each input is a question.","marks":[{"kind":"circle","box":[10,20,30,12]}],"show":["a1"]},{"say":"The next number is its answer.","marks":[],"show":["f1"]}],"card":{"title":"Tensors and targets","items":[{"id":"a1","kind":"pair","left":"[18]","right":"47"}]},"title":"Tensors and targets"}"#).unwrap();
+        assert_eq!(p.segments, 2);
+        assert!(p.card);
+        assert_eq!(p.say, "Each input is a question. The next number is its answer.");
+        assert!(plan_of(r#"{"segments":[{"say":""}]}"#).is_none());
+        assert!(plan_of("not json").is_none());
+        assert!(LOOK_SYSTEM.contains("PICTURE's pixels") && LOOK_SYSTEM.contains("JSON only"));
+        assert!(look_system().contains("DESIGN SKILL") && !DESIGN_SKILL.contains('\u{2014}'), "the skill is sent, with no em dashes");
+    }
+
+    #[test]
+    fn a_plan_can_bring_a_3d_model_instead_of_a_card() {
+        let p = plan_of(r#"{"segments":[{"say":"Air comes in through the fan.","show":["fan"]}],"model":{"title":"Turbofan engine","parts":[{"id":"fan","name":"Fan","shape":"blades","size":[2,0.4,0.3],"pos":[0,0,0],"axis":"x","count":24,"spin":true}]},"title":"How a jet engine works"}"#).unwrap();
+        assert!(p.model && !p.card);
+        let empty = plan_of(r#"{"segments":[{"say":"Hi."}],"model":{"title":"x","parts":[]}}"#).unwrap();
+        assert!(!empty.model, "a model with no parts is no model");
+    }
+}

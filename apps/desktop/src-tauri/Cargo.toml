@@ -1,0 +1,129 @@
+[package]
+name = "jellysync-desktop"
+version = "0.1.0"
+description = "Jellysync AI desktop app"
+authors = ["Jellysync"]
+edition = "2021"
+# The crate ships helper binaries (eval-extract) alongside the app,
+# so a bare `cargo run` -- which `tauri dev` uses -- is ambiguous. Pin the app
+# as the default so `tauri dev` and `cargo run` launch it.
+default-run = "jellysync-desktop"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "jellysync_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Dev-only eval harness. When off (the default, and the shipped app build),
+# none of the eval CLI code compiles. Turn on to build the eval-extract bin.
+eval-cli = []
+
+# Dev-only binary for driving the real extraction pipeline (promptfoo/deepeval).
+# Only built with `--features eval-cli`; never part of the app bundle.
+[[bin]]
+name = "eval-extract"
+path = "src/bin/eval_extract.rs"
+required-features = ["eval-cli"]
+
+# The MCP relay an external client spawns. Ships alongside the app: it
+# holds no data and no database handle, it only forwards to the running
+# app over its Unix socket (see `mcp_socket.rs` for why that split).
+[[bin]]
+name = "jellysync-mcp"
+path = "src/bin/jellysync_mcp.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+serde_json = "1"
+# `exception`: an Objective-C exception (AVAudio throws them for a player
+# node whose engine lost its output, for a second tap on a bus, ...) is not
+# a Rust panic; uncaught it aborts the whole app (live 2026-09-22, mid
+# brief). Every AVAudio call on the agent's threads goes through
+# `objc2::exception::catch`.
+libc = "0.2"
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
+uuid = { version = "1", features = ["v4"] }
+dirs = "5"
+regex = "1"
+rand = "0.8"
+# Jelly on iMessage (`line.rs`): the reader's data key, sealed to the
+# Worker's X25519 wrap key (HKDF-SHA256 + AES-256-GCM); the same shape
+# jellysync-proxy/src/line_crypto.ts opens.
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+aes-gcm = "0.10"
+hkdf = "0.12"
+base64 = "0.22"
+# The phone's sealed channel to this computer (`phone_e2e.rs`): P-256, as
+# the phone's WebCrypto has it on every phone.
+p256 = { version = "0.13", features = ["ecdh"] }
+lancedb = "0.37.1"
+tokio = { version = "1.53.1", features = ["macros", "rt", "rt-multi-thread", "time"] }
+futures = "0.3.34"
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+reqwest = { version = "0.13.4", features = ["json", "multipart"] }
+chrono = "0.4"
+# Import memory reads another app's own export files.
+csv = "1"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+# The phone app's pairing code, drawn as a QR in Settings (phone.rs).
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+# `AVSpeechSynthesis` is Jelly's voice (see `voice_out.rs`). Same crate
+# `speech.rs` already uses for the microphone tap, so speaking costs no new
+# dependency -- only this feature, which is not on by default.
+tauri-plugin-notification = "2.3.3"
+tauri-plugin-autostart = "2"
+zstd = { version = "0.14.0", default-features = false, features = ["zdict_builder"] }
+# Already in the tree under tauri-plugin-notification; named directly so we
+# can claim the notification identity before the plugin does -- see
+# `notify::adopt_bundle_identity`.
+tauri-plugin-updater = "2"
+tauri-plugin-deep-link = "2"
+
+# Mac-only: Accessibility, AppKit, the Keychain, Apple's speech and vision.
+[target.'cfg(target_os = "macos")'.dependencies]
+axuielement = { version = "0.9", features = ["async"] }
+objc2 = { version = "0.6", features = ["exception"] }
+objc2-core-graphics = "0.3"
+objc2-av-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
+block2 = "0.6"
+security-framework = "3"
+security-framework-sys = "2"
+objc2-natural-language = { version = "0.3.2", features = ["NLContextualEmbedding", "NLLanguage", "block2"] }
+objc2-vision = "0.3"
+objc2-core-video = "0.3"
+objc2-core-foundation = "0.3"
+objc2-speech = "0.3.2"
+objc2-avf-audio = { version = "0.3.2", features = ["AVSpeechSynthesis"] }
+objc2-quartz-core = "0.3.2"
+objc2-core-audio = { version = "0.3.2", features = ["AudioHardware", "objc2", "block2", "dispatch2", "objc2-core-audio-types", "objc2-foundation"] }
+objc2-core-audio-types = "0.3.2"
+mac-notification-sys = "0.6"
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-global-shortcut = "2.3.2"
+
+
+# Windows-only: UI Automation, input, capture, the Credential Manager, audio.
+# Add features to `windows` as a file needs them; keep this one line.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Security_Credentials", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Variant", "Win32_System_ProcessStatus", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO", "Win32_Security", "Win32_System_Registry", "Win32_UI_Shell", "Win32_Media_Audio", "Win32_Media_Speech", "Win32_System_Com_StructuredStorage", "Win32_Globalization", "Win32_System_Power", "Win32_System_LibraryLoader", "Win32_Graphics_Imaging", "Win32_Graphics_Dwm", "Win32_Storage_Xps", "Win32_Security_Authentication_Identity", "Win32_UI_Shell_Common", "Win32_System_SystemInformation"] }
+# A second launch hands over to the running app (and passes on a
+# `smartjelly:` link) instead of opening a second copy on a locked database.
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+cpal = "0.15"
+# Look and explain pictures the circled area as a JPEG; the Mac uses the
+# system's own tools for that, Windows has none to call.
+jpeg-encoder = "0.6"

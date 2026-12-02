@@ -1,0 +1,23 @@
+{
+  "productName": "Smart Jelly (Staging)",
+  "identifier": "ai.smartjelly.mobile.staging",
+  "app": {
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "connect-src": "ipc: http://ipc.localhost https://jellysync-proxy-staging.jellysync.workers.dev",
+        "img-src": "'self' data:",
+        "style-src": "'self' 'unsafe-inline'",
+        "media-src": "'self' blob: data:",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'",
+        "frame-src": "'none'"
+      },
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
+    }
+  }
+}

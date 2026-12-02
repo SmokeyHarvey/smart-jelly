@@ -1,0 +1,44 @@
+[package]
+name = "smart-jelly-mobile"
+version = "0.1.0"
+description = "Smart Jelly on your phone"
+edition = "2021"
+publish = false
+
+# Its own project, not a member of the desktop workspace at the repo root:
+# the phone app shares no Rust with the desktop and builds for other targets.
+[workspace]
+
+[lib]
+name = "smart_jelly_mobile_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+keyring-core = "1"
+# Mobile only at run time; a dependency everywhere so the permission is known.
+tauri-plugin-barcode-scanner = "2"
+# Push notifications: APNs on iPhone, Firebase on Android. Like the
+# scanner, a dependency everywhere so its permission is known; a build
+# without the builder's setup has push off (build.rs).
+tauri-plugin-notifications = { version = "0.4", features = ["push-notifications"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["protected"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "1"
+
+# Small phone builds: the debug APK is what gets sideloaded, so keep
+# its Rust lean instead of carrying full debug tables.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

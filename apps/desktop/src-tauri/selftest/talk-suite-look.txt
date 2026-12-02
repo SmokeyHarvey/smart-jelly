@@ -1,0 +1,17 @@
+# Ask Jelly drawing checks: RETIRED, never run.
+# Kept only as a record of what was checked.
+# Same format as talk-suite.txt. "@look QUESTION" draws first; "@look-bg" starts drawing and goes on;
+# "@heard-all" passes when every step of the explanation was played.
+Hey Jelly, what time is it? || answered
+@look Show me the wormhole from the Interstellar movie
+Hey Jelly, what are you showing me? || answered, no-tool:close_visuals
+Sure || ignored
+Okay, close it now. || tool:close_visuals
+# A stray word never costs the slides (live 2026-11-05: a "Hmm" lost two slides of Mumbai).
+@look-bg Show me how Mumbai's land reclamation happened
+@wait-drawn
+Hmm. || ignored
+Hmm. || ignored
+@heard-all
+# The board does not stay on the screen after the test.
+Okay, close it now. || tool:close_visuals

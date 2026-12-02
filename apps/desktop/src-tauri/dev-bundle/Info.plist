@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- A wrapper bundle for the `tauri dev` binary.
+
+         macOS attributes an unbundled process to the app that launched it
+         (VS Code, Terminal). Neither carries a speech-recognition usage
+         description, so the moment the notetaker asked for speech
+         recognition TCC killed the app -- three times on 2026-09-22. Inside
+         this bundle the app is its own responsible process, with the
+         staging identifier, and the usage strings below are the ones
+         TCC reads. `scripts/dev-app.sh` assembles it; the executable is a
+         stripped copy of the debug build, named "Smart Jelly" so Activity
+         Monitor and the permission panes show the product, not the crate. -->
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>Smart Jelly</string>
+    <key>CFBundleIdentifier</key>
+    <string>ai.smartjelly.desktop.staging</string>
+    <key>CFBundleName</key>
+    <string>Smart Jelly Pro (Staging)</string>
+    <key>CFBundleDisplayName</key>
+    <string>Smart Jelly Pro (Staging)</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>0.1.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Smart Jelly needs microphone access to hear you when you talk to Jelly through the voice overlay.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Smart Jelly uses on-device speech recognition to understand what you say to Jelly. Audio is transcribed locally and never leaves your Mac.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Smart Jelly listens to meeting audio so it can take notes for you. Without this, macOS hands Smart Jelly a silent stream instead of refusing, so meeting notes would appear to run while hearing nothing.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Smart Jelly saves notes to Apple Notes when you ask, and reads your recent notes when you ask it to find your to-dos.</string>
+    <key>CFBundleIconFile</key>
+    <string>icon</string>
+</dict>
+</plist>

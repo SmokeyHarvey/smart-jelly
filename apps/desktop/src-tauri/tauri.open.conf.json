@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Smart Jelly",
+  "identifier": "ai.smartjelly.desktop.open",
+  "build": {
+    "beforeDevCommand": "npm run dev -- --port 1421 --strictPort",
+    "devUrl": "http://localhost:1421"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Smart Jelly"
+      }
+    ],
+    "trayIcon": {
+      "tooltip": "Smart Jelly"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJGNjM5NkMyMEFBQUNCNUEKUldSYXk2b0t3cFpqdjhGTHpiRHBDSWlFTXRTbGxrYndlTGhYSURoa0lhdnFSbHBpcWRJVzdpL3YK",
+      "endpoints": [
+        "https://jellysync-proxy-staging.jellysync.workers.dev/v1/updates/latest.json"
+      ]
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "smartjelly-open"
+        ]
+      }
+    }
+  }
+}

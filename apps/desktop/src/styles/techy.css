@@ -1,0 +1,397 @@
+/* The techy look (2026-10-13). Light: white with Smart Jelly's orange glow at the top, a neutral grid,
+   white cards with a faint orange shadow, orange for actions and the
+   selected agent, AGENTS and CHATS in bold black, the chosen answer on a card. Loaded
+   last: tokens and a few shapes over shell.css
+   and signature.css. */
+
+.signature-shell {
+  --cg-page: #ffffff;
+  --cg-side: rgba(255, 255, 255, 0.55);
+  --cg-hover: rgba(242, 106, 33, 0.06);
+  --cg-selected: #ffffff;
+  --cg-raised: #ffffff;
+  --cg-line: #efe9e5;
+  --cg-line-strong: #e6e0dc;
+  --cg-text: #111111;
+  --cg-text-2: #5f5f5f;
+  --cg-text-3: #a3a3a3;
+  --cg-action: #111111;
+  --cg-on-action: #ffffff;
+  --cg-live: #f26a21;
+  --cg-card: #ffffff;
+  --cg-ember: #f26a21;
+  --cg-ember-hover: #dc5a14;
+  --cg-ember-shadow: none;
+  --cg-wait: #e08a00;
+  --cg-grid: rgba(17, 17, 17, 0.035);
+  --cg-shadow: 0 0 0 1px var(--cg-line-strong), 0 12px 32px rgba(242, 106, 33, 0.08);
+  --cg-shadow-sm: 0 0 0 1px var(--cg-line);
+  --cg-shadow-card: 0 0 0 1px var(--cg-line-strong), 0 4px 16px rgba(242, 106, 33, 0.08);
+  --cg-glow: linear-gradient(transparent, transparent);
+  --cg-side-glow: linear-gradient(transparent, transparent);
+  --cg-glass: var(--cg-side);
+  --cg-glass-line: var(--cg-line);
+  --cg-glass-active: #ffffff;
+  --cg-glass-row: transparent;
+  /* The light look's shapes, as tokens so dark can set its own. */
+  --cg-selected-shadow: 0 0 0 1px #ffd9c4, 0 4px 14px rgba(242, 106, 33, 0.12);
+  --cg-label: #0d0d0d;
+  --cg-label-weight: 700;
+  --cg-chip-bg: #ffffff;
+  --cg-chip-line: #ffd2b8;
+  --cg-chip-ink: #f26a21;
+  --cg-you-bg: #ffffff;
+  --cg-you-shadow: 0 0 0 1px #ffd2b8, 0 2px 8px rgba(242, 106, 33, 0.08);
+  /* The chosen answer on a card: the same soft orange as a selected agent
+     (a pink read as an error in the app). */
+  --cg-picked: #fff1e6;
+  --cg-steps: #f26a21;
+  --cg-bg-image: radial-gradient(55% 45% at 60% -10%, rgba(255, 122, 47, 0.42) 0%, rgba(255, 122, 47, 0) 72%), radial-gradient(28% 34% at 96% 30%, rgba(255, 170, 100, 0.30) 0%, rgba(255, 170, 100, 0) 70%), linear-gradient(var(--cg-grid) 1px, transparent 1px), linear-gradient(90deg, var(--cg-grid) 1px, transparent 1px);
+  --cg-bg-size: auto, auto, 28px 28px, 28px 28px;
+  --cg-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  background-color: var(--cg-page);
+  background-image: var(--cg-bg-image);
+  background-size: var(--cg-bg-size);
+}
+
+:root[data-theme="dark"] .signature-shell {
+  --cg-page: #0b0d10;
+  --cg-side: #0f1216;
+  --cg-hover: #1b2129;
+  --cg-selected: #1b2129;
+  --cg-raised: #1b2129;
+  --cg-line: rgba(255, 255, 255, 0.08);
+  --cg-line-strong: rgba(255, 255, 255, 0.14);
+  --cg-text: #e9edf2;
+  --cg-text-2: #8b95a3;
+  --cg-text-3: #5d6672;
+  --cg-action: #e9edf2;
+  --cg-on-action: #0b0d10;
+  --cg-live: #3ddc97;
+  --cg-card: #151a20;
+  --cg-ember: #ff6a3d;
+  --cg-ember-hover: #ff8059;
+  --cg-wait: #ffb84d;
+  --cg-grid: rgba(255, 255, 255, 0.035);
+  --cg-shadow: 0 0 0 1px var(--cg-line-strong), 0 14px 36px rgba(0, 0, 0, 0.45);
+  --cg-shadow-card: 0 0 0 1px var(--cg-line-strong);
+  --cg-glass: #0f1216;
+  --cg-glass-active: #1b2129;
+  --cg-selected-shadow: inset 0 0 0 1px var(--cg-line-strong);
+  --cg-label: #5d6672;
+  --cg-label-weight: 500;
+  --cg-chip-bg: transparent;
+  --cg-chip-line: var(--cg-line-strong);
+  --cg-chip-ink: var(--cg-text-2);
+  --cg-you-bg: #1b222b;
+  --cg-you-shadow: inset 0 0 0 1px var(--cg-line);
+  --cg-picked: #1b2129;
+  --cg-steps: var(--cg-line-strong);
+  --cg-bg-image: linear-gradient(var(--cg-grid) 1px, transparent 1px), linear-gradient(90deg, var(--cg-grid) 1px, transparent 1px);
+  --cg-bg-size: 28px 28px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .signature-shell {
+    --cg-page: #0b0d10;
+    --cg-side: #0f1216;
+    --cg-hover: #1b2129;
+    --cg-selected: #1b2129;
+    --cg-raised: #1b2129;
+    --cg-line: rgba(255, 255, 255, 0.08);
+    --cg-line-strong: rgba(255, 255, 255, 0.14);
+    --cg-text: #e9edf2;
+    --cg-text-2: #8b95a3;
+    --cg-text-3: #5d6672;
+    --cg-action: #e9edf2;
+    --cg-on-action: #0b0d10;
+    --cg-live: #3ddc97;
+    --cg-card: #151a20;
+    --cg-ember: #ff6a3d;
+    --cg-ember-hover: #ff8059;
+    --cg-wait: #ffb84d;
+    --cg-grid: rgba(255, 255, 255, 0.035);
+    --cg-shadow: 0 0 0 1px var(--cg-line-strong), 0 14px 36px rgba(0, 0, 0, 0.45);
+    --cg-shadow-card: 0 0 0 1px var(--cg-line-strong);
+    --cg-glass: #0f1216;
+    --cg-glass-active: #1b2129;
+    --cg-selected-shadow: inset 0 0 0 1px var(--cg-line-strong);
+    --cg-label: #5d6672;
+    --cg-label-weight: 500;
+    --cg-chip-bg: transparent;
+    --cg-chip-line: var(--cg-line-strong);
+    --cg-chip-ink: var(--cg-text-2);
+    --cg-you-bg: #1b222b;
+    --cg-you-shadow: inset 0 0 0 1px var(--cg-line);
+    --cg-picked: #1b2129;
+    --cg-steps: var(--cg-line-strong);
+    --cg-bg-image: linear-gradient(var(--cg-grid) 1px, transparent 1px), linear-gradient(90deg, var(--cg-grid) 1px, transparent 1px);
+    --cg-bg-size: 28px 28px;
+  }
+}
+
+/* The sidebar: a hairline edge over the glow, bold black section labels. */
+.signature-shell .sidebar.cg-sidebar { background: var(--cg-side); border-right: 1px solid var(--cg-line); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.signature-shell .cg-nav-item:hover { background: var(--cg-hover); }
+.signature-shell .cg-nav-item.is-active,
+:root[data-theme="dark"] .signature-shell .cg-nav-item.is-active { background: var(--cg-selected); box-shadow: var(--cg-selected-shadow); }
+.signature-shell .cg-section-label { font-family: var(--cg-mono); font-size: 10.5px; font-weight: var(--cg-label-weight); letter-spacing: 0.08em; text-transform: uppercase; color: var(--cg-label); }
+.signature-shell .cg-section-label .ag-section-add { color: var(--cg-label); }
+.signature-shell .cg-nav-hint,
+.signature-shell .cg-env { font-family: var(--cg-mono); }
+.signature-shell .cg-nav-badge { font-family: var(--cg-mono); background: var(--cg-ember); color: #fff; }
+.signature-shell .cg-nav-item.is-active .cg-nav-badge { background: var(--cg-ember); }
+.signature-shell .acct-row,
+:root[data-theme="dark"] .signature-shell .acct-row { background: transparent; box-shadow: inset 0 0 0 1px var(--cg-line); }
+/* The page lets the shell's glow and grid show through. */
+.signature-shell .content,
+.signature-shell .cg-home,
+.signature-shell .titlebar { background: transparent; }
+
+/* One orange action: the send button. */
+.signature-shell .cg-round.is-send { background: var(--cg-ember); color: #fff; }
+
+/* Agents in the sidebar: a tinted jelly and a mono status line. */
+.signature-shell .ag-row { height: 48px; border-radius: 12px; }
+.signature-shell .ag-row:hover { background: var(--cg-hover); }
+.signature-shell .ag-row.is-active { background: var(--cg-selected); box-shadow: var(--cg-selected-shadow); }
+.signature-shell .ag-row-name { font-size: 14px; }
+.signature-shell .ag-row-line { display: flex; align-items: center; gap: 6px; font-family: var(--cg-mono); font-size: 11px; color: var(--cg-text-2); max-width: 180px; }
+.signature-shell .ag-row-dot { position: static; transform: none; flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--cg-text-3); }
+.signature-shell .ag-row-dot.is-working { background: var(--cg-live); animation: ag-pulse 1.2s ease-in-out infinite; }
+.signature-shell .ag-row-dot.is-waiting { background: var(--cg-wait); }
+
+/* The agent's top bar: mono status chip. */
+.signature-shell .ag-status { font-family: var(--cg-mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; height: 24px; border-radius: 6px; background: var(--cg-chip-bg); color: var(--cg-chip-ink); box-shadow: inset 0 0 0 1px var(--cg-chip-line); }
+.signature-shell .ag-status i { background: var(--cg-chip-ink); }
+.signature-shell .ag-status.is-busy { color: var(--cg-live); }
+.signature-shell .ag-status.is-busy i { background: var(--cg-live); }
+.signature-shell .ag-status.is-wait { color: var(--cg-wait); }
+.signature-shell .ag-status.is-wait i { background: var(--cg-wait); }
+
+/* Cards: white, a hairline and a faint orange shadow; mono letters. */
+.signature-shell .ag-q,
+.signature-shell .ag-form-card,
+.signature-shell .ag-card { background: var(--cg-card); box-shadow: var(--cg-shadow-card); border-radius: 14px; }
+.signature-shell .ag-q-letter { font-family: var(--cg-mono); border-radius: 6px; }
+.signature-shell .ag-q-picked { background: var(--cg-picked); color: var(--cg-text); }
+.signature-shell .ag-sec-title { font-family: var(--cg-mono); }
+.signature-shell .cg-composer { background: var(--cg-card); box-shadow: var(--cg-shadow-card); }
+
+/* The person's messages: white with an orange hairline. */
+.signature-shell .cg-user { background: var(--cg-you-bg); box-shadow: var(--cg-you-shadow); border-radius: 18px 18px 6px 18px; }
+
+/* The thread: one jelly and time per agent turn, steps folded,
+   a result card. */
+.ag-group { display: flex; gap: 12px; align-items: flex-start; }
+.ag-group-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.ag-group-head { display: flex; align-items: baseline; gap: 8px; line-height: 28px; height: 28px; margin-bottom: -6px; }
+.ag-group-name { font-weight: 600; font-size: 13.5px; }
+.ag-group-head time { font-family: var(--cg-mono); font-size: 11px; color: var(--cg-text-3); }
+/* Inside one message, text, cards and buttons stand apart (live
+   2026-10-14: "Looks right" sat on the card above, the secure form on its
+   line). */
+.ag-group .ag-turn { display: flex; flex-direction: column; align-items: stretch; gap: 14px; }
+.ag-group .ag-turn p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ag-group .ag-chips { gap: 10px; }
+/* Taller chips here, the text centred: a fixed height with 8px of padding
+   above and below pushed the words to the bottom of the pill (2026-10-28). */
+.ag-group .ag-chip { height: 34px; padding: 0 16px; border-radius: 17px; }
+
+.ag-steps { border-left: 2px solid var(--cg-steps); padding: 2px 0 2px 12px; }
+.ag-steps summary { list-style: none; cursor: pointer; font-family: var(--cg-mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--cg-ember); padding-bottom: 6px; }
+.ag-steps summary::-webkit-details-marker { display: none; }
+.ag-step { display: grid; grid-template-columns: 44px 1fr; column-gap: 8px; row-gap: 6px; align-items: baseline; font-size: 13.5px; color: var(--cg-text-2); padding: 2px 0; }
+.ag-step time { font-family: var(--cg-mono); font-size: 10.5px; color: var(--cg-text-3); }
+.ag-step .ag-shot { grid-column: 2; }
+/* The playbook a job follows: lighter, with a small book. */
+.ag-step.is-playbook > span { color: var(--cg-text-3); }
+.ag-step-book { display: inline-block; vertical-align: -2px; margin-right: 6px; }
+
+.ag-q-who { font-family: var(--cg-mono); font-size: 10.5px; color: var(--cg-text-3); margin-left: 6px; }
+
+.ag-result { width: min(540px, 100%); border-radius: 14px; background: var(--cg-card); box-shadow: var(--cg-shadow-card); padding: 14px 16px 10px; display: flex; flex-direction: column; }
+.ag-result-head { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; }
+.ag-result-tick { width: 22px; height: 22px; flex: none; border-radius: 11px; background: var(--cg-ember); color: #fff; display: grid; place-items: center; }
+.ag-result-title { font-weight: 600; font-size: 15px; }
+.ag-result-site { margin-left: auto; font-family: var(--cg-mono); font-size: 11px; color: var(--cg-text-3); }
+.ag-result-row { display: grid; grid-template-columns: 86px 1fr; gap: 14px; padding: 7px 0; border-top: 1px solid var(--cg-line); font-size: 14px; }
+.ag-result-row span:first-child { font-family: var(--cg-mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--cg-text-3); padding-top: 2px; }
+.ag-result-note { margin: 8px 0 0; font-size: 12.5px; color: var(--cg-text-2); }
+
+/* The jelly. */
+.ag-jelly { flex: none; display: grid; place-items: center; overflow: hidden; background: var(--cg-card); }
+.ag-jelly img { object-fit: contain; transform-origin: 50% 60%; user-select: none; }
+.ag-jelly.is-glow { box-shadow: 0 0 0 1px color-mix(in srgb, var(--jelly-glow) 34%, transparent), 0 0 18px color-mix(in srgb, var(--jelly-glow) 26%, transparent); }
+.ag-jelly.is-ring { animation: ag-ring 1.6s ease-out infinite; }
+.ag-jelly img.is-swim { animation: ag-swim 1.15s ease-in-out infinite; }
+.ag-jelly img.is-bob { animation: ag-bob 2.4s ease-in-out infinite; }
+
+.ag-busy { display: flex; align-items: center; gap: 10px; color: var(--cg-text-2); }
+.ag-busy-jelly { width: 30px; height: 30px; flex: none; display: grid; place-items: center; }
+.ag-busy-jelly.is-drift { animation: ag-drift 2.6s ease-in-out infinite; }
+.ag-busy-jelly canvas, .ag-busy-jelly img { width: 30px; height: 30px; }
+.ag-shimmer { font-size: 14px; background: linear-gradient(90deg, var(--cg-text-2) 0%, var(--cg-text) 50%, var(--cg-text-2) 100%); background-size: 400px 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: ag-shimmer 1.6s linear infinite; }
+
+@keyframes ag-swim { 0%, 100% { transform: translateY(0) scaleY(1) scaleX(1); } 35% { transform: translateY(-3px) scaleY(0.86) scaleX(1.08); } 70% { transform: translateY(1px) scaleY(1.06) scaleX(0.95); } }
+@keyframes ag-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes ag-drift { 0% { transform: translate(0, 0) rotate(-4deg); } 50% { transform: translate(6px, -3px) rotate(4deg); } 100% { transform: translate(0, 0) rotate(-4deg); } }
+@keyframes ag-shimmer { 0% { background-position: -200px 0; } 100% { background-position: 200px 0; } }
+@keyframes ag-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+@keyframes ag-ring { 0% { box-shadow: 0 0 0 0 rgba(255, 184, 77, 0.45); } 100% { box-shadow: 0 0 0 10px rgba(255, 184, 77, 0); } }
+@media (prefers-reduced-motion: reduce) {
+  .ag-jelly img.is-swim, .ag-jelly img.is-bob, .ag-jelly.is-ring, .ag-busy-jelly.is-drift, .ag-shimmer, .signature-shell .ag-row-dot.is-working { animation: none; }
+  .ag-shimmer { color: var(--cg-text-2); background: none; }
+}
+
+.signature-shell .ag-q-tick { color: var(--cg-ember); }
+.ag-confirm { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--cg-card); box-shadow: 0 0 0 1px #f5c2c2; }
+.ag-confirm p { margin: 0; font-size: 13.5px; color: var(--cg-text); }
+.ag-confirm-row { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* Full screen computer: the dark backdrop's button reads on it (live
+   2026-10-14: "Exit full screen" was dark on dark). */
+.ag-panel.is-expanded .set-row-button { background: #ffffff; color: #111111; border-color: #ffffff; }
+.ag-panel.is-expanded .set-row-button:hover { background: #f3f0ec; }
+
+/* Between one agent message and the next, more room than inside one
+   (live 2026-10-14: a card and the next reply sat too close). */
+.ag-group-body { gap: 22px; }
+.ag-group .ag-group-head { margin-bottom: -14px; }
+.cg-col > .ag-group + .cg-user, .cg-col > .cg-user + .ag-group { margin-top: 6px; }
+
+/* A report: a deliverable read in full. */
+.ag-report { width: min(620px, 100%); border-radius: 14px; background: var(--cg-card); box-shadow: var(--cg-shadow-card); padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 8px; }
+.ag-report-head { display: flex; align-items: center; gap: 10px; }
+.ag-report-title { font-weight: 600; font-size: 15px; flex: 1; }
+.ag-report-copy { font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--cg-line-strong); background: transparent; color: var(--cg-text-2); cursor: pointer; }
+.ag-report-copy:hover { background: var(--cg-hover); }
+.ag-report-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+
+/* Connect apps: the sidebar row and the sheet. */
+.ag-connect-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin: 2px 0 4px; border: 0; border-radius: 9px; background: transparent; color: var(--cg-text-2); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+.ag-connect-row:hover { background: var(--cg-hover); color: var(--cg-text); }
+.ag-connect { width: min(720px, calc(100vw - 48px)); max-height: calc(100vh - 80px); overflow: auto; border-radius: 18px; background: var(--cg-card); box-shadow: var(--cg-shadow); padding: 22px 24px 20px; display: flex; flex-direction: column; gap: 18px; }
+.ag-connect-head { display: flex; align-items: flex-start; gap: 12px; }
+.ag-connect-head > div:first-child { flex: 1; }
+.ag-connect-title { font-size: 18px; font-weight: 600; }
+.ag-connect-sub { margin-top: 4px; font-size: 13.5px; color: var(--cg-text-2); }
+.ag-connect-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ag-connect-tile { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; box-shadow: 0 0 0 1px var(--cg-line); }
+.ag-connect-icon { width: 32px; height: 32px; border-radius: 8px; flex: none; }
+.ag-connect-text { flex: 1; min-width: 0; }
+.ag-connect-name { font-weight: 600; font-size: 14px; }
+.ag-connect-host { font-family: var(--cg-mono); font-size: 11px; color: var(--cg-text-3); }
+.ag-connect-on { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--cg-live); font-weight: 500; }
+.ag-connect-other { display: flex; gap: 8px; }
+.ag-connect-other input { flex: 1; font: inherit; font-size: 13.5px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--cg-line-strong); background: var(--cg-card); color: var(--cg-text); }
+.ag-connect-note { margin: 0; font-size: 13px; color: var(--cg-text-2); }
+/* A Library picture at its full size (2026-11-13). */
+button.ag-lib-thumb { border: 0; padding: 0; font: inherit; cursor: zoom-in; display: block; width: 100%; }
+.ag-lib-thumb img { object-fit: contain; }
+.ag-lib-full { cursor: zoom-out; background: rgba(0, 0, 0, 0.72); }
+.ag-lib-full img { max-width: calc(100vw - 64px); max-height: calc(100vh - 64px); border-radius: 12px; background: #fff; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4); }
+/* Pictures given on an agent's chat (2026-11-13), small in the bubble. */
+.ag-pics { display: flex; flex-wrap: wrap; gap: 8px; }
+.ag-pic { display: block; max-width: 220px; max-height: 160px; border-radius: 10px; object-fit: cover; }
+/* Connectors: the list, Add custom connector, Configure. */
+.ag-conn-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 600; color: var(--cg-text-2); }
+.ag-conn-list { display: flex; flex-direction: column; gap: 10px; }
+.ag-conn-tag { margin-left: 8px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--cg-line-strong); font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--cg-text-2); }
+.ag-conn-form { display: flex; flex-direction: column; gap: 12px; }
+.ag-conn-form-title { font-size: 17px; font-weight: 700; }
+.ag-conn-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
+.ag-conn-form label.is-optional { font-weight: 500; color: var(--cg-text-2); }
+.ag-conn-form input { font: inherit; font-size: 14px; font-weight: 400; height: 40px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; border: 1px solid var(--cg-line-strong); background: var(--cg-card); color: var(--cg-text); }
+.ag-conn-advanced { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 2px 0; font: inherit; font-size: 13.5px; color: var(--cg-text); cursor: pointer; }
+.ag-conn-advanced[aria-expanded="true"] svg { transform: rotate(90deg); }
+.ag-conn-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.ag-conn-actions.is-start { justify-content: flex-start; margin-top: 10px; }
+.ag-conn-config { display: flex; flex-direction: column; gap: 16px; }
+.ag-conn-group { display: flex; flex-direction: column; }
+.ag-conn-group-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; font-size: 13px; font-weight: 600; }
+.ag-conn-tool { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--cg-line); font-size: 14px; }
+.ag-conn-pick { font: inherit; font-size: 13px; height: 30px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--cg-line-strong); background: var(--cg-card); color: var(--cg-text); }
+
+/* Routines: the chat card and the Details rows. */
+.ag-routine { display: flex; align-items: center; gap: 12px; width: min(540px, 100%); padding: 12px 14px; border-radius: 14px; background: var(--cg-card); box-shadow: var(--cg-shadow-card); }
+.ag-routine.is-off { opacity: 0.7; }
+.ag-routine-icon { width: 30px; height: 30px; flex: none; border-radius: 10px; background: var(--cg-hover); color: var(--cg-ember); display: grid; place-items: center; }
+.ag-routine-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ag-routine-title { font-weight: 600; font-size: 14px; }
+.ag-routine-sub { font-family: var(--cg-mono); font-size: 11px; color: var(--cg-text-2); }
+.ag-routine-goal { font-size: 12.5px; color: var(--cg-text-2); margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ag-routine-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--cg-line); }
+.ag-routine-row:first-of-type { border-top: 0; }
+
+/* The agent's thread breathes (2026-10-14): room between turns, and
+   between the last line and the composer. The room sits on the column,
+   inside the scrolled content: padding on the scroll box itself was not
+   honoured (measured on the live build: 20 px to the composer). */
+.ag-thread .cg-col { gap: 34px; }
+/* The column is stretched to the scroll box, so padding on it never
+   scrolls into view; a last, empty item does (measured headless 2026-10-14). */
+.ag-thread .cg-col::after { content: ""; display: block; flex: none; height: 28px; }
+.ag-thread .ag-group + .cg-user, .ag-thread .cg-user + .ag-group { margin-top: 10px; }
+.ag-thread .cg-user + .cg-user { margin-top: -14px; }
+
+/* A list job's lines in the steps carry a mark. */
+.ag-mark { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; flex: none; }
+.ag-mark.is-ok { color: #1f7a46; }
+.ag-mark.is-warn { color: #9a4b00; }
+.ag-mark.is-now::before { content: ""; width: 7px; height: 7px; border-radius: 4px; background: var(--cg-ember, #e8561c); animation: ag-pulse 1.2s ease-in-out infinite; }
+.ag-mark.is-dot::before { content: ""; width: 6px; height: 6px; border-radius: 3px; background: var(--cg-text-3, #b9b2ad); }
+.ag-step.is-warn > span, .ag-log.is-warn { color: #9a4b00; }
+.ag-sec-count { font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--cg-text-2); }
+:root[data-theme="dark"] .signature-shell .ag-mark.is-ok { color: #7fd3a0; }
+:root[data-theme="dark"] .signature-shell .ag-mark.is-warn,
+:root[data-theme="dark"] .signature-shell .ag-step.is-warn > span,
+:root[data-theme="dark"] .signature-shell .ag-log.is-warn { color: #f0b25a; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .signature-shell .ag-mark.is-ok { color: #7fd3a0; }
+  :root:not([data-theme="light"]) .signature-shell .ag-mark.is-warn,
+  :root:not([data-theme="light"]) .signature-shell .ag-step.is-warn > span,
+  :root:not([data-theme="light"]) .signature-shell .ag-log.is-warn { color: #f0b25a; }
+}
+@media (prefers-reduced-motion: reduce) { .ag-mark.is-now::before { animation: none; } }
+
+/* Disconnect, its confirm, and Google's accounts. */
+.ag-connect-tile.is-google { grid-row: span 2; flex-direction: column; align-items: stretch; }
+.ag-connect-row { display: flex; align-items: center; gap: 12px; width: 100%; }
+.ag-connect-state { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.ag-connect-off { border: 0; background: transparent; color: var(--cg-text-2); font: inherit; font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; padding: 4px 6px; border-radius: 8px; cursor: pointer; }
+.ag-connect-off:hover { color: var(--cg-text); }
+.ag-connect-accounts { display: flex; flex-direction: column; margin-top: 8px; }
+.ag-connect-account { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--cg-line); }
+.ag-connect-avatar { width: 26px; height: 26px; border-radius: 13px; flex: none; display: grid; place-items: center; font-size: 11.5px; font-weight: 600; background: #ede7e2; color: #111111; }
+:root[data-theme="dark"] .signature-shell .ag-connect-avatar { background: #2a2f37; color: #e9edf2; }
+.ag-connect-avatar.is-first { background: var(--cg-text); color: var(--cg-card); }
+.ag-connect-account-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; font-size: 13.5px; }
+.ag-connect-account-text > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-connect-account-text .ag-muted { font-size: 12px; }
+.ag-connect-add { align-self: flex-start; margin-top: 6px; height: 32px; padding: 0 12px; border: 1px dashed var(--cg-line-strong, #e2d8cf); border-radius: 16px; background: transparent; color: var(--cg-text); font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ag-connect-tile.is-confirm { box-shadow: inset 0 0 0 1px #f1c7b4; }
+.ag-connect-confirm { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.ag-connect-confirm-head { display: flex; align-items: center; gap: 12px; font-size: 14px; font-weight: 600; }
+.ag-connect-confirm p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--cg-text-2); }
+.ag-connect-confirm-row { display: flex; gap: 8px; justify-content: flex-end; }
+.set-row-button.is-danger { color: #9a3412; border-color: #f1c7b4; background: #fff4ef; }
+:root[data-theme="dark"] .signature-shell .set-row-button.is-danger { color: #f6b08a; border-color: rgba(246, 176, 138, 0.35); background: rgba(246, 176, 138, 0.08); }
+
+/* The agent's composer grows with its text: the shared rule gives the box
+   flex: 1, which in a column overrides the height the chat sets as you
+   type (live 2026-10-15: a pasted paragraph stayed one line tall). */
+.cg-bottom .cg-composer.ag-composer textarea { flex: none; overflow-y: auto; }
+
+/* A report as it was written to be read. */
+.ag-report-text.is-formatted { white-space: normal; display: flex; flex-direction: column; gap: 10px; }
+.ag-report-text.is-formatted p { margin: 0; }
+.ag-report-text.is-formatted .ag-rt-h { margin: 4px 0 0; font-size: 14px; font-weight: 600; }
+.ag-report-text.is-formatted ol, .ag-report-text.is-formatted ul { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
+.ag-report-text.is-formatted li > ul { margin-top: 4px; padding-left: 18px; gap: 3px; color: var(--cg-text-2); list-style: circle; }
+.ag-report-text.is-formatted strong { font-weight: 600; }
+.ag-report-text.is-formatted code { font-family: var(--cg-mono); font-size: 12.5px; padding: 1px 4px; border-radius: 4px; background: var(--cg-hover); }
+.ag-rt-link { color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); cursor: pointer; }
+.ag-rt-link:hover { text-decoration-color: currentColor; }
+.ag-rt-from { font-family: var(--cg-mono); font-size: 11.5px; line-height: 1.6; color: var(--cg-text-2); border-top: 1px solid var(--cg-line); padding-top: 8px; overflow-wrap: anywhere; }
+.ag-rt-from > span:first-child { margin-right: 6px; }

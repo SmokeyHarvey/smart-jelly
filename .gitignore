@@ -1,0 +1,20 @@
+/target
+**/target
+
+# macOS
+.DS_Store
+
+# editors
+.vscode/
+.idea/
+*.swp
+
+# Renamed-aside app bundles from permission debugging. Build output,
+# never source -- six copies of these on disk is what made macOS grant
+# permissions to a bundle that was not the one running.
+*.stale-bundle/
+
+# The Google apps connector OAuth client (loaded by dev-app.sh / release-mac.sh)
+apps/desktop/src-tauri/google-client.env
+apps/desktop/src-tauri/google-client.staging.env
+dist-windows/

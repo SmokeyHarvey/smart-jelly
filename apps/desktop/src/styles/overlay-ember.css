@@ -1,0 +1,103 @@
+/* The voice panel in Ember glass.
+
+   It was a fixed dark card. Now it is white glass in the main
+   window's neutrals (it was the
+   warm Ember off-white) over the window's frosted material (`frost` in
+   lib.rs), so the desktop
+   shows through, blurred, and the panel reads as the same product as the
+   window beside it. Light only, whatever the system theme. Loaded after
+   app.css and restating only colours, so every layout rule there stands.
+
+   No CSS shadow, still: the panel fills its window and any shadow would be
+   clipped into a halo at the window edge (2026-09-04). The window material
+   carries the 20px corners; the 1px border draws the edge. */
+
+.voice-overlay {
+  --ov-ink: #0d0d0d;
+  --ov-muted: #5f5f64;
+  --ov-faint: #8e8e8e;
+  --ov-line: rgba(0, 0, 0, 0.09);
+  --ov-tint: rgba(240, 240, 241, 0.7);
+  /* The action colour: sky, was orange. */
+  --ov-ember: #346fee;
+  --overlay-muted: var(--ov-muted);
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  color: var(--ov-ink);
+}
+/* Hanging under the notch: flush with the menu bar, no top edge. */
+.voice-overlay.is-attached {
+  background: rgba(255, 255, 255, 0.76);
+  border-color: rgba(0, 0, 0, 0.09);
+}
+
+/* The grab handle along the top edge. */
+.voice-grab { height: 12px; flex: none; display: flex; align-items: flex-end; justify-content: center; cursor: grab; }
+.voice-grab:active { cursor: grabbing; }
+.voice-grab span { width: 36px; height: 4px; border-radius: 2px; background: #aeaeb2; opacity: .55; transition: opacity 120ms ease; }
+.voice-grab:hover span { opacity: 1; }
+.voice-row { padding-top: 6px; }
+
+/* The orb in a calm range of the action sky (it was the warm orange range) -- no green. */
+.voice-orb {
+  background: conic-gradient(from 0deg, #346fee, #7fa7f6, #cfe0fd, #4f86f2, #346fee);
+}
+
+.voice-status, .voice-answer, .voice-task-headline, .reminder-task { color: var(--ov-ink); }
+.voice-question, .voice-greeting-hint, .reminder-meta, .voice-task-more { color: var(--ov-muted); }
+.voice-hint { color: var(--ov-faint); }
+.voice-hint .voice-hint-dot { background: var(--ov-ember); }
+.voice-greeting-title { color: var(--ov-ink); }
+.voice-task-desc { color: #333333; }
+.voice-task-due { color: var(--ov-muted); background: var(--ov-tint); }
+.voice-task-due.overdue, .voice-task-overdue, .reminder-overdue, .voice-error { color: #c2410c; }
+.voice-task-due.overdue { background: rgba(194, 65, 12, 0.1); }
+.voice-thinking-dots span { background: var(--ov-muted); }
+
+.voice-pill { color: var(--ov-muted); background: var(--ov-tint); }
+.voice-pill-listening, .voice-pill-transcribing { color: var(--ov-ember); background: rgba(52, 111, 238, 0.1); }
+.voice-pill-thinking { color: #a16207; background: rgba(161, 98, 7, 0.1); }
+.voice-pill-speaking { color: var(--ov-ink); background: var(--ov-tint); }
+.voice-pill-error { color: #c2410c; background: rgba(194, 65, 12, 0.1); }
+.voice-pill-idle, .voice-pill-checking { color: var(--ov-muted); }
+
+.live-bar { background: var(--ov-ember); }
+.live-wave-listening .live-bar { background: var(--ov-ember); }
+.live-wave-thinking .live-bar { background: #aeaeb2; }
+.live-wave-speaking .live-bar { background: var(--ov-ink); }
+.live-label { color: var(--ov-muted); }
+
+.voice-dismiss { color: var(--ov-faint); }
+.voice-dismiss:hover { background: rgba(0, 0, 0, 0.06); color: var(--ov-ink); }
+
+.reminder-eyebrow { color: #a16207; }
+.reminder-pulse-dot { background: #a16207; box-shadow: 0 0 0 3px rgba(161, 98, 7, 0.16); }
+.reminder-close { color: var(--ov-faint); }
+.reminder-close:hover { background: rgba(0, 0, 0, 0.06); color: var(--ov-ink); }
+.reminder-pill { background: rgba(255, 255, 255, 0.6); color: var(--ov-ink); border: 1px solid rgba(0, 0, 0, 0.12); }
+.reminder-pill:hover { background: rgba(255, 255, 255, 0.85); }
+.reminder-pill-primary { background: var(--ov-ember); color: #ffffff; border-color: transparent; }
+.reminder-pill-primary:hover { background: #2b66e0; }
+
+/* The briefing. */
+.briefing-greeting { color: var(--ov-muted); }
+.briefing-bullet { background: var(--ov-ember); opacity: 1; }
+.briefing-closing { border-top-color: var(--ov-line); color: var(--ov-ink); }
+.briefing-offer-link {
+  height: 28px; padding: 0 12px; border-radius: 14px;
+  border: 1px solid rgba(0, 0, 0, 0.12); background: rgba(255, 255, 255, 0.6);
+  color: var(--ov-ink); font-size: 12.5px;
+}
+.briefing-offer-link:hover { color: var(--ov-ink); background: rgba(255, 255, 255, 0.85); }
+/* The offer's taps on the light panel: the base (white at 12% with light
+   text) was made for the dark one and could not be read here. */
+.briefing-offer-choice { background: rgba(255, 255, 255, 0.6); color: var(--ov-ink); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
+.briefing-offer-choice:hover { background: rgba(255, 255, 255, 0.85); }
+.briefing-offer-choice.is-primary { background: var(--ov-ember); color: #ffffff; box-shadow: none; }
+.briefing-offer-choice.is-primary:hover { background: #2b66e0; }
+/* Overnight on the light panel. */
+.briefing-overnight-label { color: var(--ov-muted); }
+.briefing-stats { background: var(--ov-tint); box-shadow: inset 0 0 0 1px var(--ov-line); }
+.briefing-stat { border-top-color: var(--ov-line); }
+.briefing-stat-sub, .briefing-started { color: var(--ov-muted); }
+.briefing-stat-change.is-up { color: #24683f; }

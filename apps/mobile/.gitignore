@@ -1,0 +1,6 @@
+node_modules/
+# Built from the Worker's phone page by scripts/page.mjs.
+dist/
+# The Android and iOS projects are generated on the build machine
+# (tauri android init, tauri ios init), then scripts/native.mjs.
+src-tauri/gen/
