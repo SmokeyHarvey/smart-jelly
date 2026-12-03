@@ -1,0 +1,402 @@
+# Builds the open version of the app for macOS and Windows and puts it in
+# a GitHub Release of this repository. Copies installed from that release
+# update themselves from this repository's releases, never from anyone
+# else's servers. Runs only when asked:
+#
+#   gh workflow run open-release.yml -f version=1.2.3
+#   gh workflow run open-release.yml -f version=1.2.3 -f publish=true
+#
+# Without publish=true the release is left as a draft to look over and
+# publish by hand. Installed copies see a release only once it is
+# published and marked latest.
+#
+# Settings come from this repository (Settings > Secrets and variables >
+# Actions), never from this file:
+#   Needed:
+#     variable UPDATER_PUBKEY            the public key from
+#                                        `npx tauri signer generate`
+#     secret   TAURI_SIGNING_PRIVATE_KEY the private key from the same
+#     secret   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password, if it has one
+#   Needed in a fork (our name and logo are not covered by the licence, and
+#   the same identifier would install over our app and share its
+#   permissions):
+#     variables APP_NAME, APP_IDENTIFIER
+#   Optional, macOS signing and notarization:
+#     secrets APPLE_CERTIFICATE (base64 of the Developer ID .p12),
+#             APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+#             APPLE_API_ISSUER, APPLE_API_KEY (the key id),
+#             APPLE_API_KEY_P8 (the text of the .p8 file)
+#   Optional, Windows signing (the same names windows.yml uses):
+#     variables AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT,
+#               AZURE_SIGNING_PROFILE
+#     secrets   AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET
+name: open-release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, like 1.2.3
+        required: true
+        type: string
+      publish:
+        description: Publish the release (otherwise it stays a draft)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: open-release
+  cancel-in-progress: false
+jobs:
+  # Everything that can be wrong before hours of building is said here.
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      feed: ${{ steps.check.outputs.feed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      UPDATER_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
+      HAS_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      APP_NAME: ${{ vars.APP_NAME }}
+      APP_IDENTIFIER: ${{ vars.APP_IDENTIFIER }}
+    steps:
+      - name: Check the settings and the version
+        id: check
+        run: |
+          stop() { echo "::error::$1"; exit 1; }
+          [ "$HAS_PRIVATE_KEY" = "true" ] || stop "The updater key is missing. Add the private key as the secret TAURI_SIGNING_PRIVATE_KEY (Settings > Secrets and variables > Actions)."
+          [ -n "$UPDATER_PUBKEY" ] || stop "The updater public key is missing. Add it as the variable UPDATER_PUBKEY (Settings > Secrets and variables > Actions)."
+          if [ "$GITHUB_REPOSITORY" != "SmokeyHarvey/smart-jelly" ]; then
+            if [ -z "$APP_NAME" ] || [ -z "$APP_IDENTIFIER" ]; then
+              stop "A fork must use its own app name and identifier. Set the variables APP_NAME (like My Notes) and APP_IDENTIFIER (like com.example.mynotes). The Smart Jelly name and logo are not covered by the licence, and the same identifier would install over Smart Jelly and share its permissions."
+            fi
+            name_lower="$(printf '%s' "$APP_NAME" | tr '[:upper:]' '[:lower:]')"
+            case "$name_lower" in *"smart jelly"*|*smartjelly*) stop "APP_NAME must be your own name, not Smart Jelly." ;; esac
+            case "$APP_IDENTIFIER" in ai.smartjelly.*) stop "APP_IDENTIFIER must be your own, not one starting with ai.smartjelly." ;; esac
+          fi
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "The version must look like 1.2.3."
+          # Installed copies only move to a newer version, so an older or
+          # equal one would never reach anyone.
+          latest="$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' \
+            | sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | sort -V | tail -n 1)"
+          if [ -n "$latest" ]; then
+            newest="$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -n 1)"
+            if [ "$latest" = "$VERSION" ] || [ "$newest" != "$VERSION" ]; then
+              stop "Version $VERSION is not newer than the latest release, $latest. Choose a higher version."
+            fi
+          fi
+          if gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' | grep -qx "v$VERSION"; then
+            stop "A draft release for v$VERSION already exists. Delete it or choose another version."
+          fi
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = "true" ]; then
+            echo "::warning::This repository is private. Installed copies cannot download updates from a private repository; make it public before publishing."
+          fi
+          echo "feed=https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" >> "$GITHUB_OUTPUT"
+
+  mac:
+    needs: prepare
+    runs-on: macos-14
+    outputs:
+      signing: ${{ steps.build.outputs.signing }}
+    env:
+      JELLY_ENV: open
+      VERSION: ${{ inputs.version }}
+      JELLY_UPDATE_FEED: ${{ needs.prepare.outputs.feed }}
+      JELLY_UPDATE_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      APP_NAME: ${{ vars.APP_NAME }}
+      APP_IDENTIFIER: ${{ vars.APP_IDENTIFIER }}
+      # Under other names: the build reads the real ones whenever they are
+      # set, even empty, so they are passed on only when there.
+      IN_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      IN_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      IN_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      IN_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      IN_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      IN_APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      # The memory index's build needs the protobuf compiler.
+      - uses: arduino/setup-protoc@v3
+        with: { repo-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: ". -> target", key: open-release, cache-on-failure: true }
+      - name: Build
+        id: build
+        working-directory: apps/desktop
+        run: |
+          stop() { echo "::error::$1"; exit 1; }
+          cert_set=0; [ -n "$IN_APPLE_CERTIFICATE$IN_APPLE_CERTIFICATE_PASSWORD$IN_APPLE_SIGNING_IDENTITY" ] && cert_set=1
+          if [ "$cert_set" = 1 ]; then
+            [ -n "$IN_APPLE_CERTIFICATE" ] && [ -n "$IN_APPLE_CERTIFICATE_PASSWORD" ] && [ -n "$IN_APPLE_SIGNING_IDENTITY" ] \
+              || stop "Apple signing is half set up. Set all three secrets APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD and APPLE_SIGNING_IDENTITY, or none."
+            export APPLE_CERTIFICATE="$IN_APPLE_CERTIFICATE" APPLE_CERTIFICATE_PASSWORD="$IN_APPLE_CERTIFICATE_PASSWORD" APPLE_SIGNING_IDENTITY="$IN_APPLE_SIGNING_IDENTITY"
+            signing=signed
+            if [ -n "$IN_APPLE_API_ISSUER$IN_APPLE_API_KEY$IN_APPLE_API_KEY_P8" ]; then
+              [ -n "$IN_APPLE_API_ISSUER" ] && [ -n "$IN_APPLE_API_KEY" ] && [ -n "$IN_APPLE_API_KEY_P8" ] \
+                || stop "Apple notarization is half set up. Set all three secrets APPLE_API_ISSUER, APPLE_API_KEY and APPLE_API_KEY_P8, or none."
+              printf '%s' "$IN_APPLE_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+              export APPLE_API_ISSUER="$IN_APPLE_API_ISSUER" APPLE_API_KEY="$IN_APPLE_API_KEY" APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+              signing=notarized
+            fi
+          else
+            signing=adhoc
+          fi
+          echo "signing=$signing" >> "$GITHUB_OUTPUT"
+          # The release's own settings, laid over the open build's.
+          SIGNING="$signing" node -e '
+            const e = process.env;
+            const c = {
+              version: e.VERSION,
+              bundle: { createUpdaterArtifacts: true, macOS: { signingIdentity: e.SIGNING === "adhoc" ? "-" : e.APPLE_SIGNING_IDENTITY } },
+              plugins: { updater: { pubkey: e.JELLY_UPDATE_PUBKEY, endpoints: [e.JELLY_UPDATE_FEED] } },
+            };
+            if (e.APP_NAME) c.productName = e.APP_NAME;
+            if (e.APP_IDENTIFIER) c.identifier = e.APP_IDENTIFIER;
+            require("fs").writeFileSync(process.argv[1], JSON.stringify(c, null, 2));
+          ' "$RUNNER_TEMP/release.conf.json"
+          npm ci
+          npx tauri build --bundles app,dmg --config src-tauri/tauri.open.conf.json --config "$RUNNER_TEMP/release.conf.json"
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+      - name: Check the signatures
+        run: |
+          stop() { echo "::error::$1"; exit 1; }
+          app="$(ls -d target/release/bundle/macos/*.app | head -n 1)"
+          [ -d "$app" ] || stop "No app was built."
+          codesign --verify --deep --strict --verbose=2 "$app"
+          details="$(codesign -dv --verbose=4 "$app" 2>&1)"
+          if [ "$SIGNING" = adhoc ]; then
+            grep -q "Signature=adhoc" <<<"$details" || stop "The app is not signed."
+          else
+            grep -q "Authority=Developer ID Application" <<<"$details" || stop "The app is not signed with the Developer ID."
+          fi
+          if [ "$SIGNING" = notarized ]; then
+            xcrun stapler validate "$app" || stop "The app is not notarized."
+            spctl --assess --type execute --verbose=2 "$app"
+          fi
+          update="$(ls target/release/bundle/macos/*.app.tar.gz | head -n 1)"
+          [ -s "$update.sig" ] || stop "The update package was not signed with the updater key."
+          # The update must open with the key installed copies will trust;
+          # a key pair that does not match would strand every copy.
+          brew install minisign >/dev/null
+          printf '%s' "$JELLY_UPDATE_PUBKEY" | base64 --decode > "$RUNNER_TEMP/updater.pub"
+          base64 --decode < "$update.sig" > "$RUNNER_TEMP/update.minisig"
+          minisign -V -p "$RUNNER_TEMP/updater.pub" -x "$RUNNER_TEMP/update.minisig" -m "$update" \
+            || stop "UPDATER_PUBKEY does not match TAURI_SIGNING_PRIVATE_KEY. Save the public key made with that private key."
+        env:
+          SIGNING: ${{ steps.build.outputs.signing }}
+          JELLY_UPDATE_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
+      - name: Name the files
+        run: |
+          mkdir -p out
+          app="$(ls -d target/release/bundle/macos/*.app | head -n 1)"
+          slug="$(basename "$app" .app | tr -cd '[:alnum:]')"
+          update="$(ls target/release/bundle/macos/*.app.tar.gz | head -n 1)"
+          dmg="$(ls target/release/bundle/dmg/*.dmg | head -n 1)"
+          cp "$update" "out/${slug}_${VERSION}_aarch64.app.tar.gz"
+          cp "$update.sig" "out/${slug}_${VERSION}_aarch64.app.tar.gz.sig"
+          cp "$dmg" "out/${slug}_${VERSION}_aarch64.dmg"
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: out/*
+          if-no-files-found: error
+
+  windows:
+    needs: prepare
+    runs-on: windows-latest
+    outputs:
+      signing: ${{ steps.overlay.outputs.signing }}
+    env:
+      JELLY_ENV: open
+      VERSION: ${{ inputs.version }}
+      JELLY_UPDATE_FEED: ${{ needs.prepare.outputs.feed }}
+      JELLY_UPDATE_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      APP_NAME: ${{ vars.APP_NAME }}
+      APP_IDENTIFIER: ${{ vars.APP_IDENTIFIER }}
+      # No debug tables in the installer's build: they are stripped at the
+      # end anyway, and writing them is a large part of the build time.
+      CARGO_PROFILE_RELEASE_DEBUG: "false"
+      CARGO_INCREMENTAL: "0"
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+      AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+      AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      # The memory index's build needs the protobuf compiler, which a
+      # fresh Windows machine does not have.
+      - uses: arduino/setup-protoc@v3
+        with: { repo-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: Swatinem/rust-cache@v2
+        # Kept even when a later step fails: the build is the long part.
+        with: { workspaces: ". -> target", key: open-release, cache-on-failure: true }
+      - name: Release settings
+        id: overlay
+        shell: bash
+        run: |
+          stop() { echo "::error::$1"; exit 1; }
+          all="$AZURE_SIGNING_ENDPOINT$AZURE_SIGNING_ACCOUNT$AZURE_SIGNING_PROFILE$AZURE_TENANT_ID$AZURE_CLIENT_ID$AZURE_CLIENT_SECRET"
+          if [ -n "$all" ]; then
+            for v in AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_SIGNING_PROFILE AZURE_TENANT_ID AZURE_CLIENT_ID AZURE_CLIENT_SECRET; do
+              [ -n "${!v}" ] || stop "Windows signing is half set up: $v is missing. Set all six signing settings listed at the top of this workflow, or none."
+            done
+            signing=signed
+          else
+            signing=unsigned
+          fi
+          echo "signing=$signing" >> "$GITHUB_OUTPUT"
+          SIGNING="$signing" node -e '
+            const e = process.env;
+            const c = {
+              version: e.VERSION,
+              bundle: { createUpdaterArtifacts: true },
+              plugins: { updater: { pubkey: e.JELLY_UPDATE_PUBKEY, endpoints: [e.JELLY_UPDATE_FEED] } },
+            };
+            if (e.APP_NAME) c.productName = e.APP_NAME;
+            if (e.APP_IDENTIFIER) c.identifier = e.APP_IDENTIFIER;
+            if (e.SIGNING === "signed") {
+              c.bundle.windows = { signCommand: { cmd: "artifact-signing-cli", args: [
+                "-e", e.AZURE_SIGNING_ENDPOINT, "-a", e.AZURE_SIGNING_ACCOUNT, "-c", e.AZURE_SIGNING_PROFILE,
+                "-d", e.APP_NAME || "Smart Jelly", "%1"] } };
+            }
+            require("fs").writeFileSync(process.argv[1], JSON.stringify(c, null, 2));
+          ' "$RUNNER_TEMP/release.conf.json"
+      - name: Signing tool
+        if: steps.overlay.outputs.signing == 'signed'
+        # The restored cache can say the tool is installed while its program
+        # is gone, so it is installed again whenever the program is missing.
+        run: |
+          cargo install artifact-signing-cli --locked
+          if (-not (Get-Command artifact-signing-cli -ErrorAction SilentlyContinue)) { cargo install artifact-signing-cli --locked --force }
+          if (-not (Get-Command artifact-signing-cli -ErrorAction SilentlyContinue)) { throw "the signing tool is not installed" }
+      - name: Installer
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+          npx tauri build --bundles nsis --config src-tauri/tauri.open.conf.json --config src-tauri/tauri.open.windows.conf.json --config "$env:RUNNER_TEMP/release.conf.json"
+          if ($LASTEXITCODE -ne 0) { throw "the build failed" }
+      - name: Check and name the files
+        shell: pwsh
+        env:
+          SIGNING: ${{ steps.overlay.outputs.signing }}
+        run: |
+          $exe = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
+          if ($exe.Count -ne 1) { throw "expected one installer, found $($exe.Count)" }
+          $exe = $exe[0]
+          $sig = "$($exe.FullName).sig"
+          if (-not (Test-Path $sig) -or (Get-Item $sig).Length -eq 0) { throw "The installer was not signed with the updater key." }
+          if ($env:SIGNING -eq 'signed') {
+            $s = Get-AuthenticodeSignature $exe.FullName
+            "{0}: {1} ({2})" -f $exe.Name, $s.Status, $s.SignerCertificate.Subject
+            if ($s.Status -ne 'Valid') { throw "$($exe.Name) is not signed" }
+          }
+          $product = $exe.Name -replace '_[^_]+_x64-setup\.exe$', ''
+          $slug = $product -replace '[^A-Za-z0-9]', ''
+          New-Item -ItemType Directory -Force out | Out-Null
+          $name = "${slug}_$($env:VERSION)_x64-setup.exe"
+          Copy-Item $exe.FullName "out/$name"
+          Copy-Item $sig "out/$name.sig"
+          Get-ChildItem out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, mac, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      PUBLISH: ${{ inputs.publish }}
+      APP_NAME: ${{ vars.APP_NAME }}
+      MAC_SIGNING: ${{ needs.mac.outputs.signing }}
+      WINDOWS_SIGNING: ${{ needs.windows.outputs.signing }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write the update feed and the notes
+        run: |
+          stop() { echo "::error::$1"; exit 1; }
+          cd dist
+          mac="$(ls *_aarch64.app.tar.gz 2>/dev/null | head -n 1 || true)"
+          win="$(ls *_x64-setup.exe 2>/dev/null | head -n 1 || true)"
+          [ -n "$mac" ] && [ -s "$mac.sig" ] || stop "The macOS update or its signature is missing."
+          [ -n "$win" ] && [ -s "$win.sig" ] || stop "The Windows installer or its signature is missing."
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
+          name="${APP_NAME:-Smart Jelly}"
+          # The same shape apps/desktop/scripts/release-mac.sh writes.
+          MAC_URL="$base/$mac" MAC_SIG="$(cat "$mac.sig")" WIN_URL="$base/$win" WIN_SIG="$(cat "$win.sig")" \
+          NOTES="$name $VERSION" node -e '
+            const e = process.env;
+            const feed = {
+              version: e.VERSION, notes: e.NOTES, pub_date: new Date().toISOString(),
+              platforms: {
+                "darwin-aarch64": { signature: e.MAC_SIG, url: e.MAC_URL },
+                "windows-x86_64": { signature: e.WIN_SIG, url: e.WIN_URL },
+              },
+            };
+            process.stdout.write(JSON.stringify(feed, null, 2));
+          ' > latest.json
+          cat latest.json
+          # Every address in the feed must be a file of this release.
+          for url in $(jq -r '.platforms[].url' latest.json); do
+            case "$url" in "$base/"*) ;; *) stop "The feed points outside this release: $url" ;; esac
+            [ -f "${url#"$base/"}" ] || stop "The feed points at a file that is not in this release: $url"
+          done
+          {
+            echo "$name $VERSION"
+            echo
+            echo "macOS (Apple silicon): download the .dmg. Windows: download the -setup.exe."
+            echo "Installed copies update themselves from this repository's releases."
+            if [ "$MAC_SIGNING" = adhoc ]; then
+              echo
+              echo "**macOS:** this build is not signed with an Apple Developer ID. The first time, open it from System Settings > Privacy & Security > Open Anyway. macOS will ask for its permissions again after each update."
+            elif [ "$MAC_SIGNING" = signed ]; then
+              echo
+              echo "**macOS:** this build is signed but not notarized. The first time, open it from System Settings > Privacy & Security > Open Anyway."
+            fi
+            if [ "$WINDOWS_SIGNING" = unsigned ]; then
+              echo
+              echo "**Windows:** this installer is not signed. Windows may say it protected your PC; choose More info, then Run anyway."
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      - name: Draft the release
+        run: |
+          stop() { echo "::error::$1"; exit 1; }
+          cd dist
+          gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "${APP_NAME:-Smart Jelly} $VERSION" --notes-file "$RUNNER_TEMP/notes.md" ./*
+          uploaded="$(gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          for url in $(jq -r '.platforms[].url' latest.json); do
+            grep -qxF "$(basename "$url")" <<<"$uploaded" || stop "The release is missing $(basename "$url"), which the feed points at."
+          done
+          grep -qx "latest.json" <<<"$uploaded" || stop "The release is missing latest.json."
+          echo "Drafted v$VERSION."
+      - name: Publish
+        if: inputs.publish
+        run: |
+          gh release edit "v$VERSION" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          echo "Published v$VERSION. Installed copies pick it up on their next check."

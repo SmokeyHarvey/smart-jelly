@@ -298,6 +298,12 @@ pub fn state_of(f: &Facts) -> &'static str {
     "open"
 }
 
+/// The loops that wait for the person's approval with these agents, by
+/// id: the move into the open build keeps them waiting (carry_from_pro.rs).
+pub(crate) fn waiting_with(storage: &Storage, agents: &[Agent]) -> Vec<String> {
+    states_with(storage, agents).into_iter().filter(|s| s.state == "needs_ok").map(|s| s.task_id).collect()
+}
+
 /// How many loops wait for the person's approval now, from the agents as
 /// last fetched (carry_on.rs says how many came over waiting).
 pub fn waiting_count(storage: &Storage) -> usize {

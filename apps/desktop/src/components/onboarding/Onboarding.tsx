@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { APP_NAME, PRO_ACCOUNT, PRO_LATER } from "../../lib/appName";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, type AboutYou, type Redeemed, type InviteError, type MyInvite, type CalendlyStatus } from "../../lib/tauri";
+import { api, type AboutYou, type Redeemed, type InviteError, type MyInvite, type CalendlyStatus, type SupermemoryStatus } from "../../lib/tauri";
 import { useFeatures } from "../../lib/features";
 import type { ReadingChoice } from "../../types";
 import { ReadingChooser, saveReadingChoice } from "../ReadingChooser";
@@ -34,7 +34,7 @@ import type { CarryOnCheck } from "../../lib/tauri";
 //   permissions  Accessibility, System Audio, Microphone
 //   thinks       the relay or your own keys
 //   plan         free credits or a plan, after the relay
-//   connectapps  Calendly, Apple Notes
+//   connectapps  Supermemory, Calendly, Apple Notes
 //   knowyou      import from another app; Finish ends onboarding and the
 //                tour plays
 //
@@ -90,14 +90,17 @@ export function Onboarding({ onComplete, preview = false }: Props) {
   const [openBuild, setOpenBuild] = useState(false);
   // Connect your AI is showing its keys screen.
   const [addingKey, setAddingKey] = useState(false);
+  // Signed in, "Your own AI" on Pick how Jelly thinks opens Connect your
+  // AI in its place (owner, 2026-12-03).
+  const [thinksOwn, setThinksOwn] = useState(false);
   useEffect(() => {
     try { localStorage.removeItem(OLD_RESUME_KEY); } catch {}
     const mode = api.accountMode()
       .then((m) => {
         // Signed in, an open build is an account like any other.
-        const open = m.open_build && m.mode !== "cloud";
-        setOpenBuild(open);
-        return m.mode === "own_ai" || open;
+        setOpenBuild(m.open_build && m.mode !== "cloud");
+        // The same decision as every other screen (own_ai.rs `no_account`).
+        return m.no_account;
       })
       .catch(() => false);
     if (preview) {
@@ -211,9 +214,21 @@ export function Onboarding({ onComplete, preview = false }: Props) {
   const [planState, setPlanState] = useState(planNow);
   useEffect(() => onPlan(setPlanState), []);
   const planOn = on("paywall") && !preview && !ownAi && !hasAWay(planState, ownKeys);
+  // Connect your apps has a row for Supermemory in every build (it connects
+  // straight to the person's own account, owner 2026-12-03), for Apple
+  // Notes (Mac, admin's switch) and for Calendly where this build can
+  // connect it. With no row it would be an empty screen, so it is left
+  // out. Unknown until asked: kept.
+  const supermemoryRow = true;
+  const notesRow = !isWindows && on("apple_notes");
+  const [calendlyRow, setCalendlyRow] = useState<boolean | null>(null);
+  useEffect(() => {
+    void api.calendlyStatus().then((c) => setCalendlyRow(c.available || c.connected)).catch(() => setCalendlyRow(false));
+  }, []);
+  const appsOn = supermemoryRow || notesRow || calendlyRow !== false;
   // A preview shows the plan screen too; its button opens Stripe
   // for real, where nothing is charged until the card is confirmed.
-  const steps = STEPS.filter((s) => (ownAi ? s !== "connect" && s !== "invite" && s !== "plan" && s !== "thinks" : s !== "choose") && (s !== "invite" || needInvite) && (s !== "google" || googleOn) && (s !== "plan" || planOn || !!preview || step === "plan"));
+  const steps = STEPS.filter((s) => (ownAi ? s !== "connect" && s !== "invite" && s !== "plan" && s !== "thinks" : s !== "choose") && (s !== "invite" || needInvite) && (s !== "google" || googleOn) && (s !== "plan" || planOn || !!preview || step === "plan") && (s !== "connectapps" || appsOn || step === "connectapps"));
   // Only Accessibility is needed to go on; System Audio is optional like
   // the Microphone (meeting notes start
   // off, and macOS before 14.2 cannot grant it). Both on still moves on
@@ -221,22 +236,38 @@ export function Onboarding({ onComplete, preview = false }: Props) {
   const granted = accessibility;
   const bothOn = accessibility && systemAudio === "granted";
   const index = steps.indexOf(step);
-  const next = () => setStep(steps[Math.min(steps.length - 1, index + 1)]);
+  const last = index === steps.length - 1;
+  // Past the last screen is the end of onboarding.
+  const next = () => (last ? finish() : setStep(steps[index + 1]));
+  // The plan and own keys go to Connect your apps, or end onboarding when
+  // it is left out.
+  const toApps = () => (steps.includes("connectapps") ? setStep("connectapps") : finish());
   const prev = index > 0 ? steps[index - 1] : null;
   // From Connect your AI, Back is the first screen again (or the list,
   // from its keys screen). Where it is the first screen, there is none.
-  const back = step === "choose"
+  // Going back undoes the no-account choice, so the sign-in works as it
+  // always did.
+  const back = step === "thinks" && thinksOwn
+    ? () => (addingKey ? setAddingKey(false) : setThinksOwn(false))
+    : step === "choose"
     ? addingKey
       ? () => setAddingKey(false)
-      : openBuild ? null : () => { setOwnAi(false); setStep("connect"); }
+      : openBuild ? null : () => {
+        setOwnAi(false);
+        setStep("connect");
+        if (!preview) void api.leaveOwnAi().then(() => window.dispatchEvent(new Event("session-changed"))).catch(() => {});
+      }
     : prev ? () => setStep(prev) : null;
+  // Refused Accessibility: a way on, said plainly.
+  const [withoutAx, setWithoutAx] = useState(false);
 
   const grantedOnArrival = useRef(false);
   useEffect(() => {
     if (step === "permissions") grantedOnArrival.current = bothOn;
   }, [step]);
+  // Never on the last screen: that would end onboarding by itself.
   useEffect(() => {
-    if (step !== "permissions" || !bothOn || grantedOnArrival.current) return;
+    if (step !== "permissions" || !bothOn || grantedOnArrival.current || last) return;
     const t = window.setTimeout(next, 900);
     return () => window.clearTimeout(t);
   }, [step, bothOn]);
@@ -244,7 +275,10 @@ export function Onboarding({ onComplete, preview = false }: Props) {
   // The open app's data, offered after sign-in (board 343), and what
   // came over, said once onboarding ends.
   const [carryOn, setCarryOn] = useState<CarryOnCheck | null>(null);
-  const [carried, setCarried] = useState<string | null>(null);
+  const [carried, setCarried] = useState<{ text: string; pick_ai: boolean } | null>(null);
+  // "Pick your AI" from "You're on Smart Jelly" (board 344): Connect your AI,
+  // then the app, since everything else is known.
+  const [pickThenOpen, setPickThenOpen] = useState(false);
   const toAbout = () => {
     if (preview) {
       setStep("about");
@@ -262,8 +296,10 @@ export function Onboarding({ onComplete, preview = false }: Props) {
       return;
     }
     setFinishing(true);
+    // With no account Jelly thinks with the person's own AI, not ours.
+    const thinksWith = ownAi ? "own_ai" : "cloud";
     track("onboarding_complete", {
-      track: "cloud",
+      track: thinksWith,
       accessibility,
       system_audio: systemAudio === "granted",
       microphone: mic === "authorized",
@@ -272,7 +308,7 @@ export function Onboarding({ onComplete, preview = false }: Props) {
       briefing: prefs.brief,
     });
     void Promise.allSettled([
-      api.setIntelligenceTrack("cloud"),
+      api.setIntelligenceTrack(thinksWith),
       accessibility ? api.setObservationState(true) : Promise.resolve(),
       api.setLaunchAtLogin(prefs.login),
       api.setMeetingAudio(prefs.notes),
@@ -280,7 +316,7 @@ export function Onboarding({ onComplete, preview = false }: Props) {
     ])
       .then(() => api.setFirstRunComplete())
       .then(() => api.carryOnSummary().catch(() => null))
-      .then((s) => (s ? setCarried(s.text) : onComplete()))
+      .then((s) => (s ? setCarried(s) : onComplete()))
       .catch(() => onComplete());
   };
 
@@ -324,7 +360,7 @@ export function Onboarding({ onComplete, preview = false }: Props) {
           />
         )}
 
-        {step === "choose" && <ConnectAi addingKey={addingKey} onAddingKey={setAddingKey} onDone={next} />}
+        {step === "choose" && <ConnectAi addingKey={addingKey} onAddingKey={setAddingKey} onDone={pickThenOpen ? () => onComplete(true) : next} />}
 
         {step === "invite" && (
           <Invite
@@ -359,8 +395,8 @@ export function Onboarding({ onComplete, preview = false }: Props) {
 
         {step === "permissions" && (
           <div className="ob-page">
-            <h1 id="ob-title" className="ob-title">Two permissions</h1>
-            <p className="ob-sub">{onOs("macOS", "Windows")} asks for these; Jelly can't read or listen without them. This screen moves on by itself once both are on.</p>
+            <h1 id="ob-title" className="ob-title">One permission, two optional</h1>
+            <p className="ob-sub">{onOs("macOS", "Windows")} asks for these. Jelly needs Accessibility to read your apps. System Audio and the Microphone are optional.</p>
             <div className="ob-perms">
               <PermissionRow
                 icon={<EyeOpenIcon />}
@@ -398,41 +434,57 @@ export function Onboarding({ onComplete, preview = false }: Props) {
                 }
               />
             </div>
+            {!granted && withoutAx && <p className="ob-week-info"><InfoIcon />Jelly can't read your apps until Accessibility is on. Turn it on any time in Settings › Permissions.</p>}
             <p className="ob-facts"><span>Encrypted on this {OS.computer}</span><i>·</i><span>Pause any time from the {OS.tray}</span><i>·</i><span>Never used for training</span></p>
             <div className="ob-foot">
-              <span />
+              {!granted && !withoutAx ? <button type="button" className="ob-quiet" onClick={() => setWithoutAx(true)}>Continue without it</button> : <span />}
               <span className="ob-foot-right">
-                {!granted && <span className="ob-waiting"><span className="ob-waiting-dot" />Waiting for Accessibility…</span>}
-                <button type="button" className="ob-primary" onClick={next} disabled={!granted}>Continue</button>
+                {!granted && !withoutAx && <span className="ob-waiting"><span className="ob-waiting-dot" />Waiting for Accessibility…</span>}
+                <button type="button" className="ob-primary" onClick={next} disabled={!granted && !withoutAx}>Continue</button>
               </span>
             </div>
           </div>
         )}
 
-        {/* Own keys chosen here need no plan: straight to the apps. */}
-        {step === "thinks" && (
-          <ThinksStep
-            keysAllowed={on("byok")}
-            preview={!!preview}
-            onDone={(withOwnKeys) => {
-              if (withOwnKeys) {
-                setOwnKeys(true);
-                setStep("connectapps");
-              } else {
-                next();
-              }
+        {/* Their own AI chosen here needs no plan: straight to the apps. */}
+        {step === "thinks" && (thinksOwn ? (
+          <ConnectAi
+            signedIn
+            addingKey={addingKey}
+            onAddingKey={setAddingKey}
+            onBack={() => { setAddingKey(false); setThinksOwn(false); }}
+            onDone={() => {
+              setOwnKeys(true);
+              toApps();
             }}
           />
-        )}
+        ) : (
+          <ThinksStep
+            preview={!!preview}
+            onOwnAi={() => setThinksOwn(true)}
+            onDone={() => {
+              // Our servers, even after trying their own AI here.
+              if (!preview) void api.useOurServers().then(() => window.dispatchEvent(new Event("session-changed"))).catch(() => {});
+              next();
+            }}
+          />
+        ))}
 
-        {step === "plan" && <PlanStep keysAllowed={on("byok")} onDone={() => setStep("connectapps")} />}
+        {step === "plan" && <PlanStep keysAllowed={on("byok")} onboarding onDone={toApps} />}
 
         {/* Apple Notes is Mac only. The last screen: the app opens after it. */}
-        {step === "connectapps" && <ConnectApps notes={!isWindows && on("apple_notes")} onDone={finish} />}
+        {step === "connectapps" && <ConnectApps notes={notesRow} onDone={finish} />}
 
       </div>
       {carryOn && <CarryOnDialog check={carryOn} onStartFresh={() => { setCarryOn(null); setStep("about"); }} />}
-      {carried !== null && <CarriedDialog text={carried} onOpen={() => { void api.carryOnSeen().catch(() => {}); onComplete(true); }} />}
+      {carried !== null && (
+        <CarriedDialog
+          text={carried.text}
+          pickAi={carried.pick_ai}
+          onOpen={() => { void api.carryOnSeen().catch(() => {}); onComplete(true); }}
+          onPickAi={() => { void api.carryOnSeen().catch(() => {}); setCarried(null); setPickThenOpen(true); setFinishing(false); setStep("choose"); }}
+        />
+      )}
     </div>
     </GoBack.Provider>
     </StepCount.Provider>
@@ -489,28 +541,30 @@ function Connect({ onDone, onOwnAi }: { onDone: () => void; onOwnAi: () => void 
       <img className="ob-swim" src="/jelly-icon.png" alt="" width={120} height={120} decoding="async" style={{ margin: 15, cursor: "default" }} />
       <h1 id="ob-title" className="ob-title is-hero">A memory for your work.</h1>
       <p className="ob-sub">{APP_NAME} remembers what you read, write and hear on this {OS.computer}, and hands it back when you need it. It stays here, encrypted.</p>
+      {/* Anything that uses Smart Jelly Pro's service waits for agreement to
+          the Terms and the Privacy Policy; with no account there is no
+          service to agree to. */}
+      <label className="ob-agree">
+        <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+        <span>I agree to the <a href="https://smartjelly.ai/terms" target="_blank" rel="noreferrer">Terms</a> and the <a href="https://smartjelly.ai/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>.</span>
+      </label>
       {existing ? (
         <div className="ob-existing">
           <span className="ob-existing-who">Signed in as <b className="ob-strong">{existing}</b></span>
-          <button type="button" className="ob-primary" onClick={onDone}>Continue as this account</button>
-          <button type="button" className="ob-link" onClick={another} disabled={waiting}>Use another account</button>
+          <button type="button" className="ob-primary" onClick={onDone} disabled={!agreed}>Continue as this account</button>
+          <button type="button" className="ob-link" onClick={another} disabled={waiting || !agreed}>Use another account</button>
         </div>
       ) : (
         <>
-          {/* Sign-in waits for agreement to the Terms and the Privacy Policy. */}
-          <label className="ob-agree">
-            <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-            <span>I agree to the <a href="https://smartjelly.ai/terms" target="_blank" rel="noreferrer">Terms</a> and the <a href="https://smartjelly.ai/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>.</span>
-          </label>
           <button type="button" className="ob-google" onClick={start} disabled={waiting || !agreed}>
           <GoogleG />
           <span>{waiting ? "Waiting for your browser…" : "Continue with Google"}</span>
           </button>
-          <button type="button" className="ob-link" onClick={ownAi} disabled={waiting || !agreed}>Use the AI you already have instead</button>
+          <button type="button" className="ob-link" onClick={ownAi} disabled={waiting}>Use the AI you already have instead</button>
         </>
       )}
       {error && <p className="ob-error">{error}</p>}
-      <p className="ob-legal">For the relay and your plan. Nothing you read or say is stored by us.</p>
+      <p className="ob-legal">Signing in is for Smart Jelly Pro's servers and your plan. Nothing you read or say is stored by us.</p>
       {/* Each account has its own memory on this Mac (2026-11-10). */}
       <p className="ob-note is-tight">A different account signing in here gets its own memory and data; what is on this {OS.computer} stays with the account that made it.</p>
     </div>
@@ -708,7 +762,7 @@ function Dots({ index }: { index: number }) {
   );
 }
 
-const ASK_NISHANT = `mailto:nishant@smartjelly.ai?subject=${encodeURIComponent("An invite to Smart Jelly")}`;
+const ASK_US = `mailto:nishant@smartjelly.ai?subject=${encodeURIComponent("An invite to Smart Jelly")}`;
 
 const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
@@ -868,8 +922,8 @@ function Invite({
     </div>
   );
 
-  // First: you're on the waitlist, we've emailed you, ask Nishant if you
-  // want in sooner -- and "Have an invite code?" for those who do.
+  // First: you're on the waitlist, we've emailed you, ask us if you want
+  // in sooner -- and "Have an invite code?" for those who do.
   if (!haveCode) {
     return (
       <Split
@@ -896,9 +950,9 @@ function Invite({
                 <div>
                   <b>Want in sooner?</b>
                   <span>
-                    Ask Nishant, our founder, for an invite code.{" "}
-                    <button type="button" className="ob-link is-inline" onClick={() => void openUrl(ASK_NISHANT).catch(() => {})}>
-                      Ask Nishant
+                    Ask us for an invite code.{" "}
+                    <button type="button" className="ob-link is-inline" onClick={() => void openUrl(ASK_US).catch(() => {})}>
+                      Email us
                     </button>
                   </span>
                 </div>
@@ -1077,7 +1131,9 @@ function PermissionRow({
 /// computer (`ai_accounts`) and the person's own key. Jelly installs
 /// nothing and signs nobody in: a row that is not ready shows the steps
 /// for the person to do.
-function ConnectAi({ addingKey, onAddingKey, onDone }: { addingKey: boolean; onAddingKey: (on: boolean) => void; onDone: () => void }) {
+/// Signed in (`signedIn`), the same rows are the own-AI choice on Pick how
+/// Jelly thinks, with Back to it (`onBack`) and the account kept.
+function ConnectAi({ addingKey, onAddingKey, onDone, signedIn = false, onBack }: { addingKey: boolean; onAddingKey: (on: boolean) => void; onDone: () => void; signedIn?: boolean; onBack?: () => void }) {
   const { rows, load, use, checking, said, clearSaid, help, setHelp } = useAiAccounts();
   const thinking = useAiThinking();
   // Which keys are saved; null until known.
@@ -1088,7 +1144,7 @@ function ConnectAi({ addingKey, onAddingKey, onDone }: { addingKey: boolean; onA
   if (addingKey) {
     return (
       <OwnKeysStep
-        ownAi
+        ownAi={!signedIn}
         onBack={() => onAddingKey(false)}
         onDone={() => {
           onAddingKey(false);
@@ -1108,7 +1164,7 @@ function ConnectAi({ addingKey, onAddingKey, onDone }: { addingKey: boolean; onA
     <div className="ob-page">
       <img className="ob-swim" src="/jelly-icon.png" alt="" width={44} height={44} decoding="async" style={{ cursor: "default" }} />
       <h1 id="ob-title" className="ob-title">Connect your AI</h1>
-      <p className="ob-sub">Jelly thinks with the AI you already pay for. Your plan is used as it is, and nothing is paid to Smart Jelly.</p>
+      <p className="ob-sub">Jelly thinks with the AI you already pay for. Your plan is used as it is, and {signedIn ? "no Smart Jelly Pro credits are spent." : "nothing is paid to Smart Jelly."}</p>
       {/* The rows and an open set of steps can be taller than the window. */}
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <div className="ob-perms">
@@ -1162,11 +1218,11 @@ function ConnectAi({ addingKey, onAddingKey, onDone }: { addingKey: boolean; onA
         ) : (
           <p className="ob-week-info"><InfoIcon />{using && keys?.voice === false
             ? "Talking to Jelly and meeting notes need a voice key. You can add it later in Settings, and everything else works without it."
-            : `Your phone, your other devices and cloud agents need ${PRO_ACCOUNT}. ${PRO_LATER}`}</p>
+            : signedIn ? "Your phone, your other devices and cloud agents still use your Smart Jelly Pro plan." : `Your phone, your other devices and cloud agents need ${PRO_ACCOUNT}. ${PRO_LATER}`}</p>
         )}
       </div>
       <div className="ob-foot">
-        {!using && <button type="button" className="ob-quiet" disabled={busy} onClick={onDone}>Set up later</button>}
+        {onBack ? <button type="button" className="ob-quiet" disabled={busy} onClick={onBack}>Back</button> : !using && <button type="button" className="ob-quiet" disabled={busy} onClick={onDone}>Set up later</button>}
         <span className="ob-foot-right">
           <button type="button" className="ob-quiet" disabled={busy} onClick={() => void load(true)}>Check again</button>
           <button type="button" className="ob-primary is-sky" disabled={!using || busy} onClick={onDone}>Continue</button>
@@ -1182,23 +1238,27 @@ function ConnectAi({ addingKey, onAddingKey, onDone }: { addingKey: boolean; onA
 /// them. Calendly shows only where this build can connect it, Apple Notes
 /// only while its admin switch is on, as in Settings.
 function ConnectApps({ notes, onDone }: { notes: boolean; onDone: () => void }) {
+  const [sm, setSm] = useState<SupermemoryStatus | null>(null);
   const [cal, setCal] = useState<CalendlyStatus | null>(null);
   const [notesAccess, setNotesAccess] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"calendly" | "notes" | null>(null);
+  const [busy, setBusy] = useState<"supermemory" | "calendly" | "notes" | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   useEffect(() => {
+    void api.supermemoryStatus().then(setSm).catch(() => {});
     void api.calendlyStatus().then(setCal).catch(() => {});
     if (notes) void api.checkAppleNotesAccess().then(setNotesAccess).catch(() => {});
   }, [notes]);
   // Real in a preview too, like signing in: the reader's own, and undone
   // in Settings.
-  const run = (which: "calendly" | "notes") => {
+  const run = (which: "supermemory" | "calendly" | "notes") => {
     setBusy(which);
     setSaid(null);
     const call =
-      which === "calendly"
-        ? api.connectCalendly().then(() => api.calendlyStatus().then(setCal))
-        : api.requestAppleNotesAccess().then(setNotesAccess);
+      which === "supermemory"
+        ? api.connectSupermemory().then(() => api.supermemoryStatus().then(setSm))
+        : which === "calendly"
+          ? api.connectCalendly().then(() => api.calendlyStatus().then(setCal))
+          : api.requestAppleNotesAccess().then(setNotesAccess);
     void call.catch((e) => setSaid(String(e))).finally(() => setBusy(null));
   };
   const mark = (src: string) => <img className="ob-brand-mark" src={src} alt="" width={26} height={26} decoding="async" />;
@@ -1207,6 +1267,16 @@ function ConnectApps({ notes, onDone }: { notes: boolean; onDone: () => void }) 
       <h1 id="ob-title" className="ob-title">Connect your apps</h1>
       <p className="ob-sub">Jelly reads them to this {OS.computer}, so it knows more and finishes more. Skip any; they are in Settings › Connected apps.</p>
       <div className="ob-perms">
+        <PermissionRow
+          icon={mark("/brand/supermemory.png")}
+          name="Supermemory"
+          why={`Your Supermemory, searched when you ask and read to this ${OS.computer}.`}
+          granted={!!sm?.connected}
+          waiting={busy === "supermemory"}
+          label="Connect"
+          doneLabel="Connected"
+          onAllow={() => run("supermemory")}
+        />
         {(cal?.available || cal?.connected) && (
           <PermissionRow
             icon={mark("/brand/calendly.png")}

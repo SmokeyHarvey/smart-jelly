@@ -366,10 +366,15 @@ pub fn start_as(app: &AppHandle, task_id: &str, agent: Option<ForAgent>) -> Resu
     Ok(status)
 }
 
-/// "Who does it" in the mode with no account: whether picking this row is
-/// a run here. Only there; with an account the pick goes where it did.
+/// "Who does it" on their own AI: whether picking this row is a run here.
+/// With no account, always; signed in, while their AI app is what thinks
+/// (owner, 2026-12-03). Otherwise the pick goes where it did.
 pub fn takes(row_id: &str) -> bool {
-    crate::own_ai::server_off() && matches!(row_id, "claude_code" | "codex")
+    runs_here(crate::own_ai::server_off(), crate::own_ai::is_on() && crate::own_engine::chosen().is_some(), row_id)
+}
+
+fn runs_here(no_account: bool, app_thinks: bool, row_id: &str) -> bool {
+    (no_account || app_thinks) && matches!(row_id, "claude_code" | "codex")
 }
 
 /// The pick of that row: the app Jelly thinks with does the to-do.
@@ -512,6 +517,30 @@ exit 0
 
     fn after<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
         argv.iter().position(|a| a == flag).and_then(|i| argv.get(i + 1)).map(String::as_str)
+    }
+
+    /// "Who does it" with their AI app: a run here with no account, and
+    /// signed in while that app is what thinks. On our servers, or on a
+    /// key, the pick goes where it always did.
+    #[test]
+    fn their_ai_app_takes_the_to_do_here_whenever_it_is_what_thinks() {
+        for row in ["claude_code", "codex"] {
+            assert!(runs_here(true, false, row));
+            assert!(runs_here(false, true, row), "signed in, their app thinks");
+            assert!(!runs_here(false, false, row), "signed in on our servers");
+        }
+        assert!(!runs_here(true, true, "cursor"));
+        // Signed in with their AI app chosen: takes() says so.
+        let _g = crate::backend::test_lock();
+        crate::backend::set_session_token(Some("session-token".into()));
+        crate::own_ai::test_mode(Some(Some(crate::own_ai::ThinksWith::Claude)));
+        assert!(takes("claude_code"));
+        crate::own_ai::test_mode(Some(Some(crate::own_ai::ThinksWith::Key)));
+        assert!(!takes("claude_code"), "a key has no app to do it");
+        crate::own_ai::test_mode(Some(None));
+        assert!(!takes("claude_code"));
+        crate::own_ai::test_mode(None);
+        crate::backend::set_session_token(None);
     }
 
     fn answer(text: &str) -> String {

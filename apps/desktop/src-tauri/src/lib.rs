@@ -128,6 +128,7 @@ mod person_dossier;
 mod prep_research;
 mod calendly;
 mod import;
+mod supermemory;
 mod edits;
 mod edits_style;
 mod remembered_dates;
@@ -179,6 +180,7 @@ mod accounts;
 mod own_ai;
 mod email_updates;
 mod carry_on;
+mod carry_from_pro;
 mod try_pro;
 mod own_engine;
 #[cfg(debug_assertions)]
@@ -2386,13 +2388,20 @@ fn app_builder() -> tauri::Builder<tauri::Wry> {
 
 pub fn run() {
     let context = tauri::generate_context!();
-    // The open build whose data moved to Smart Jelly Pro only says so, and
-    // never opens or makes a data folder again (carry_on.rs, board 343).
-    if carry_on::open_moved_away() {
+    // A carry-on cut short by a crash is put back before any folder opens,
+    // and before its markers are read.
+    carry_on::recover_unfinished();
+    // A build whose data moved to the other only says so, and never opens
+    // or makes a data folder again (carry_on.rs, boards 343 and 344).
+    if carry_on::moved_away_here() {
         return carry_on::run_moved_notice(context);
     }
-    // A carry-on cut short by a crash is put back before any folder opens.
-    carry_on::recover_unfinished();
+    // The open build's first launch, with Smart Jelly Pro's data on this
+    // computer: it offers to carry it on before it makes a folder of its
+    // own (carry_from_pro.rs, board 344).
+    if carry_from_pro::offer_now() {
+        return carry_from_pro::run_offer(context);
+    }
     // An open build's first launch picks its data folder before anything
     // opens one (own_ai.rs). Every other build: nothing happens here.
     own_ai::open_first_launch();
@@ -2643,6 +2652,7 @@ pub fn run() {
                 // connected; nothing at all while not.
                 crate::google_sync::start(app.handle().clone());
                 crate::calendly::start(app.handle().clone());
+                crate::supermemory::start(app.handle().clone());
                 // Parts an import left unlearned (the model was away) carry on.
                 crate::import::learn(app.handle().clone());
                 // Jelly on iMessage (`line.rs`): the socket to the line, if
@@ -3455,6 +3465,8 @@ pub fn run() {
             updater::update_status,
             updater::restart_to_update,
             updater::check_for_updates,
+            updater::install_update,
+            updater::set_update_auto,
             commands::open_voice_overlay,
             commands::get_notch_mode,
             commands::set_notch_mode,
@@ -3804,6 +3816,8 @@ pub fn run() {
             commands::export_replay_prompts,
             own_ai::account_mode,
             own_ai::use_own_ai,
+            own_ai::use_our_servers,
+            own_ai::leave_own_ai,
             email_updates::email_updates_due,
             email_updates::email_updates_dismiss,
             email_updates::email_updates_subscribe,
@@ -3812,6 +3826,7 @@ pub fn run() {
             carry_on::carry_on_summary,
             carry_on::carry_on_seen,
             carry_on::moved_away,
+            carry_from_pro::pro_carry_check,
             try_pro::try_pro_due,
             try_pro::try_pro_shown,
             own_engine::own_ai_engines,
@@ -3936,6 +3951,11 @@ pub fn run() {
             first_chat::first_chat_state,
             first_chat::first_chat_hide,
             first_chat::first_chat_said,
+            supermemory::supermemory_status,
+            supermemory::connect_supermemory,
+            supermemory::sync_supermemory_now,
+            supermemory::set_supermemory_copy,
+            supermemory::disconnect_supermemory,
             edits::edits_status,
             edits::connect_edits,
             edits::disconnect_edits,

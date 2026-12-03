@@ -44,7 +44,7 @@ export function PlanGate({ plan }: { plan: PlanStatus | null }) {
           </div>
         ) : (
           <>
-            <h3 id="ob-title" className="plan-gate-title">"Jelly needs a plan to carry on"</h3>
+            <h3 id="ob-title" className="plan-gate-title">Jelly needs a plan to carry on</h3>
             <p className="plan-gate-sub">Your memory is here and safe. Pick a plan to carry on{on("byok") ? ", or use your own keys" : ""}.</p>
             <div className="plan-gate-acts">
               <button type="button" className="plan-gate-btn is-sky" onClick={() => setOpen(true)}>See the plans</button>

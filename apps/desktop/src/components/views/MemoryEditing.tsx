@@ -99,7 +99,7 @@ export function personNote(p: { other_facts: [string, { value: string; confidenc
 
 // ------------------------------------------------------- import and export
 
-type Choice = "ai" | "files" | "file";
+type Choice = "ai" | "supermemory" | "files" | "file";
 const FILE_APPS: { kind: ImportKind; label: string }[] = [
   { kind: "meetings_csv", label: "Meeting notes (CSV)" },
   { kind: "dictation_zip", label: "Dictation history (ZIP)" },
@@ -109,7 +109,7 @@ const FILE_APPS: { kind: ImportKind; label: string }[] = [
 /// Import and Export beside the tabs. Import offers the
 /// same sources as Settings; Export writes one Markdown file of everything
 /// Jelly knows and says where it went.
-export function ImportExport() {
+export function ImportExport({ onOpenSupermemory }: { onOpenSupermemory: () => void }) {
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<Choice>("ai");
   const [app, setApp] = useState<ImportKind>("meetings_csv");
@@ -129,7 +129,8 @@ export function ImportExport() {
 
   const next = () => {
     setOpen(false);
-    setDialog(choice === "files" ? app : choice);
+    if (choice === "supermemory") onOpenSupermemory();
+    else setDialog(choice === "files" ? app : choice);
   };
   const exportAll = () => {
     if (exporting) return;
@@ -159,6 +160,7 @@ export function ImportExport() {
           <p>Pick where it comes from. The same as in onboarding and Settings.</p>
           <div className="mv-io-choices">
             {radio("ai", "ChatGPT, Claude or another AI app")}
+            {radio("supermemory", "Supermemory")}
             {radio("files", "An export file from another app")}
             {choice === "files" && (
               <div className="mv-io-apps">

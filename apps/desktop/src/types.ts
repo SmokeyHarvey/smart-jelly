@@ -1815,6 +1815,8 @@ export type TranscriptUpdate = {
 /// The reader's own provider keys (bring-your-own-key, 2026-10-02).
 /// How this copy runs (own_ai.rs). "own_ai" asks for no sign-in and shows
 /// nothing about plans; `can_think` says whether an AI is added yet.
+/// Signed in is "cloud", and `thinks_with` is set while their own AI
+/// thinks instead of our servers.
 export type AccountMode = {
   mode: "cloud" | "own_ai" | "none";
   signed_in_as: string | null;
@@ -1822,6 +1824,9 @@ export type AccountMode = {
   thinks_with: "key" | "claude" | "chatgpt" | null;
   /// A build that starts with no account, on the person's own AI.
   open_build: boolean;
+  /// No account, decided once for every screen (own_ai.rs `no_account`):
+  /// the mode is on, or an open build has nobody signed in.
+  no_account: boolean;
 };
 
 /// What switching came to: ok only when the new choice really answered.

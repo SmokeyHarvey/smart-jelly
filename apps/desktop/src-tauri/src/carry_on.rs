@@ -33,15 +33,15 @@ use crate::storage::Storage;
 
 /// In the open build's folder once its data moved: the open app then only
 /// says where it went (`moved_away`).
-const MARKER: &str = "moved-to-pro";
+pub(crate) const MARKER: &str = "moved-to-pro";
 /// In this build's folder while a move is under way.
 const JOURNAL: &str = "carry-on.journal";
 /// In the moved folder: what is left to do after the restart.
 const CARRIED: &str = "carried-from-open.json";
-const DB_FILE: &str = "jellysync.db";
-const DB_KEY_ITEM: &str = "db-encryption-key";
+pub(crate) const DB_FILE: &str = "jellysync.db";
+pub(crate) const DB_KEY_ITEM: &str = "db-encryption-key";
 /// The open build's JELLY_ENV.
-const OPEN_ENV: &str = "open";
+pub(crate) const OPEN_ENV: &str = "open";
 
 // ---- words people read ------------------------------------------------------------------
 
@@ -72,6 +72,20 @@ impl Sides {
             pro_service: crate::keychain::service().to_string(),
             logins_service: format!("{}.logins", crate::keychain::SERVICE),
             pro_env: crate::storage::build_env().map(str::to_string),
+        }
+    }
+
+    /// The same, seen from the open build (carry_from_pro.rs, board 344):
+    /// Smart Jelly Pro is the production build.
+    pub(crate) fn from_open() -> Self {
+        let pro_base = crate::app_paths::shared_dir();
+        Sides {
+            open_base: pro_base.with_file_name(format!("{}-{OPEN_ENV}", crate::app_paths::FOLDER)),
+            pro_base,
+            open_service: format!("{}.{OPEN_ENV}", crate::keychain::SERVICE),
+            pro_service: crate::keychain::SERVICE.to_string(),
+            logins_service: format!("{}.logins", crate::keychain::SERVICE),
+            pro_env: None,
         }
     }
 }
@@ -121,7 +135,7 @@ pub(crate) trait Vault {
     fn delete(&self, service: &str, account: &str);
 }
 
-struct RealVault;
+pub(crate) struct RealVault;
 
 #[cfg(target_os = "macos")]
 impl Vault for RealVault {
@@ -174,7 +188,7 @@ impl Vault for RealVault {
 /// on it for as long as it runs (storage.rs, `unix-excl`), and a folder
 /// renamed under a running app would go on being written.
 #[cfg(unix)]
-fn held_elsewhere(db: &Path) -> bool {
+pub(crate) fn held_elsewhere(db: &Path) -> bool {
     use std::os::unix::io::AsRawFd;
     let Ok(f) = std::fs::OpenOptions::new().read(true).write(true).open(db) else { return false };
     // SAFETY: a plain struct, zeroed then filled; fcntl only reads and
@@ -193,7 +207,7 @@ fn held_elsewhere(db: &Path) -> bool {
 
 /// Windows refuses a file open for no sharing while another app has it.
 #[cfg(windows)]
-fn held_elsewhere(db: &Path) -> bool {
+pub(crate) fn held_elsewhere(db: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
     db.exists() && std::fs::OpenOptions::new().read(true).share_mode(0).open(db).is_err()
 }
@@ -213,6 +227,10 @@ struct Journal {
     /// The account files as they were, by name; None when absent.
     place_before: BTreeMap<String, Option<String>>,
     placed: bool,
+    /// Smart Jelly Pro's "moved to Smart Jelly" marker as it was, once
+    /// taken away (board 344's move, coming back).
+    #[serde(default)]
+    pro_marker: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -246,6 +264,9 @@ fn undo(s: &Sides, v: &dyn Vault, j: &Journal) {
             }
         }
     }
+    if let Some(text) = &j.pro_marker {
+        let _ = std::fs::write(s.pro_base.join(crate::carry_from_pro::MARKER), text);
+    }
     if j.marker {
         let _ = std::fs::remove_file(s.open_base.join(MARKER));
     }
@@ -275,10 +296,10 @@ pub(crate) fn recover_at(s: &Sides, v: &dyn Vault) -> bool {
     true
 }
 
-/// At launch, in this build only.
+/// At launch, each build its own move: the open build's is board 344's.
 pub fn recover_unfinished() {
     if crate::own_ai::open_build() {
-        return;
+        return crate::carry_from_pro::recover_unfinished();
     }
     if recover_at(&Sides::real(), &RealVault) {
         println!("[carry-on] a move that did not finish was put back");
@@ -288,7 +309,7 @@ pub fn recover_unfinished() {
 /// Opens the open build's database with its key, changing nothing: the
 /// key is proved before anything moves. Gives the saved logins' ids. A
 /// database another app holds is the open app running.
-fn opens_with(db: &Path, key: &[u8]) -> Result<Vec<String>, Failure> {
+pub(crate) fn opens_with(db: &Path, key: &[u8]) -> Result<Vec<String>, Failure> {
     let failed = |what: &str, e: rusqlite::Error| match e.sqlite_error_code() {
         Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => Failure::Running,
         _ => Failure::Failed(format!("{what}: {e}")),
@@ -397,6 +418,14 @@ pub(crate) fn move_in(s: &Sides, v: &dyn Vault, who: &Who, held: &dyn Fn(&Path) 
         write_journal(s, &j)?;
         let by = serde_json::json!({ "scheme": pro_scheme(s.pro_env.as_deref()), "at": crate::jobs::now_ms() as i64 });
         std::fs::write(s.open_base.join(MARKER), by.to_string()).map_err(|e| format!("marker: {e}"))?;
+        // Back from the open build (board 344): this build opens as itself
+        // again, and the next move can go the other way.
+        let pro_marker = s.pro_base.join(crate::carry_from_pro::MARKER);
+        if let Ok(text) = std::fs::read_to_string(&pro_marker) {
+            j.pro_marker = Some(text);
+            write_journal(s, &j)?;
+            std::fs::remove_file(&pro_marker).map_err(|e| format!("pro marker: {e}"))?;
+        }
         step("marker")?;
         j.placed = true;
         write_journal(s, &j)?;
@@ -465,7 +494,7 @@ fn carried_path() -> PathBuf {
 
 /// Where onboarding goes on: past the name and the reading choice when the
 /// open app already has them. Permissions are asked, as for any new app.
-fn resume_step(storage: &Storage) -> &'static str {
+pub(crate) fn resume_step(storage: &Storage) -> &'static str {
     if storage.get_string_setting("user_name", "").trim().is_empty() {
         "about"
     } else if !crate::reading::chosen(storage) {
@@ -478,7 +507,7 @@ fn resume_step(storage: &Storage) -> &'static str {
 /// Run once the moved database is open, before setup reads it.
 pub fn after_restart(storage: &Storage) {
     if crate::own_ai::open_build() {
-        return;
+        return crate::carry_from_pro::after_restart(storage);
     }
     settle_at(storage, &carried_path(), &crate::commands::install_stamp());
 }
@@ -508,17 +537,34 @@ enum AgentStep {
     /// The open "Jelly" is the account's default one; `patch` when the
     /// person changed it, so it reads as they left it.
     Default { old: String, new: String, patch: bool },
+    /// One the account already has by this id: it came from the account
+    /// (board 344) and goes back to it as the person left it, not twice.
+    Keep { id: String },
     Create { old: String },
 }
 
 /// What becomes of each agent not yet carried. Pure, for the tests.
-fn agent_steps(local: &[Agent], local_default: Option<&str>, server_default: Option<&str>, done: &BTreeMap<String, String>) -> Vec<AgentStep> {
+fn agent_steps(local: &[Agent], local_default: Option<&str>, server_default: Option<&str>, server_ids: &HashSet<String>, done: &BTreeMap<String, String>) -> Vec<AgentStep> {
     local
         .iter()
         .filter(|a| !done.contains_key(&a.id))
         .map(|a| match (local_default == Some(a.id.as_str()), server_default) {
             (true, Some(d)) => AgentStep::Default { old: a.id.clone(), new: d.to_string(), patch: !crate::local_agents::is_stock_chief(a) },
+            _ if server_ids.contains(&a.id) => AgentStep::Keep { id: a.id.clone() },
             _ => AgentStep::Create { old: a.id.clone() },
+        })
+        .collect()
+}
+
+/// Each agent's step by id, for board 344's there-and-back test.
+#[cfg(test)]
+pub(crate) fn agent_steps_for_tests(local: &[Agent], local_default: Option<&str>, server_default: Option<&str>, server_ids: &HashSet<String>) -> Vec<(String, &'static str)> {
+    agent_steps(local, local_default, server_default, server_ids, &BTreeMap::new())
+        .into_iter()
+        .map(|s| match s {
+            AgentStep::Default { old, .. } => (old, "default"),
+            AgentStep::Keep { id } => (id, "keep"),
+            AgentStep::Create { old } => (old, "create"),
         })
         .collect()
 }
@@ -604,11 +650,11 @@ async fn carry_agents(app: &AppHandle, path: &Path) -> Result<(), String> {
         return Ok(());
     }
     // The account's agents, its default one marked (agents.rs).
-    crate::agents::agents_list(app.clone()).await?;
+    let server_ids: HashSet<String> = crate::agents::agents_list(app.clone()).await?.into_iter().map(|a| a.id).collect();
     let server_default = crate::agents::default_agent_id();
     let done = read_carried(path).map(|c| c.agents).unwrap_or_default();
     let data_dir = crate::accounts::data_dir();
-    for s in agent_steps(&local, local_default.as_deref(), server_default.as_deref(), &done) {
+    for s in agent_steps(&local, local_default.as_deref(), server_default.as_deref(), &server_ids, &done) {
         let (old, new) = match s {
             AgentStep::Default { old, new, patch } => {
                 if patch {
@@ -616,6 +662,11 @@ async fn carry_agents(app: &AppHandle, path: &Path) -> Result<(), String> {
                     crate::agents::agent_update(new.clone(), Some(a.name.clone()), Some(a.mark.clone()), Some(a.brief.clone()), None, None, None, Some(a.may_memory)).await?;
                 }
                 (old, new)
+            }
+            AgentStep::Keep { id } => {
+                let a = local.iter().find(|a| a.id == id).ok_or("gone")?;
+                crate::agents::agent_update(id.clone(), Some(a.name.clone()), Some(a.mark.clone()), Some(a.brief.clone()), None, None, None, Some(a.may_memory)).await?;
+                (id.clone(), id)
             }
             AgentStep::Create { old } => {
                 let a = local.iter().find(|a| a.id == old).ok_or("gone")?;
@@ -636,7 +687,7 @@ async fn carry_agents(app: &AppHandle, path: &Path) -> Result<(), String> {
 
 /// "41 to-dos, 3 agents and your memory are here. 2 are waiting for your
 /// approval, as they were."
-fn summary_words(todos: usize, agents: usize, waiting: usize) -> String {
+pub(crate) fn summary_words(todos: usize, agents: usize, waiting: usize) -> String {
     let count = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
     let mut parts = Vec::new();
     if todos > 0 {
@@ -715,21 +766,30 @@ pub fn carry_on_start(app: AppHandle, storage: State<Storage>) -> Result<(), Str
 #[derive(Serialize, Debug)]
 pub struct CarryOnSummary {
     pub text: String,
+    /// No AI is set up yet: the button is "Pick your AI" (board 344).
+    pub pick_ai: bool,
 }
 
-/// "You're on Smart Jelly Pro", once, at the end of onboarding.
+/// "You're on Smart Jelly Pro" (or, in the open build, "You're on Smart
+/// Jelly"), once, at the end of onboarding.
 #[tauri::command(async)]
 pub fn carry_on_summary(storage: State<Storage>) -> Option<CarryOnSummary> {
+    if crate::own_ai::open_build() {
+        return crate::carry_from_pro::summary(&storage);
+    }
     let c = read_carried(&carried_path())?;
     if c.shown || c.stage == STAGE_MOVED {
         return None;
     }
     let todos = storage.list_tasks().len();
-    Some(CarryOnSummary { text: summary_words(todos, c.agents_total, crate::loop_owner::waiting_count(&storage)) })
+    Some(CarryOnSummary { text: summary_words(todos, c.agents_total, crate::loop_owner::waiting_count(&storage)), pick_ai: false })
 }
 
 #[tauri::command(async)]
 pub fn carry_on_seen() {
+    if crate::own_ai::open_build() {
+        return crate::carry_from_pro::seen();
+    }
     change_carried(&carried_path(), |c| c.shown = true);
 }
 
@@ -745,17 +805,30 @@ pub fn open_moved_away() -> bool {
     crate::own_ai::open_build() && moved_marker(&crate::app_paths::base_dir()).is_some()
 }
 
-#[tauri::command]
-pub fn moved_away() -> bool {
-    open_moved_away()
+/// Either build whose data moved to the other (Smart Jelly Pro's is board
+/// 344's): it only says so.
+pub fn moved_away_here() -> bool {
+    open_moved_away() || crate::carry_from_pro::pro_moved_away()
 }
 
 #[tauri::command]
+pub fn moved_away() -> bool {
+    moved_away_here()
+}
+
+/// Opens the app the data went to: Smart Jelly Pro from the open build, the
+/// open build from Smart Jelly Pro.
+#[tauri::command]
 pub fn moved_open_pro(app: AppHandle) {
-    let scheme = moved_marker(&crate::app_paths::base_dir())
+    let (marker, fallback) = if crate::own_ai::open_build() {
+        (moved_marker(&crate::app_paths::base_dir()), pro_scheme(None))
+    } else {
+        (crate::carry_from_pro::pro_marker(), crate::carry_from_pro::OPEN_SCHEME.to_string())
+    };
+    let scheme = marker
         .and_then(|m| m.get("scheme").and_then(|s| s.as_str()).map(str::to_string))
         .filter(|s| s.starts_with("smartjelly") && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-        .unwrap_or_else(|| pro_scheme(None));
+        .unwrap_or(fallback);
     if let Err(e) = tauri_plugin_opener::open_url(format!("{scheme}://today"), None::<&str>) {
         println!("[carry-on] could not open the other app: {e}");
     }
@@ -767,9 +840,9 @@ pub fn moved_quit(app: AppHandle) {
     app.exit(0);
 }
 
-/// The open app with its data gone to Smart Jelly Pro: one window that says
-/// so, and nothing that opens, makes or changes a data folder. It no longer
-/// opens at login.
+/// The open app with its data gone to Smart Jelly Pro, or Smart Jelly Pro
+/// with its data gone to the open app: one window that says so, and nothing
+/// that opens, makes or changes a data folder. It no longer opens at login.
 pub fn run_moved_notice(context: tauri::Context<tauri::Wry>) {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -784,23 +857,25 @@ pub fn run_moved_notice(context: tauri::Context<tauri::Wry>) {
         .expect("error while running the moved notice");
 }
 
+/// A vault in memory, for this move's tests and board 344's.
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub(crate) mod fake {
+    use super::Vault;
     use std::collections::HashMap;
+    use std::sync::Mutex;
 
     #[derive(Default)]
-    struct FakeVault {
-        items: Mutex<HashMap<(String, String), Vec<u8>>>,
+    pub(crate) struct FakeVault {
+        pub items: Mutex<HashMap<(String, String), Vec<u8>>>,
         /// A read the person said no to.
-        denied: Option<(String, String)>,
+        pub denied: Option<(String, String)>,
     }
 
     impl FakeVault {
-        fn put(&self, service: &str, account: &str, value: &[u8]) {
+        pub fn put(&self, service: &str, account: &str, value: &[u8]) {
             self.items.lock().unwrap().insert((service.into(), account.into()), value.to_vec());
         }
-        fn all(&self) -> HashMap<(String, String), Vec<u8>> {
+        pub fn all(&self) -> HashMap<(String, String), Vec<u8>> {
             self.items.lock().unwrap().clone()
         }
     }
@@ -823,6 +898,12 @@ mod tests {
             self.items.lock().unwrap().remove(&(service.to_string(), account.to_string()));
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::FakeVault;
+    use super::*;
 
     const OPEN_KEY: [u8; 32] = [7u8; 32];
     const OPEN_SVC: &str = "test.sj.open";
@@ -1098,16 +1179,21 @@ mod tests {
         let st = Storage::open_file_for_tests(&from.join(DB_FILE), &OPEN_KEY);
         let local = crate::local_agents::kept(&st);
         let jelly = local.iter().find(|a| a.id == "old-jelly").unwrap().clone();
-        let steps = agent_steps(&local, Some("old-jelly"), Some("srv-jelly"), &BTreeMap::new());
+        let none = HashSet::new();
+        let steps = agent_steps(&local, Some("old-jelly"), Some("srv-jelly"), &none, &BTreeMap::new());
         assert_eq!(steps, vec![AgentStep::Default { old: "old-jelly".into(), new: "srv-jelly".into(), patch: false }, AgentStep::Create { old: "old-writer".into() }]);
         // A changed Jelly is made to read as they left it.
         let mine = Agent { brief: "Runs my launch.".into(), ..jelly };
-        assert!(matches!(agent_steps(&[mine], Some("old-jelly"), Some("srv-jelly"), &BTreeMap::new())[0], AgentStep::Default { patch: true, .. }));
+        assert!(matches!(agent_steps(&[mine], Some("old-jelly"), Some("srv-jelly"), &none, &BTreeMap::new())[0], AgentStep::Default { patch: true, .. }));
         // No default on the server: Jelly is made like the others.
-        assert!(agent_steps(&local, Some("old-jelly"), None, &BTreeMap::new()).iter().all(|s| matches!(s, AgentStep::Create { .. })));
+        assert!(agent_steps(&local, Some("old-jelly"), None, &none, &BTreeMap::new()).iter().all(|s| matches!(s, AgentStep::Create { .. })));
         // One already carried is not made twice.
         let done = BTreeMap::from([("old-writer".to_string(), "srv-writer".to_string())]);
-        assert_eq!(agent_steps(&local, Some("old-jelly"), Some("srv-jelly"), &done).len(), 1);
+        assert_eq!(agent_steps(&local, Some("old-jelly"), Some("srv-jelly"), &none, &done).len(), 1);
+        // One the account already has (it came from there, board 344) is
+        // kept, never made twice.
+        let theirs = HashSet::from(["old-writer".to_string()]);
+        assert_eq!(agent_steps(&local, Some("old-jelly"), Some("srv-jelly"), &theirs, &BTreeMap::new())[1], AgentStep::Keep { id: "old-writer".into() });
 
         let task = st.list_tasks().into_iter().find(|t| t.description == "Send Sindhu the deck").unwrap();
         remap_agent(&st, &from, "old-writer", "srv-writer").unwrap();

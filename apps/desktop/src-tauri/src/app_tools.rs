@@ -201,6 +201,7 @@ fn connected_apps(storage: &Storage) -> String {
             _ => "not asked for yet",
         }
     ));
+    out.push(format!("- Supermemory: {}.", if crate::supermemory::connected() { "connected" } else { "not connected" }));
     let line = storage.get_string_setting("line_state_seen", "");
     let (state, phone) = line.split_once('|').unwrap_or((line.as_str(), ""));
     out.push(match state {

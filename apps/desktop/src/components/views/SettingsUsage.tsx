@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { api, type CreditUsage } from "../../lib/tauri";
 import { AgentJelly } from "../AgentJelly";
 import { Icon } from "../Icon";
+import { useThinksOwnAi } from "../../lib/accountMode";
+import { OS } from "../../lib/os";
 
 /// Settings › Usage: the credits Jelly and the agents used over a period, each day,
 /// by kind and by agent. Credits only: no providers, models or money.
@@ -67,6 +69,8 @@ export function SettingsUsage() {
   const [tries, setTries] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const tz = -new Date().getTimezoneOffset();
+  // Their own AI thinks: nothing it does is counted here (owner, 2026-12-03).
+  const thinksOwn = useThinksOwnAi();
 
   useEffect(() => {
     let live = true;
@@ -135,7 +139,7 @@ export function SettingsUsage() {
         </section>
       )}
       {usage && <UsageBody usage={usage} />}
-      <p className="perm-foot us-foot">Meeting notes and your chats with Jelly are not counted. Credits left and top ups are in Account &amp; plan.</p>
+      <p className="perm-foot us-foot">{thinksOwn ? `Jelly thinks with your own AI, so its work on this ${OS.computer} is not counted. ` : ""}Meeting notes and your chats with Jelly are not counted. Credits left and top ups are in Account &amp; plan.</p>
     </div>
   );
 }

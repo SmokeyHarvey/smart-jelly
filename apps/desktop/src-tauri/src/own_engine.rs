@@ -1867,7 +1867,8 @@ fn thinking_of(engine: Option<Engine>, own_key: bool, hosted: bool, own_model: O
 }
 
 fn thinking_now() -> Thinking {
-    thinking_of(chosen(), crate::backend::using_own_keys(), crate::backend::is_hosted(), crate::backend::own_model())
+    // Signed in on their own AI, our servers are not what thinks.
+    thinking_of(chosen(), crate::backend::using_own_keys(), crate::backend::relay_thinks(), crate::backend::own_model())
 }
 
 /// What thinks now, for a pill in the top bar. Cheap: nothing is asked
@@ -2631,6 +2632,37 @@ exit 0
         Engine::ALL.into_iter().for_each(|e| set_picked(e, "", ""));
         load_picked(&s);
         assert_eq!((picked(Engine::Claude).0.as_deref(), picked(Engine::Codex).0.as_deref()), (Some("opus"), Some("gpt-6.2-sol")));
+    }
+
+    /// Signed in with their own AI chosen: an answer comes from their app,
+    /// what thinks is named as theirs, and a failure is their app's plain
+    /// words, never an answer from our servers instead.
+    #[test]
+    fn signed_in_their_ai_answers_and_its_failure_is_never_ours_instead() {
+        let _g = crate::backend::test_lock();
+        crate::backend::set_session_token(Some("session-token".into()));
+        crate::own_ai::test_mode(Some(Some(ThinksWith::Claude)));
+        let fake = Fake::new(Engine::Claude, READY);
+        assert_eq!(crate::openai::generate_text("s", "Reply with the single word ready.", "ask").unwrap(), "ready");
+        assert_eq!(fake.got("stdin"), "Reply with the single word ready.", "the question went to their app");
+        let t = thinking_now();
+        assert_eq!((t.kind, t.id), ("account", Some("claude")));
+        fake.set("out", r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Please run /login"}"#);
+        let e = crate::openai::generate_text("s", "p", "ask").unwrap_err().0;
+        assert_eq!(e, "Claude didn't answer. Check that it is signed in, then try again.");
+        drop(fake);
+        // Only this thread's own-AI mode decides from here: the session and
+        // the saved key are global, and other tests change them.
+        // A key chosen but not added: nothing thinks, and it is not ours.
+        crate::own_ai::test_mode(Some(Some(ThinksWith::Key)));
+        assert!(chosen().is_none() && !crate::backend::relay_thinks());
+        assert_eq!(thinking_of(chosen(), false, crate::backend::relay_thinks(), None).kind, "none");
+        // Our servers again: the relay is no longer shut for this choice.
+        crate::own_ai::test_mode(Some(None));
+        assert!(!crate::backend::own_ai_only());
+        assert_eq!(thinking_of(chosen(), false, true, None).kind, "cloud");
+        crate::own_ai::test_mode(None);
+        crate::backend::set_session_token(None);
     }
 
     #[test]

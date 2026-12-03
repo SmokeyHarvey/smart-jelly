@@ -201,6 +201,11 @@ pub fn search_unless(
     }
     let rest = parsed.rest.clone();
     let shape = shape_hint.unwrap_or_else(|| question_shape(&rest, range.is_some()));
+    // The person's own Supermemory, asked at the same time as everything
+    // here; its facts carry no date of
+    // their own, so a question about a period is left to Jelly's memory.
+    let live = if range.is_none() { crate::supermemory::search_live(&rest) } else { None };
+
     // One embedding for every channel. It is a network call, so the keyword
     // half of the event search runs on this Mac while it is on its way, and
     // what Jelly knows (summaries, people, conversations, notes) is read
@@ -305,6 +310,14 @@ pub fn search_unless(
         episodes = scored.into_iter().filter(|(n, _)| *n > 0 || terms.is_empty()).take(EPISODES_MAX).map(|(_, ep)| MemoryHit::Episode(ep)).collect();
     }
 
+    // What the person's Supermemory knew, after Jelly's own notes: waited
+    // for only as long as it may still answer.
+    if let Some(rx) = live {
+        let waited = std::time::Instant::now();
+        notes.extend(rx.recv_timeout(crate::supermemory::LIVE_WAIT).unwrap_or_default().into_iter().map(MemoryHit::Note));
+        println!("[retrieval] Supermemory answered in {} ms", waited.elapsed().as_millis());
+    }
+
     let w = weights(shape);
     let mut by_key: HashMap<String, MemoryHit> = HashMap::new();
     let mut lists: Vec<(f64, Vec<String>)> = Vec::new();
@@ -366,7 +379,7 @@ fn semantic_channels(storage: &Storage, vectors: &VectorStore, v: &[f32], range:
             vectors.search_questions_of(v, &["summary"], SEMANTIC_K),
             vectors.search_questions_of(v, &["person"], SEMANTIC_K),
             vectors.search_questions_of(v, &["conv"], SEMANTIC_K),
-            vectors.search_questions_of(v, &["note", "card", "meeting", "talk", "gcal", "gdoc", "decision", "brief"], SEMANTIC_K),
+            vectors.search_questions_of(v, &["note", "card", "meeting", "talk", "gcal", "gdoc", "smdoc", "decision", "brief"], SEMANTIC_K),
         )
     });
 
@@ -441,7 +454,8 @@ pub fn recall_lines(storage: &Storage, vectors: &VectorStore, query: &str, now_m
     if query.trim().is_empty() {
         return Vec::new();
     }
-    search(storage, vectors, query, now_ms, None, None)
+    // Said during or around a call: never held up by their Supermemory.
+    crate::supermemory::without_live(|| search(storage, vectors, query, now_ms, None, None))
         .hits
         .iter()
         .filter(|h| people || !matches!(h, MemoryHit::Person { .. }))
@@ -480,6 +494,8 @@ pub fn recall_line(hit: &MemoryHit, max_chars: usize) -> String {
                 "talk" => "Earlier conversation with Jelly",
                 "gcal" => "Calendar event",
                 "gdoc" => "Document",
+                "smdoc" => "Document in their Supermemory",
+                "smem" => "From their Supermemory",
                 "brief" => "What is true now about",
                 "decision" => n.title.as_str(),
                 _ => "Note",
@@ -538,6 +554,8 @@ pub fn render_hit(hit: &MemoryHit, event_index: usize, terms: &[String], max_cha
                 "talk" => format!("[Earlier conversation with Jelly] {}, {when}\n{}", n.title, n.body),
                 "gcal" => format!("[Calendar event] {}\n{}", n.title, n.body),
                 "gdoc" => format!("[Document] {}, last edited {when}\n{}", n.title, n.body),
+                "smdoc" => format!("[Document in their Supermemory] {}, updated {when}\n{}", n.title, n.body),
+                "smem" => format!("[From their Supermemory] {}", n.body),
                 // The work's current-state page (work_now.rs): newer than
                 // anything it replaced.
                 "brief" => format!("[What is true now about \"{}\", as of {when}; memories that disagree with it are older]\n{}", n.title, n.body),

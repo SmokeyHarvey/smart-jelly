@@ -9,7 +9,7 @@ import type { GuardState, NavView } from "../../types";
 import { SettingsInstructions } from "./SettingsInstructions";
 import {
   PrivacyPanel, ReadingPanel, MeetingsPanel, MeetingHelperPanel, ShortcutsCard,
-  GoogleAppsCard, CalendlyCard, EditsCard, OtherAiAppsCard, OwnKeysCard, AppleNotesCard,
+  GoogleAppsCard, CalendlyCard, SupermemoryCard, EditsCard, OtherAiAppsCard, AppleNotesCard,
 } from "./SettingsPanels";
 import { JellyIdentity } from "./SettingsIntelligence";
 import { SettingsPlan } from "./SettingsPlan";
@@ -43,7 +43,7 @@ import { useOwnAi } from "../../lib/accountMode";
 /// switch is on its own page.
 export type SettingsSection =
   | "general" | "account" | "voice" | "dream" | "meetings" | "privacy" | "permissions" | "usage" | "shortcuts" | "words" | "writing"
-  | "line" | "phone" | "google" | "calendly" | "edits" | "applenotes" | "otherapps" | "ownkeys"
+  | "line" | "phone" | "google" | "calendly" | "supermemory" | "edits" | "applenotes" | "otherapps" | "ownkeys"
   | "thinks" | "apps" | "agents" | "credits" | "logins" | "import" | "cloud";
 
 /// Names callers used before the regrouping, still accepted. "features"
@@ -96,8 +96,9 @@ const GROUPS: { label: string; items: Section[] }[] = [
       { key: "phone", label: "Your devices", title: "Your devices", blurb: "Everything you do on one device shows on the others: chats, notes, tasks and your agents' work.", icon: "display", index: "your devices phone iphone android tablet pair add a phone qr code home screen mobile app computer mac windows pc add this computer code sync" },
       { key: "google", label: "Google apps", title: "Google apps", blurb: `Gmail, Calendar, Contacts and Drive, read to this ${OS.computer}.`, icon: "plus", feature: "google_apps", index: "google gmail calendar contacts drive connect disconnect" },
       { key: "calendly", label: "Calendly", title: "Calendly", blurb: `Meetings people book with you, read to this ${OS.computer}.`, icon: "history", index: "calendly booking bookings meetings schedule connect disconnect" },
+      { key: "supermemory", label: "Supermemory", title: "Supermemory", blurb: `Your Supermemory, searched when you ask and read to this ${OS.computer}.`, icon: "layers", index: "supermemory memory connect disconnect documents notion search keep a copy save bring import" },
       // Its own page: the one place memory is imported.
-      { key: "import", label: "Import memory", title: "Import memory", blurb: "Add what your AI apps, files and other apps already know about you.", icon: "arrow-down", index: "import memory bring chatgpt claude gemini grok another ai app meeting notes export dictation history agent memory file csv zip paste notes transcripts" },
+      { key: "import", label: "Import memory", title: "Import memory", blurb: "Add what your AI apps, files and other apps already know about you.", icon: "arrow-down", index: "import memory bring chatgpt claude gemini grok another ai app supermemory meeting notes export dictation history agent memory file csv zip paste notes transcripts" },
       { key: "edits", label: "Edits", title: "Edits", blurb: `Your agents cut videos in Instagram's Edits app, on this ${OS.computer}.`, icon: "video", index: "edits instagram video reel clips export captions agent token automation" },
       { key: "applenotes", label: "Apple Notes", title: "Apple Notes", blurb: "Today, written as a journal entry. Your recent notes are read only when you ask.", icon: "notes", feature: "apple_notes", index: "apple notes journal export read recent notes to-dos" },
       { key: "otherapps", label: "What AI apps can see", title: "What AI apps can see", blurb: "How much the agents, AI apps and IDEs you connect can see.", icon: "memory", feature: "mcp", index: "mcp sharing titles standard everything stop other apps" },
@@ -138,7 +139,7 @@ const PAGES: Page[] = [
   { key: "phone", label: "Your devices", title: "Your devices", blurb: "Everything you do on one device shows on the others: chats, notes, tasks and your agents' work.", icon: "display", parts: ["phone"] },
   // A catalogue of
   // apps that connect by their own connector or Jelly's own connection.
-  { key: "apps", label: "Connected apps", title: "Connected apps", blurb: "Connect an app once. Then choose which agents may use it.", icon: "memory", parts: ["apps", "line", "google", "calendly", "applenotes", "otherapps"] },
+  { key: "apps", label: "Connected apps", title: "Connected apps", blurb: "Connect an app once. Then choose which agents may use it.", icon: "memory", parts: ["apps", "line", "google", "calendly", "supermemory", "applenotes", "otherapps"] },
   // Import memory is its own page in every mode, so every link that
   // means it lands on the import rows and nothing else.
   { key: "import", label: "Import memory", title: "Import memory", blurb: "Add what your AI apps, files and other apps already know about you.", icon: "arrow-down", parts: ["import"] },
@@ -150,7 +151,8 @@ const PAGES: Page[] = [
 ];
 
 /// The rows under the catalogue on Connected apps: connections that are not
-/// an app's own connector (Google and Calendly are in the catalogue now).
+/// an app's own connector (Google, Calendly and Supermemory are in the
+/// catalogue now).
 const APP_PARTS: SettingsSection[] = ["line", "applenotes", "otherapps"];
 
 const pageOf = (section: SettingsSection): Page => PAGES.find((p) => p.parts.includes(section)) ?? PAGES[0];
@@ -332,12 +334,13 @@ export function Settings({
                 )}
               </>
             )}
-            {/* With no account: the person's AI accounts and keys, apart. */}
+            {/* The person's AI accounts and keys, apart. Signed in, our
+                servers are the first choice above them (owner, 2026-12-03). */}
             {current.key === "thinks" && ownAi && <SettingsThinks />}
             {current.key === "thinks" && !ownAi && (
               <>
-                <ThinkingSource onAddKeys={() => document.getElementById("set-part-ownkeys")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
-                <div id="set-part-ownkeys" className="settings-body"><OwnKeysCard /></div>
+                <ThinkingSource />
+                <SettingsThinks />
               </>
             )}
             {current.key === "voice" && (
@@ -405,12 +408,13 @@ export function Settings({
             {current.key === "credits" && <SettingsUsage />}
             {current.key === "phone" && <DevicesCard phones={shows("phone")} />}
             {current.key === "logins" && <SettingsLogins />}
-            {current.key === "import" && <ImportMemoryCard />}
+            {current.key === "import" && <ImportMemoryCard onOpenSupermemory={() => onSectionChange("supermemory")} />}
             {app && (
               <>
                 {section === "line" && <LineCard />}
                 {section === "google" && <GoogleAppsCard />}
                 {section === "calendly" && <CalendlyCard />}
+                {section === "supermemory" && <SupermemoryCard />}
                 {section === "edits" && <EditsCard />}
                 {section === "applenotes" && <AppleNotesCard />}
                 {section === "otherapps" && <OtherAiAppsCard />}

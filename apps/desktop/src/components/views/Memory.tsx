@@ -242,7 +242,7 @@ function StreamEdit({ w, onDone }: { w?: Workstream; onDone: () => void }) {
   );
 }
 
-export function Memory({ activeView, onNavigate, onAsk, onOpenSearch }: { activeView: "world" | "mind" | "sessions"; onNavigate: (view: NavView) => void; onAsk: (question: string) => void; onOpenSearch: () => void }) {
+export function Memory({ activeView, onNavigate, onAsk, onOpenSearch, onOpenSupermemory }: { activeView: "world" | "mind" | "sessions"; onNavigate: (view: NavView) => void; onAsk: (question: string) => void; onOpenSearch: () => void; onOpenSupermemory: () => void }) {
   const [mode, setMode] = useState<MemoryView>(() => {
     // "Open Skills" from Settings.
     if (skillsWanted.next && activeView === "world") {
@@ -456,7 +456,7 @@ export function Memory({ activeView, onNavigate, onAsk, onOpenSearch }: { active
         )}
         {action}
         {/* Skills has its own Export all, not a second export. */}
-        {featureOn("screen_memory") && mode !== "skills" && <ImportExport />}
+        {featureOn("screen_memory") && mode !== "skills" && <ImportExport onOpenSupermemory={onOpenSupermemory} />}
       </header>
 
       {mode === "overview" && (

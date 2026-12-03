@@ -158,8 +158,11 @@ const GOOGLE_APPS = new Set(["Gmail", "Google Drive", "Google Calendar", "Google
 /// Google account opens the exact file or email there; what Jelly saw on
 /// screen opens Memory › Episodes.
 function SourcesPanel({ sources, onClose, onOpenMemory }: { sources: AnswerSource[]; onClose: () => void; onOpenMemory: () => void }) {
-  const google = sources.filter((s) => s.url || GOOGLE_APPS.has(s.app));
-  const memory = sources.filter((s) => !(s.url || GOOGLE_APPS.has(s.app)));
+  // Their own Supermemory (2026-11-07): its own group, so an answer from
+  // it is never mistaken for something seen on screen.
+  const supermemory = sources.filter((s) => s.app === "Supermemory");
+  const google = sources.filter((s) => s.app !== "Supermemory" && (s.url || GOOGLE_APPS.has(s.app)));
+  const memory = sources.filter((s) => s.app !== "Supermemory" && !(s.url || GOOGLE_APPS.has(s.app)));
   const when = (s: AnswerSource) =>
     s.ts ? new Date(s.ts).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
   const row = (s: AnswerSource, i: number, google: boolean) => {
@@ -169,13 +172,13 @@ function SourcesPanel({ sources, onClose, onOpenMemory }: { sources: AnswerSourc
         <span className="cg-src-text">
           <span className="cg-src-app">{s.event_id === 0 ? "A file you attached" : google ? s.app : `${s.app} · seen on your screen`}</span>
           <span className="cg-src-title">{s.title ?? s.app}</span>
-          {s.event_id !== 0 && when(s) && <span className="cg-src-meta">{google && s.app === "Google Drive" ? `Edited ${when(s)}` : when(s)}</span>}
+          {s.event_id !== 0 && when(s) && <span className="cg-src-meta">{google && s.app === "Google Drive" ? `Edited ${when(s)}` : s.app === "Supermemory" ? `Updated ${when(s)}` : when(s)}</span>}
         </span>
-        {s.url ? <Icon name="external" size={15} /> : s.event_id !== 0 && <Icon name="chevron-right" size={15} />}
+        {s.url ? <Icon name="external" size={15} /> : s.event_id !== 0 && s.app !== "Supermemory" && <Icon name="chevron-right" size={15} />}
       </>
     );
     if (s.url) return <button key={i} type="button" className="cg-src" title={s.url} onClick={() => void openUrl(s.url!)}>{body}</button>;
-    if (s.event_id === 0) return <div key={i} className="cg-src">{body}</div>;
+    if (s.event_id === 0 || s.app === "Supermemory") return <div key={i} className="cg-src">{body}</div>;
     return <button key={i} type="button" className="cg-src" onClick={onOpenMemory}>{body}</button>;
   };
   return (
@@ -185,6 +188,12 @@ function SourcesPanel({ sources, onClose, onOpenMemory }: { sources: AnswerSourc
         <button type="button" className="wp-icon" aria-label="Close sources" onClick={onClose}><Icon name="xmark" size={14} /></button>
       </div>
       <div className="cg-src-body">
+        {supermemory.length > 0 && (
+          <>
+            <div className="cg-src-group">Your Supermemory</div>
+            {supermemory.map((s, i) => row(s, i, true))}
+          </>
+        )}
         {google.length > 0 && (
           <>
             <div className="cg-src-group">Your Google account</div>

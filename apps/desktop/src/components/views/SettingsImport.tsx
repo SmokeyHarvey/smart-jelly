@@ -1,4 +1,4 @@
-import { isWindows, onOs } from "../../lib/os";
+import { isWindows, onOs, OS } from "../../lib/os";
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../../lib/tauri";
@@ -82,9 +82,15 @@ const FILES: Record<FileKind, { title: string; get: string; how: string; ext: st
   },
 };
 
-export function ImportMemoryCard() {
+export function ImportMemoryCard({ onOpenSupermemory }: { onOpenSupermemory: () => void }) {
   const [open, setOpen] = useState<Kind | null>(null);
   const feature = useFeatures();
+  // Supermemory is connected on its own page (owner, 2026-12-03: "add
+  // supermemory as connection or where you import memory from").
+  const [smOn, setSmOn] = useState(false);
+  useEffect(() => {
+    void api.supermemoryStatus().then((s) => setSmOn(s.connected)).catch(() => {});
+  }, []);
   const [allowed, setAllowed] = useState<Record<AppKind, boolean>>({ notion: false, notes: false });
   const [busy, setBusy] = useState<AppKind | null>(null);
   const [said, setSaid] = useState<Partial<Record<AppKind, string>>>({});
@@ -131,6 +137,15 @@ export function ImportMemoryCard() {
         {row("ai", "Another AI app", "ChatGPT, Gemini, Grok or any other. You copy a prompt, and it writes out what it knows about you.", "Start import")}
         {row("meetings_csv", "Meeting notes export (CSV)", "Your meeting notes and transcripts, from the CSV file your notes app makes.", "Import")}
         {row("dictation_zip", "Dictation history (ZIP)", "What you dictated, from your dictation app's data download.", "Import")}
+        <div className="set-row">
+          <div className="set-row-text">
+            <strong>Supermemory</strong>
+            <p>{`Your Supermemory, searched when you ask and read to this ${OS.computer}.`}</p>
+          </div>
+          <div className="set-row-control">
+            <button type="button" className="set-row-button" onClick={onOpenSupermemory}>{smOn ? "Open" : "Connect"}</button>
+          </div>
+        </div>
         {app("notion", "Notion", "Your recent pages, read for to-dos and kept as memory.", "Connect")}
         {!isWindows && feature("apple_notes") && app("notes", "Apple Notes", "Your recent notes, read for to-dos and kept as memory.", "Allow")}
       </div>

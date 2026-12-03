@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
-import { OPEN_BUILD, PRO_ACCOUNT } from "../../lib/appName";
-import { SettingCard, SettingRow, StatusPill, Toggle } from "./SettingsRows";
+import { useState } from "react";
+import { SettingCard, SettingRow, StatusPill } from "./SettingsRows";
 import { api } from "../../lib/tauri";
-import type { OwnKeys } from "../../types";
 import { OS } from "../../lib/os";
-import { useOwnAi } from "../../lib/accountMode";
+import { thinksOwnAi, useAccountMode } from "../../lib/accountMode";
+import { useAiThinking } from "../../lib/aiAccounts";
 
 /// The plans as onboarding still lists them (PlanStep). Settings › Plan
 /// and usage shows the one credit plan instead (SettingsPlan).
@@ -50,41 +49,45 @@ export const TIERS: Tier[] = [
   },
 ];
 
-/// How Smart Jelly thinks: the relay on the plan,
-/// counted monthly, or the reader's own keys with no limits; the keys stay
-/// saved whichever is chosen. Its own page since 2026-11-17,
-/// with all three ways always shown: local intelligence is named and
-/// marked as not here yet until its engine ships.
-export function ThinkingSource({ onAddKeys }: { onAddKeys: () => void }) {
-  const [keys, setKeys] = useState<OwnKeys | null>(null);
-  // With no account there is no relay to choose: the keys are the way.
-  const ownAi = useOwnAi();
-  useEffect(() => {
-    void api.ownKeysStatus().then(setKeys).catch(() => {});
-  }, []);
-  if (!keys) return null;
-  const saved = !!keys.openai;
-  const relay = !ownAi && (!saved || keys.prefer_relay);
-  const choose = (on: boolean) => void api.setPreferRelay(on).then(setKeys).catch(() => {});
+/// How Jelly thinks, signed in: Smart Jelly Pro's servers on the plan's
+/// credits, or their own AI (an AI plan signed in on this computer, or
+/// their own key), picked in the cards below and spending no credits
+/// (owner, 2026-12-03). Local intelligence is named and marked as not here
+/// yet until its engine ships.
+export function ThinkingSource() {
+  const thinking = useAiThinking();
+  const mode = useAccountMode();
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  if (!thinking || !mode) return null;
+  const servers = thinking.kind === "cloud";
+  const own = !servers && (thinksOwnAi(mode) || thinking.kind === "key");
+  const pickServers = () => {
+    setBusy(true);
+    setSaid(null);
+    void api.useOurServers()
+      .then(() => window.dispatchEvent(new Event("session-changed")))
+      .catch((e) => setSaid(typeof e === "string" ? e : "That didn't save. Try again."))
+      .finally(() => setBusy(false));
+  };
   return (
     <SettingCard title="Choose one">
       <SettingRow
-        label="Smart Jelly's relay"
-        desc={ownAi ? `This needs ${PRO_ACCOUNT}. ${OPEN_BUILD ? "You can switch any time." : "You can add one in Account & plan."}` : "The default. Your plan's allowance, counted monthly; every request passes through our relay and is never stored."}
-        control={ownAi ? <StatusPill tone="neutral">Needs an account</StatusPill> : saved ? <Toggle on={relay} label="Use Smart Jelly's relay" onChange={(v) => choose(v)} /> : <StatusPill tone="good">In use</StatusPill>}
+        label="Smart Jelly Pro's servers"
+        desc="The default. Uses your plan's credits. Every request passes through our servers and is never stored."
+        control={servers ? <StatusPill tone="good">In use</StatusPill> : <button type="button" className="set-row-button" disabled={busy} onClick={pickServers}>{busy ? "Switching…" : "Use this"}</button>}
       />
       <SettingRow
-        label="Your own keys"
-        desc={saved
-          ? `No limits from us; you pay the providers. ${keys.deepgram ? "OpenAI and Deepgram keys saved." : "OpenAI key saved; without a Deepgram key the voice features stay off."}`
-          : "No limits from us; you pay the providers. Add an OpenAI key below, and a Deepgram key for the voice features."}
-        control={saved && ownAi ? <StatusPill tone="good">In use</StatusPill> : saved ? <Toggle on={!relay} label="Use my own keys" onChange={(v) => choose(!v)} /> : <button type="button" className="set-row-button" onClick={onAddKeys}>Add keys</button>}
+        label="Your own AI"
+        desc={`A Claude or ChatGPT plan signed in on this ${OS.computer}, or your own key. Uses no credits. Your phone, other devices and cloud agents still use your plan.`}
+        control={own ? <StatusPill tone={thinking.kind === "none" ? "neutral" : "good"}>{thinking.kind === "none" ? "Add your AI below" : "In use"}</StatusPill> : <StatusPill tone="neutral">Pick one below</StatusPill>}
       />
       <SettingRow
         label="Local intelligence"
-        desc={`Local reasoning by Sting, with an open model on this ${OS.computer}. Less accurate than the relay, and only for some jobs. Not available yet.`}
+        desc={`Runs on an open AI model on this ${OS.computer}. Less accurate than our servers, and only for some jobs. Not available yet.`}
         control={<StatusPill tone="neutral">Coming soon</StatusPill>}
       />
+      {said && <div className="set-note is-error">{said}</div>}
     </SettingCard>
   );
 }

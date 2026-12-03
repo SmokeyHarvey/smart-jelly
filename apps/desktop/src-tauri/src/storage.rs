@@ -37,6 +37,9 @@ mod research;
 #[path = "storage_import.rs"]
 mod import_store;
 pub use import_store::{split_parts, ImportedMeeting};
+#[path = "storage_supermemory.rs"]
+mod supermemory_store;
+pub use supermemory_store::SmDoc;
 #[path = "storage_work_now.rs"]
 mod work_now_store;
 pub use work_now_store::{page_head, WorkDecision};
@@ -1720,6 +1723,8 @@ fn apply_schema(conn: &Connection) {
         );
         // The Google apps connector's own rows (`storage_google.rs`).
         google::create_tables(&conn);
+        // The Supermemory connection's rows (`storage_supermemory.rs`).
+        supermemory_store::create_tables(&conn);
         // What was decided about their work, from the coding apps they
         // connected (`storage_work_now.rs`).
         work_now_store::create_tables(&conn);
@@ -16258,7 +16263,9 @@ impl AnswerSource {
             // A Drive file or a mail read through Google carries its link as
             // its content (`google_sync::drive_source`, `mail_source`); a
             // real capture's id is never below zero.
-            let url = (e.id < 0 && e.source_type == "google" && !e.content.is_empty()).then(|| e.content.clone());
+            // A Supermemory document carries its original's link the same
+            // way (`supermemory::source_event`).
+            let url = (e.id < 0 && matches!(e.source_type.as_str(), "google" | "supermemory") && !e.content.is_empty()).then(|| e.content.clone());
             out.push(AnswerSource { event_id: e.id, app, title, ts: e.ts_utc, url });
             if out.len() == max {
                 break;
@@ -16582,6 +16589,7 @@ impl Storage {
         // The current-state pages before the evidence they are written from.
         Self::pending_brief_index(&conn, &mut out);
         Self::pending_decision_index(&conn, &mut out);
+        Self::pending_supermemory_index(&conn, &mut out, limit);
         out.truncate(limit);
         out
     }
@@ -16595,6 +16603,7 @@ impl Storage {
             "talk" => "sessions",
             "gcal" => "google_calendar_events",
             "gdoc" => "google_drive_files",
+            "smdoc" => "supermemory_doc_parts",
             "decision" => "work_decisions",
             "brief" => "workstreams",
             _ => return,
@@ -16607,6 +16616,9 @@ impl Storage {
     pub fn note_hit(&self, kind: &str, id: &str) -> Option<NoteHit> {
         if matches!(kind, "gcal" | "gdoc") {
             return self.google_note_hit(kind, id);
+        }
+        if kind == "smdoc" {
+            return self.supermemory_note_hit(id);
         }
         if kind == "decision" {
             return self.decision_note_hit(id);

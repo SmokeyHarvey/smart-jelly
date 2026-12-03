@@ -53,6 +53,10 @@ does not have to use it.
 ## How to agree
 
 When you open your first pull request, a bot asks you to agree to this
-document. Reply as it explains. If you would rather sign by email, write to
+document. Agree by posting this comment on the pull request:
+
+    I have read the CLA Document and I hereby sign the CLA
+
+You only do this once. If you would rather sign by email, write to
 nishant@smartjelly.ai with your name, your GitHub user name and, if you sign
 for an organisation, its name.

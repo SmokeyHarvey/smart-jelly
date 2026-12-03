@@ -72,7 +72,8 @@ pub fn path(storage: &crate::storage::Storage) -> Path {
         Some("jev") => Path::Jev,
         // Typed judgements exist only on the server: with no session the
         // written plan decides, without a doomed attempt first.
-        _ if !crate::backend::is_hosted() => Path::Plan,
+        // Their own AI chosen: the server's judgements are not used.
+        _ if !crate::backend::relay_thinks() => Path::Plan,
         _ if crate::features::enabled(storage, "ask_decide") => Path::Jev,
         _ => Path::Plan,
     }

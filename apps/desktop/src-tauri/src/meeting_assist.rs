@@ -1288,7 +1288,7 @@ pub(crate) fn search_query_of(input: &str) -> Option<String> {
 /// says to use OpenAI instead: switched off, out of credits, the day's cap,
 /// down or slow. Never on the reader's own keys.
 fn context_results(purpose: &str, query: &str) -> Result<Vec<(String, String, String)>, String> {
-    if crate::backend::using_own_keys() {
+    if crate::backend::using_own_keys() || crate::backend::own_ai_only() {
         return Err("own keys".into());
     }
     let token = crate::backend::session_token().ok_or("not signed in")?;

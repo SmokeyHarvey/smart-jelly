@@ -241,7 +241,9 @@ export function AccountMenu({
             <button className="acct-item is-ready" role="menuitem" onClick={() => void api.restartToUpdate().catch(() => {})}>
               <Icon name="check-circle" size={16} /> Restart to update to {update.ready}
             </button>
-          ) : (
+          ) : update?.enabled === false ? null : (
+            // An open build with no update feed of its own cannot update:
+            // no control that does nothing (owner, 2026-12-03).
             <button
               className="acct-item"
               role="menuitem"

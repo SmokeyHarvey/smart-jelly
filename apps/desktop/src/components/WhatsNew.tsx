@@ -9,8 +9,41 @@ import { onOs } from "../lib/os";
 /// straight, no feature names to learn, never a wordy list.
 /// Never shown to a new install: onboarding marks it seen,
 /// and with no earlier version on record it is marked seen, not shown.
-const VERSION = "0.2.12";
+///
+/// What is kept is the running app's version when it was last opened. The
+/// cards below came with NOTES_VERSION: they show once, to someone whose
+/// last version was older than that and who now runs it or later. A fixed
+/// version that had to equal the running one never showed once the app
+/// moved past it.
+const NOTES_VERSION = "0.2.12";
 const SEEN_KEY = "whats_new_seen";
+
+/// "1.0.0" against "0.2.12", part by part; anything that is not a number
+/// counts as 0.
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(/[.+-]/).map((x) => parseInt(x, 10) || 0);
+  const pb = b.split(/[.+-]/).map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/// Whether the notes are due: an update (a version on record that is not
+/// this one) that crossed the version the notes came with.
+export function whatsNewDue(seen: string | null, running: string, notes: string = NOTES_VERSION): boolean {
+  if (seen === null || seen === running) return false;
+  return compareVersions(seen, notes) < 0 && compareVersions(running, notes) >= 0;
+}
+
+function rememberVersion(version: string) {
+  try {
+    localStorage.setItem(SEEN_KEY, version);
+  } catch {
+    /* shown again next time at worst */
+  }
+}
 
 const Keys = ({ keys }: { keys: string[] }) => <>{keys.map((k) => <kbd key={k} className="wn-key">{k}</kbd>)}</>;
 
@@ -54,12 +87,9 @@ const CARDS: { pic: string; title: string; sub: ReactNode }[] = [
   { pic: "write", title: "Ask Jelly to write a reply for you.", sub: "Then say send it." },
 ];
 
+/// After onboarding: the running version is on record, so nothing shows.
 export function markWhatsNewSeen() {
-  try {
-    localStorage.setItem(SEEN_KEY, VERSION);
-  } catch {
-    /* shown again next time at worst */
-  }
+  void api.updateStatus().then((u) => { if (u.current) rememberVersion(u.current); }).catch(() => {});
 }
 
 export function WhatsNew() {
@@ -72,19 +102,15 @@ export function WhatsNew() {
     } catch {
       return;
     }
-    if (seen === VERSION) return;
-    // No earlier version on record: they are new here, however they came
-    // (a setup cut short, a fresh install on an old account). Only someone
-    // who has a version behind them gets this.
-    if (seen === null) {
-      markWhatsNewSeen();
-      return;
-    }
     void api.updateStatus().then((u) => {
-      if (u.current !== VERSION) return;
-      // Seen once it shows, so a crash or quit never brings it back.
-      markWhatsNewSeen();
-      setOpen(true);
+      if (!u.current) return;
+      // No earlier version on record: they are new here, however they came
+      // (a setup cut short, a fresh install on an old account). Only
+      // someone who has a version behind them gets this.
+      const due = whatsNewDue(seen, u.current);
+      // Recorded before it shows, so a crash or quit never brings it back.
+      if (seen !== u.current) rememberVersion(u.current);
+      if (due) setOpen(true);
     }).catch(() => {});
   }, []);
   const last = at === CARDS.length - 1;
@@ -105,7 +131,7 @@ export function WhatsNew() {
     <div className="cg-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
       <div className="wn-sheet" role="dialog" aria-modal="true" aria-labelledby="wn-title">
         <div className="wn-hero">
-          <span className="wn-kicker">New in {VERSION}</span>
+          <span className="wn-kicker">New in {NOTES_VERSION}</span>
           <button type="button" className="wn-close" aria-label="Close" onClick={() => setOpen(false)}>×</button>
           <div className="wn-picture" key={at}>{PICTURE[card.pic]}</div>
         </div>

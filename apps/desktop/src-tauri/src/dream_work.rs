@@ -326,6 +326,10 @@ pub fn ref_item(storage: &Storage, reference: &str, from: &str, at: i64) -> Opti
             let n = storage.note_hit("note", id)?;
             item("note", if n.title.trim().is_empty() { format!("Your note, {}", date(n.at)) } else { format!("{}, {}", n.title, date(n.at)) })
         }
+        "smdoc" => {
+            let n = storage.note_hit("smdoc", id)?;
+            item("file", format!("{}, {}", n.title, date(n.at)))
+        }
         "event" => {
             let e = storage.get_events_by_ids(&[id.parse().ok()?]).into_iter().next()?;
             let k = match crate::storage::app_group(&e.app_name) {

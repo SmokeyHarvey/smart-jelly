@@ -703,7 +703,8 @@ fn run_job(app: &AppHandle, job: &Job) -> Result<(), String> {
 /// Teaches the world model from one piece of text: the entities in it
 /// (people, projects, organisations) with their status and relation to the
 /// reader, what is no longer true, and remembered dates. Shared by a
-/// conversation's digest and text the reader imported. Returns how many
+/// conversation's digest, text the reader imported and a document read
+/// from the reader's own Supermemory (2026-11-07). Returns how many
 /// entities were revised.
 pub fn digest_into_world(
     storage: &Storage,
@@ -1088,6 +1089,15 @@ mod tests {
                 // addresses, reached from this Mac with the reader's own
                 // consent; the Worker only passes the browser back.
                 if file == "calendly.rs" && ["https://auth.calendly.com/oauth/", "https://api.calendly.com\"", "https://api.calendly.com/scheduled_events/E1", "https://meet.google.com/abc-defg-hij"].iter().any(|h| code.contains(h)) {
+                    continue;
+                }
+                // Supermemory (supermemory.rs, 2026-11-07): the person's own
+                // Supermemory, reached from this computer with their consent
+                // on Supermemory's own page; only its sign-in, API and MCP
+                // hosts. Allowed again by the owner, 2026-12-03.
+                if file == "supermemory.rs"
+                    && ["\"https://api.supermemory.ai/api/auth/oauth2\"", "\"https://api.supermemory.ai\"", "\"https://mcp.supermemory.ai/mcp\"", "\"https://www.notion.so/x\""].iter().any(|h| code.contains(h))
+                {
                     continue;
                 }
                 // The phone app's address as the server names it (phone.rs):

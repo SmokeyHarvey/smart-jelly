@@ -1,10 +1,10 @@
 import { onOs, OS } from "../../lib/os";
 import { APP_NAME } from "../../lib/appName";
 import { useEffect, useState } from "react";
-import { api, type CalendlyStatus, type EditsStatus, type EditsStyle, type SourceSuggestions } from "../../lib/tauri";
+import { api, type CalendlyStatus, type EditsStatus, type EditsStyle, type SourceSuggestions, type SupermemoryStatus } from "../../lib/tauri";
 import { emit, listen } from "@tauri-apps/api/event";
 import { useFeatures } from "../../lib/features";
-import { useOwnAi } from "../../lib/accountMode";
+import { useOwnAi, useThinksOwnAi } from "../../lib/accountMode";
 import { useAiThinking } from "../../lib/aiAccounts";
 import type { EgressRow, GoogleAppKey, GoogleStatus, GuardState, HelperMode, McpClients, McpStatus, MeetingAudioState, MicrophoneStatus, NavView, OwnKeys, ReadingChoice } from "../../types";
 import { ReadingChooser, saveReadingChoice } from "../ReadingChooser";
@@ -883,6 +883,132 @@ export function CalendlyCard() {
   );
 }
 
+/// Supermemory: their own Supermemory,
+/// connected like Calendly. Search and documents are always on once
+/// connected; "Keep a copy" is the one switch, off until they turn it on,
+/// and greyed when they gave Jelly read only on Supermemory's page.
+export function SupermemoryCard() {
+  const [s, setS] = useState<SupermemoryStatus | null>(null);
+  const [busy, setBusy] = useState<"connect" | "sync" | "disconnect" | "copy" | null>(null);
+  const [said, setSaid] = useState<{ text: string; error?: boolean } | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const refresh = () => void api.supermemoryStatus().then(setS).catch(() => {});
+  useEffect(() => {
+    refresh();
+    const un = listen("supermemory-synced", refresh);
+    return () => void un.then((f) => f());
+  }, []);
+  if (!s) return null;
+  const ago = (ms: number | null) => {
+    if (!ms) return "";
+    const m = Math.round((Date.now() - ms) / 60000);
+    return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+  };
+  const writes = s.permission === "write";
+  const connect = () => {
+    setBusy("connect");
+    setSaid(null);
+    void api
+      .connectSupermemory()
+      .then((who) => setSaid({ text: `Connected${who ? ` as ${who}` : ""}. Reading your Supermemory now.` }))
+      .catch((e) => setSaid({ text: String(e), error: true }))
+      .finally(() => { setBusy(null); refresh(); });
+  };
+  const sync = () => {
+    setBusy("sync");
+    setSaid(null);
+    void api.syncSupermemoryNow().catch((e) => setSaid({ text: String(e), error: true })).finally(() => { setBusy(null); refresh(); });
+  };
+  const disconnect = () => {
+    setBusy("disconnect");
+    setLeaving(false);
+    void api
+      .disconnectSupermemory()
+      .then(() => setSaid({ text: "Disconnected. Documents already in your memory stay." }))
+      .catch((e) => setSaid({ text: String(e), error: true }))
+      .finally(() => { setBusy(null); refresh(); });
+  };
+  const setCopy = (on: boolean) => {
+    setBusy("copy");
+    setSaid(null);
+    setS({ ...s, copy_on: on });
+    void api.setSupermemoryCopy(on).catch((e) => setSaid({ text: String(e), error: true })).finally(() => { setBusy(null); refresh(); });
+  };
+  const access = `${writes ? "Read and save" : "Read only"} · ${s.all_memories ? "All memories" : "Some memories"}`;
+  return (
+    <>
+      <SettingCard title="Supermemory">
+        {!s.connected && (
+          <p className="mcp-intro">
+            If you keep your memory in Supermemory, connect it here. Jelly searches it when you ask, and reads what your Supermemory holds onto
+            this {OS.computer}, including the Notion pages or mail its own connections bring in. You do not need Supermemory to use Jelly.
+          </p>
+        )}
+        {s.trouble && <div className="set-note is-error">{s.trouble}</div>}
+        {!s.connected && (
+          <SettingRow
+            label="Connect your Supermemory"
+            desc="Supermemory opens in your browser. You choose the workspace, and whether Jelly may only read or also save there. Any Supermemory plan works."
+            control={
+              <button type="button" className="set-row-button is-primary" disabled={busy === "connect"} onClick={connect}>
+                {busy === "connect" ? "Waiting for your browser…" : "Connect Supermemory"}
+              </button>
+            }
+          />
+        )}
+        {s.connected && (
+          <>
+            <SettingRow
+              label={s.email || "Supermemory"}
+              desc={s.syncing || busy === "sync" ? `${access}. Reading your Supermemory…` : s.last_sync ? `${access}. Last read ${ago(s.last_sync)}. Every 15 minutes.` : `${access}. Waiting for the first read.`}
+              control={
+                <span className="mcp-app-actions">
+                  <button type="button" className="set-row-action" disabled={!!busy || s.syncing} onClick={sync}>Sync now</button>
+                  <button type="button" className="set-row-action" disabled={!!busy} onClick={() => setLeaving((v) => !v)}>Disconnect</button>
+                </span>
+              }
+            />
+            {leaving && (
+              <div className="set-note gapps-leave">
+                <span>Stop using your Supermemory? Documents already in your memory stay, and nothing is deleted from Supermemory.</span>
+                <span className="mcp-app-actions">
+                  <RowButton onClick={disconnect}>Disconnect</RowButton>
+                </span>
+              </div>
+            )}
+            <SettingRow label="Search when you ask" desc="Ask Jelly and Talk look in your Supermemory too, and show it as a source." control={<StatusPill tone="good">On</StatusPill>} />
+            <SettingRow
+              label="Your documents"
+              desc={`${s.documents} document${s.documents === 1 ? "" : "s"} read to this ${OS.computer} so far, including what your Supermemory brings in from Notion or mail.`}
+              control={<StatusPill tone="good">On</StatusPill>}
+            />
+          </>
+        )}
+        {said && <div className={`set-note${said.error ? " is-error" : ""}`}>{said.text}</div>}
+      </SettingCard>
+      {s.connected && (
+        <SettingCard title="Keep a copy">
+          <SettingRow
+            label="Keep a copy in your Supermemory"
+            desc={
+              writes ? (
+                <>
+                  The people, notes, meeting notes and tasks Jelly learns are saved to your Supermemory, so your other AI tools know them too. The raw
+                  text Jelly reads on screen is not copied, and what you forget in Jelly is removed there too.
+                  {s.copy_on && s.copy_last ? <span className="set-row-sub">{`Last saved ${ago(s.copy_last)} · ${s.copy_items} item${s.copy_items === 1 ? "" : "s"}`}</span> : null}
+                </>
+              ) : (
+                "You connected with Read only, so Jelly cannot save there. To turn this on, disconnect and connect again with Read and write."
+              )
+            }
+            control={<Toggle on={writes && s.copy_on} disabled={!writes || busy === "copy"} onChange={setCopy} label="Keep a copy in your Supermemory" />}
+          />
+        </SettingCard>
+      )}
+    </>
+  );
+}
+
 /// Edits: agents edit videos in
 /// Instagram's Edits app on this Mac. Two steps to connect: switch on
 /// Edits' own automation server, paste its token. Connected: whether
@@ -1241,9 +1367,11 @@ export function OwnKeysCard() {
   const [model, setModel] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // With no account there is no relay behind a missing key, and the key
-  // is in use only while it is what thinks.
-  const ownAi = useOwnAi();
+  // With no account, or signed in on their own AI, there is no relay
+  // behind a missing key. The key is in use only while it is what thinks.
+  const noAccount = useOwnAi();
+  const thinksOwn = useThinksOwnAi();
+  const ownAi = noAccount || thinksOwn;
   const thinking = useAiThinking();
   const refresh = () => {
     void api.ownKeysStatus().then((k) => { setKeys(k); setModel(k.model); }).catch(() => {});
@@ -1265,7 +1393,7 @@ export function OwnKeysCard() {
     }
   };
   const when = (t: number | null) => (t ? `verified ${new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : "");
-  const inUse = ownAi ? thinking?.kind === "key" : !!keys.openai;
+  const inUse = thinking?.kind === "key";
   return (
     <SettingCard title={ownAi ? "Your keys" : "Your own keys"}>
       <div className="egr-head">

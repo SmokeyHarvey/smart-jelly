@@ -250,6 +250,10 @@ fn read_memory(storage: &Storage, reference: &str) -> String {
                 READ_MAX_CHARS,
             )
         }
+        "smdoc" => {
+            let Some(n) = storage.note_hit("smdoc", id) else { return missing() };
+            clip(&format!("Document in their Supermemory: {}\nUpdated {}\n\n{}", n.title, crate::episodes::clock_date(n.at), n.body), READ_MAX_CHARS)
+        }
         "conv" => {
             let Some((app, title, digest)) = storage.conversation_digest_dated(id, 80) else { return missing() };
             clip(&format!("Conversation in {app} -- {title} (the latest messages)\n\n{digest}"), READ_MAX_CHARS)

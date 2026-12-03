@@ -1,7 +1,7 @@
 import { githubEntry } from "../../lib/githubEntry";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, agentsStore, type CalendlyStatus } from "../../lib/tauri";
+import { api, agentsStore, type CalendlyStatus, type SupermemoryStatus } from "../../lib/tauri";
 import type { Agent, Connector, GoogleAppKey, GoogleStatus } from "../../types";
 import { Icon } from "../Icon";
 import { Toggle } from "./SettingsRows";
@@ -10,14 +10,14 @@ import { connectorIconSrc } from "../ConnectorsTab";
 
 /// Settings › Connected apps as a catalogue: apps that connect by MCP or
 /// an API, not the sites an agent's browser is signed in to.
-/// Jelly's own connections (Google, Calendly) open their setup;
+/// Jelly's own connections (Google, Calendly, Supermemory) open their setup;
 /// every other app is that service's own connector (connectors.rs HOSTED),
 /// and Manage chooses which agents may use it.
 
 type Cat = "all" | "mail" | "docs" | "work" | "code" | "sales" | "design";
 const CATS: [Cat, string][] = [["all", "All"], ["mail", "Mail and calendar"], ["docs", "Docs and notes"], ["work", "Work and projects"], ["code", "Code"], ["sales", "Sales and support"], ["design", "Design"]];
 
-type Own = "google" | "calendly";
+type Own = "google" | "calendly" | "supermemory";
 interface Entry {
   id: string;
   name: string;
@@ -46,6 +46,7 @@ const APPS: Entry[] = [
   { id: "contacts", name: "Google Contacts", cat: "mail", line: "The people you know", icon: `${B}contacts.png`, own: "google", google: "contacts" },
   { id: "drive", name: "Google Drive", cat: "docs", line: "Your files and documents", icon: `${B}drive.png`, own: "google", google: "drive" },
   { id: "calendly", name: "Calendly", cat: "mail", line: "Meetings people book with you", icon: "/brand/calendly.png", full: true, own: "calendly" },
+  { id: "supermemory", name: "Supermemory", cat: "docs", line: "Searched when you ask", icon: "/brand/supermemory.png", full: true, own: "supermemory" },
   { id: "atlassian", name: "Atlassian", cat: "work", line: "Jira and Confluence", icon: `${B}atlassian.png` },
   { id: "asana", name: "Asana", cat: "work", line: "Tasks · uses a key", icon: `${B}asana.png`, key: true },
   { id: "sentry", name: "Sentry", cat: "code", line: "Errors in your apps", icon: `${B}sentry.png`, full: true },
@@ -67,10 +68,11 @@ const STARTED_AGAIN = "The sign-in started again in your browser.";
 interface Known {
   google: GoogleStatus | null;
   calendly: CalendlyStatus | null;
+  supermemory: SupermemoryStatus | null;
   connectors: Connector[] | null;
 }
 /// What the page showed last, so it opens at once next time, then updates.
-let last: Known = { google: null, calendly: null, connectors: null };
+let last: Known = { google: null, calendly: null, supermemory: null, connectors: null };
 
 function useKnown(): [Known, (c: Connector[]) => void] {
   const [k, setK] = useState<Known>(last);
@@ -81,6 +83,7 @@ function useKnown(): [Known, (c: Connector[]) => void] {
     google();
     conns();
     void api.calendlyStatus().then((c) => put({ calendly: c })).catch(() => {});
+    void api.supermemoryStatus().then((s) => put({ supermemory: s })).catch(() => {});
     const a = listen("google-synced", google);
     const b = listen("connectors-changed", conns);
     return () => { void a.then((f) => f()); void b.then((f) => f()); };
@@ -150,6 +153,7 @@ export function AppsCatalogue({ connectedOnly, onConnectedOnly, onCount, onOpenS
   const isOn = (e: Entry): boolean => {
     if (e.own === "google") return Boolean(k.google?.connected && e.google && k.google.apps[e.google]?.granted);
     if (e.own === "calendly") return Boolean(k.calendly?.connected);
+    if (e.own === "supermemory") return Boolean(k.supermemory?.connected);
     const c = connectorOf(e, k.connectors);
     return Boolean(c?.connected && !c.off);
   };

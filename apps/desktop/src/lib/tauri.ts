@@ -148,11 +148,18 @@ export interface UpdateState {
   notes: string | null;
   /// The version running now.
   current?: string;
-  /// idle | checking | downloading | ready | current | failed
+  /// idle | checking | available | downloading | ready | current | failed
   phase?: string;
   /// The version being downloaded, while downloading.
   downloading?: string | null;
   checked_at?: number | null;
+  /// False only in an open build with no update feed of its own: nothing
+  /// can update it, so "Check for updates" is hidden.
+  enabled?: boolean;
+  /// A newer version found but not downloaded: "Update automatically" is off.
+  available?: string | null;
+  /// "Update automatically".
+  auto?: boolean;
 }
 
 export interface CalendlyStatus {
@@ -176,6 +183,21 @@ export interface FirstChatState {
   agents: string[];
   hidden: boolean;
   said: string[] | null;
+}
+
+export interface SupermemoryStatus {
+  connected: boolean;
+  email: string;
+  /// "write" or "read", as chosen on Supermemory's own page.
+  permission: string;
+  all_memories: boolean;
+  syncing: boolean;
+  last_sync: number | null;
+  trouble: string | null;
+  documents: number;
+  copy_on: boolean;
+  copy_items: number;
+  copy_last: number | null;
 }
 
 export interface EditsStatus {
@@ -690,8 +712,8 @@ export const api = {
   getOnboardingStep: () => invoke<string>("get_onboarding_step"),
   setOnboardingStep: (step: string) => invoke<void>("set_onboarding_step", { step }),
   resetFirstRun: () => invoke<void>("reset_first_run"),
-  getIntelligenceTrack: () => invoke<"cloud" | "local">("get_intelligence_track"),
-  setIntelligenceTrack: (track: "cloud" | "local") => invoke<"cloud" | "local">("set_intelligence_track", { track }),
+  getIntelligenceTrack: () => invoke<"cloud" | "local" | "own_ai">("get_intelligence_track"),
+  setIntelligenceTrack: (track: "cloud" | "local" | "own_ai") => invoke<"cloud" | "local" | "own_ai">("set_intelligence_track", { track }),
   getLocalIntelligenceInterest: () => invoke<boolean>("get_local_intelligence_interest"),
   setLocalIntelligenceInterest: (on: boolean) => invoke<boolean>("set_local_intelligence_interest", { on }),
 
@@ -744,6 +766,12 @@ export const api = {
   firstChatState: () => invoke<FirstChatState>("first_chat_state"),
   firstChatHide: () => invoke<void>("first_chat_hide"),
   firstChatSaid: (keys: string[]) => invoke<void>("first_chat_said", { keys }),
+  // Supermemory (supermemory.rs, 2026-11-07): their own account, connected like Calendly.
+  supermemoryStatus: () => invoke<SupermemoryStatus>("supermemory_status"),
+  connectSupermemory: () => invoke<string>("connect_supermemory"),
+  syncSupermemoryNow: () => invoke<number>("sync_supermemory_now"),
+  setSupermemoryCopy: (on: boolean) => invoke<void>("set_supermemory_copy", { on }),
+  disconnectSupermemory: () => invoke<void>("disconnect_supermemory"),
   // Edits (edits.rs, 2026-11-09): agents edit videos in Instagram's Edits on this Mac.
   editsStatus: () => invoke<EditsStatus>("edits_status"),
   connectEdits: (token: string) => invoke<{ screen: string }>("connect_edits", { token }),
@@ -792,9 +820,16 @@ export const api = {
   carryOnCheck: () => invoke<CarryOnCheck>("carry_on_check"),
   // Restarts the app when it worked; rejects with words to show.
   carryOnStart: () => invoke<void>("carry_on_start"),
-  carryOnSummary: () => invoke<{ text: string } | null>("carry_on_summary"),
+  // `pick_ai`: no AI is set up yet, so the button is "Pick your AI" (board 344).
+  carryOnSummary: () => invoke<{ text: string; pick_ai: boolean } | null>("carry_on_summary"),
   carryOnSeen: () => invoke<void>("carry_on_seen"),
-  // The open app whose data moved: it only says so.
+  // The open build's first launch with Smart Jelly Pro's data here
+  // (carry_from_pro.rs, board 344). Start restarts the app when it worked
+  // and rejects with words to show; Fresh restarts into a new start.
+  proCarryCheck: () => invoke<{ mac: boolean } | null>("pro_carry_check"),
+  proCarryStart: () => invoke<void>("pro_carry_start"),
+  proCarryFresh: () => invoke<void>("pro_carry_fresh"),
+  // A build whose data moved to the other: it only says so.
   movedAway: () => invoke<boolean>("moved_away"),
   movedOpenPro: () => invoke<void>("moved_open_pro"),
   movedQuit: () => invoke<void>("moved_quit"),
@@ -804,6 +839,10 @@ export const api = {
   // "Use the AI you already have instead". The app may restart into the
   // mode's own data folder, and then this never answers.
   turnOnOwnAi: () => invoke<AccountMode>("use_own_ai"),
+  // Back from Connect your AI: the choice is undone, so sign-in works.
+  leaveOwnAi: () => invoke<AccountMode>("leave_own_ai"),
+  // Signed in: "Smart Jelly Pro's servers" think again, not their own AI.
+  useOurServers: () => invoke<AccountMode>("use_our_servers"),
   // The AI plans on this computer, each as its own app reports it.
   // `fresh` asks each app again ("Check again").
   aiAccounts: (fresh = false) => invoke<AiAccount[]>("ai_accounts", { fresh }),
@@ -853,6 +892,9 @@ export const api = {
   restartToUpdate: () => invoke<void>("restart_to_update"),
   /// Check for an update now; `ifStale` skips it when one ran minutes ago.
   checkForUpdates: (ifStale = false) => invoke<UpdateState>("check_for_updates", { ifStale }),
+  /// "Update now": download the update a check found while automatic updates are off.
+  installUpdate: () => invoke<UpdateState>("install_update"),
+  setUpdateAuto: (on: boolean) => invoke<UpdateState>("set_update_auto", { on }),
   getJellyVoice: () => invoke<string>("get_jelly_voice"),
   setJellyVoice: (voice: string) => invoke<string>("set_jelly_voice", { voice }),
   // `[id, label]` per voice Jelly can speak with.

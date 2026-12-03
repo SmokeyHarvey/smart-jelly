@@ -69,10 +69,10 @@ export function WhoDoesIt({ taskId, owner }: { taskId: string; owner: string | n
 
   const q = query.trim().toLowerCase();
   const match = (name: string) => !q || name.toLowerCase().includes(q);
-  // With no account, the AI app Jelly thinks with does the to-do on this
-  // computer (local_runner.rs): it needs no connecting first.
+  // The AI app Jelly thinks with does the to-do on this computer
+  // (local_runner.rs), signed in or not: it needs no connecting first.
   const mode = useAccountMode();
-  const ownApp = mode?.mode === "own_ai" && !mode.signed_in_as ? (mode.thinks_with === "claude" ? "claude_code" : mode.thinks_with === "chatgpt" ? "codex" : null) : null;
+  const ownApp = mode?.thinks_with === "claude" ? "claude_code" : mode?.thinks_with === "chatgpt" ? "codex" : null;
   // Listed when it is connected or on this computer; one that is neither
   // has nothing to pick.
   const pickable = (a: AgentApp) => a.state === "ready" || a.state === "added" || (a.id === ownApp && a.installed);

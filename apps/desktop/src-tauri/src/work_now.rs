@@ -15,7 +15,7 @@
 //! - `block_for`: writing starts from the page (`task_help::write_piece`).
 //! - `said_about`: the dated evidence a brief is written from, beyond what
 //!   was on screen: notes, chats and Talk, decisions from coding apps,
-//!   meetings.
+//!   Supermemory documents, meetings.
 
 use std::collections::HashMap;
 
@@ -38,7 +38,7 @@ const SAID_DAYS: i64 = 120;
 const SAID_MAX: usize = 12;
 const SAID_ITEM_CHARS: usize = 600;
 /// The memory kinds that say what they thought, wrote and decided.
-const SAID_KINDS: &[&str] = &["note", "talk", "decision", "meeting"];
+const SAID_KINDS: &[&str] = &["note", "talk", "decision", "smdoc", "meeting"];
 /// A page a question is about must be at least this near it by meaning.
 const PAGE_MAX_DISTANCE: f32 = 0.85;
 
@@ -269,6 +269,7 @@ fn source_of(kind: &str, title: &str) -> (String, bool) {
         "note" => ("a note in their Notepad".into(), true),
         "talk" => ("their conversation with Jelly".into(), true),
         "decision" => (title.to_string(), true),
+        "smdoc" => ("a document in their Supermemory".into(), false),
         "meeting" => ("a meeting".into(), false),
         _ => (kind.to_string(), false),
     }

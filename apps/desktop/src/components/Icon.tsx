@@ -207,7 +207,7 @@ const PATHS: Record<Name, ReactElement> = {
       <path d="M8.5 8v4l3.5-2z" />
     </>
   ),
-  // Two stacked layers.
+  // Supermemory in Settings: two stacked layers.
   layers: (
     <>
       <path d="M10 3l7 3.8-7 3.8-7-3.8z" />

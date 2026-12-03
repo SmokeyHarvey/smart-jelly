@@ -5,6 +5,8 @@ import { api, type CreditBucket, type CreditStatus, type PlanPrices, type PlanSt
 import { FREE_CREDITS, isFreeCredits, onPlan, planNow, planSettled, refreshPlan, renewDay } from "../../lib/plan";
 import { onPrices, pricesNow } from "../../lib/prices";
 import { PlanPicker, paidPlans, type Cycle, type PaidPlan, type PlanButton } from "./PlanPicker";
+import { useThinksOwnAi } from "../../lib/accountMode";
+import { OS } from "../../lib/os";
 
 /// Settings › Plan and usage: the person's
 /// plan, the three plans to pick or switch between, one
@@ -52,6 +54,8 @@ export function SettingsPlan() {
   // wait ends when Stripe's answer changes it.
   const [waiting, setWaiting] = useState<{ from: string | null } | null>(null);
   const cycleSet = useRef(planNow()?.billing?.cycle != null);
+  // Their own AI thinks: its work spends no credits (owner, 2026-12-03).
+  const thinksOwn = useThinksOwnAi();
 
   useEffect(() => {
     const off = onPlan((p) => {
@@ -219,6 +223,7 @@ export function SettingsPlan() {
       {!credits && trouble && <p className="use-note is-error" role="alert">{trouble}</p>}
       <SettingCard>
         <SettingRow label="Meeting notes" desc="Every call, written up. Not counted." control={<span className="use-unlimited">Unlimited</span>} />
+        {thinksOwn && <SettingRow label="Your own AI" desc={`Jelly thinks with your own AI, so its answers, to-dos and work on this ${OS.computer} are not counted. Credits pay for what runs on our servers.`} control={<span className="use-unlimited">No credits</span>} />}
       </SettingCard>
     </>
   );

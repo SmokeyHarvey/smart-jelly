@@ -3,7 +3,7 @@ import { Icon } from "./Icon";
 import { api } from "../lib/tauri";
 import { onPlan, planNow, refreshPlan } from "../lib/plan";
 import { useAskKey } from "../lib/askKey";
-import { useOwnAi } from "../lib/accountMode";
+import { useAccountMode } from "../lib/accountMode";
 import { AiPill } from "./AiPill";
 
 export type ThemeChoice = "system" | "light" | "dark";
@@ -29,15 +29,17 @@ export function Titlebar({ title, theme, onSetTheme }: Props) {
   useEffect(() => { void refreshPlan(); return onPlan(setPlan); }, []);
   const talkIncluded = plan?.voice_included !== false;
   const askKey = useAskKey();
-  // With no account, the bar also says which AI Jelly thinks with.
-  const ownAi = useOwnAi();
+  // The bar also says which AI Jelly thinks with: with no account, and
+  // signed in, where it can be their own AI or our servers.
+  const mode = useAccountMode();
+  const pill = !!mode && (mode.no_account || !!mode.signed_in_as);
   return (
     <header className="titlebar" data-tauri-drag-region>
       <div className="titlebar-title">{title}</div>
       <div className="titlebar-right">
         {/* Search lives in the sidebar now (the chat-first shell); this
             is the spoken way in, with its shortcut beside it. */}
-        {ownAi && <AiPill />}
+        {pill && <AiPill />}
         <button type="button" className="cg-talk" data-tour="talk" onClick={() => void api.openVoiceOverlay()} title={askKey ? `Talk to Jelly, or hold ${askKey} anywhere` : "Talk to Jelly"}>
           <Icon name="waveform" size={15} />
           Talk {talkIncluded ? (askKey ? <span>{askKey}</span> : null) : <span className="plan-tag">Plan</span>}

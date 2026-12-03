@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { APP_NAME, PRO_ACCOUNT } from "../../lib/appName";
 import { listen } from "@tauri-apps/api/event";
 import { api, type MyInvite, type UpdateState } from "../../lib/tauri";
-import { SettingCard, SettingRow, StatusPill, RowButton } from "./SettingsRows";
+import { SettingCard, SettingRow, StatusPill, RowButton, Toggle } from "./SettingsRows";
 import { OS } from "../../lib/os";
 import { useOwnAi } from "../../lib/accountMode";
 
@@ -84,19 +84,43 @@ export function SettingsAccount({ onOpenLogs }: { onOpenLogs: () => void }) {
       <SettingCard title="App">
         <SettingRow
           label={update?.current ? `${APP_NAME} ${update.current}` : APP_NAME}
+          // An open build with no update feed of its own cannot update, so
+          // it says so and offers no control that does nothing (owner,
+          // 2026-12-03).
           desc={
-            update?.ready ? `Version ${update.ready} is ready to install.`
+            update?.enabled === false ? "Updates are off in this build."
+              : update?.ready ? "Update ready. Restart to finish."
               : update?.phase === "checking" ? "Checking for updates…"
-              : update?.phase === "downloading" ? `Downloading ${update.downloading ?? "the update"}…`
+              : update?.phase === "downloading" ? "Downloading the update…"
+              : update?.available ? `Update available: version ${update.available}.`
               : update?.phase === "failed" ? "Couldn't check for updates."
-              : "Up to date."
+              : "You're on the latest version."
           }
           control={
-            update?.ready
+            update?.enabled === false ? null
+              : update?.ready
               ? <RowButton onClick={() => void api.restartToUpdate().catch(() => {})}>Restart to update</RowButton>
+              : update?.available && update.phase !== "downloading"
+              ? <RowButton onClick={() => void api.installUpdate().catch(() => {})}>Update now</RowButton>
               : <RowButton onClick={() => void api.checkForUpdates(false).catch(() => {})}>Check for updates</RowButton>
           }
         />
+        {update && update.enabled !== false && (
+          <SettingRow
+            label="Update automatically"
+            desc={`When off, ${APP_NAME} still checks, and downloads only when you choose Update now.`}
+            control={
+              <Toggle
+                on={update.auto ?? true}
+                label="Update automatically"
+                onChange={(v) => {
+                  setUpdate((u) => (u ? { ...u, auto: v } : u));
+                  void api.setUpdateAuto(v).then(setUpdate).catch(() => {});
+                }}
+              />
+            }
+          />
+        )}
         <SettingRow
           label="Activity Log"
           desc="What was read, kept and removed today, by kind, never by value."

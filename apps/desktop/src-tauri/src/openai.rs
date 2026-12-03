@@ -210,7 +210,7 @@ pub fn prime_key_from_settings_for_tests() -> bool {
 /// Whether Jelly has a way to reach a model -- a session, or a developer
 /// environment key. Never the credential itself.
 pub fn has_saved_api_key() -> bool {
-    crate::backend::is_hosted() || key_present() || crate::own_engine::usable()
+    crate::backend::relay_thinks() || key_present() || crate::own_engine::usable()
 }
 
 const OPENAI_URL: &str = "https://api.openai.com/v1/chat/completions";
@@ -935,7 +935,7 @@ fn supports_temperature(model: &str) -> bool {
 /// "no API key is set" to a reader who had just signed in successfully --
 /// the credential had moved, and the question had not moved with it.
 pub fn is_available() -> bool {
-    crate::backend::is_hosted() || key_present() || crate::own_engine::usable()
+    crate::backend::relay_thinks() || key_present() || crate::own_engine::usable()
 }
 
 /// The key, for the batch path.

@@ -5,7 +5,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import "./styles/windows.css";
 import { isWindows } from "./lib/os";
 import { OPEN_BUILD } from "./lib/appName";
-import { MovedAway } from "./components/CarryOn";
+import { CarryFromPro, MovedAway } from "./components/CarryOn";
 import { api } from "./lib/tauri";
 
 // windows.css applies only under this mark.
@@ -14,14 +14,16 @@ document.documentElement.dataset.os = isWindows ? "windows" : "mac";
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 
 function mount() {
-  // The open app whose data moved to Smart Jelly Pro shows only that
-  // (carry_on.rs); every other build mounts at once.
-  const moved = OPEN_BUILD ? api.movedAway().catch(() => false) : Promise.resolve(false);
-  void moved.then((away) =>
+  // A build whose data moved to the other shows only that (carry_on.rs).
+  // The open build's first launch with Smart Jelly Pro's data here offers
+  // to carry it on first (carry_from_pro.rs, board 344).
+  const moved = api.movedAway().catch(() => false);
+  const offer = OPEN_BUILD ? api.proCarryCheck().catch(() => null) : Promise.resolve(null);
+  void Promise.all([moved, offer]).then(([away, carry]) =>
     root.render(
       <React.StrictMode>
         <ErrorBoundary>
-          {away ? <MovedAway /> : <App />}
+          {away ? <MovedAway /> : carry ? <CarryFromPro mac={carry.mac} /> : <App />}
         </ErrorBoundary>
       </React.StrictMode>,
     ),

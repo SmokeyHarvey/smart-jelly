@@ -1113,7 +1113,8 @@ const COUNTED: &[&str] = &["slides", "deck_update", "doc", "sheet"];
 /// Who is asked: the relay, when the reader uses it. Own keys lift every
 /// limit, as everywhere else in the app.
 fn relay() -> Option<(String, String)> {
-    if crate::backend::using_own_keys() {
+    // Their own AI does the work, so nothing is counted on the plan.
+    if crate::backend::using_own_keys() || crate::backend::own_ai_only() {
         return None;
     }
     crate::backend::session_token().map(|t| (crate::backend::proxy_base_public(), t))

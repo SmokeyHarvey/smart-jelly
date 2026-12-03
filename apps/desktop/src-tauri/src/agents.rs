@@ -961,6 +961,56 @@ pub(crate) async fn agent_skills(id: String) -> Result<Option<Vec<AgentSkill>>, 
     Ok(Some(body.skills))
 }
 
+/// The agents a Smart Jelly Pro account keeps, as moved into the open build
+/// (carry_from_pro.rs).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct AccountAgents {
+    pub agents: Vec<Agent>,
+    pub default_id: Option<String>,
+    /// Each agent's skills, by agent id.
+    pub skills: std::collections::BTreeMap<String, Vec<AgentSkill>>,
+}
+
+/// The account's agents and their skills, with the session and data key
+/// given rather than this copy's own: the move into the open build reads
+/// Smart Jelly Pro's account before this copy has any. `Ok(None)` when the
+/// session is no longer good.
+pub(crate) async fn account_agents(token: &str, key: Option<&[u8; 32]>) -> Result<Option<AccountAgents>, String> {
+    let gone = |s: reqwest::StatusCode| s.as_u16() == 401 || s.as_u16() == 403;
+    let res = client().get(base()).bearer_auth(token).send().await.map_err(net_err)?;
+    if gone(res.status()) {
+        return Ok(None);
+    }
+    if !res.status().is_success() {
+        return Err(err_of(res).await);
+    }
+    #[derive(Deserialize)]
+    struct Body {
+        agents: Vec<WireAgent>,
+    }
+    let body: Body = res.json().await.map_err(|e| format!("could not read the server's answer: {e}"))?;
+    let default_id = body.agents.iter().find(|w| w.is_default).map(|w| w.id.clone());
+    let agents: Vec<Agent> = body.agents.into_iter().map(|w| open_agent(w, key)).collect();
+    let mut skills = std::collections::BTreeMap::new();
+    for a in &agents {
+        let res = client().get(format!("{}/{}/skills", base(), a.id)).bearer_auth(token).send().await.map_err(net_err)?;
+        // A server with no skills yet has none to give.
+        if res.status().as_u16() == 404 {
+            continue;
+        }
+        if !res.status().is_success() {
+            return Err(err_of(res).await);
+        }
+        #[derive(Deserialize)]
+        struct Skills {
+            skills: Vec<AgentSkill>,
+        }
+        let b: Skills = res.json().await.map_err(|e| format!("could not read the skills: {e}"))?;
+        skills.insert(a.id.clone(), b.skills);
+    }
+    Ok(Some(AccountAgents { agents, default_id, skills }))
+}
+
 /// Where opened library files are kept on this Mac, by item id.
 fn library_cache() -> std::path::PathBuf {
     crate::app_paths::db_dir().join("library-cache")

@@ -11,10 +11,11 @@ import { AiAccountChoices, AiMark, AiUsageLines } from "../AiAccountParts";
 import { useAccountMode } from "../../lib/accountMode";
 import { accountInUse, accountReady, accountStatus, accountWho, useAiAccounts } from "../../lib/aiAccounts";
 
-/// Settings › How Jelly thinks, with no account (own_ai.rs): the plans the
-/// person already pays for, their keys, and Smart Jelly's own account as
-/// the thing a sign-in would add. Accounts and keys are kept apart: one is
-/// a plan, the other is billed by use.
+/// Settings › How Jelly thinks, their own AI (own_ai.rs): the plans the
+/// person already pays for, their keys, and, with no account, Smart
+/// Jelly's own account as the thing a sign-in would add. Signed in, our
+/// servers are chosen above these (`ThinkingSource`). Accounts and keys
+/// are kept apart: one is a plan, the other is billed by use.
 export function SettingsThinks() {
   const mode = useAccountMode();
   const { rows, load, use, checking, said, clearSaid, help, setHelp } = useAiAccounts();

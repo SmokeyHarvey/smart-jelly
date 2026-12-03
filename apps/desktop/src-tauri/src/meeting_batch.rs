@@ -48,7 +48,7 @@ fn target() -> Option<(String, String, &'static str, bool)> {
     if let Some(k) = crate::backend::active_deepgram_key() {
         return Some(("https://api.deepgram.com/v1/listen".into(), k, "Token", false));
     }
-    if crate::backend::using_own_keys() {
+    if crate::backend::using_own_keys() || crate::backend::own_ai_only() {
         return None;
     }
     let token = crate::backend::session_token()?;

@@ -40,6 +40,9 @@ fn connected_apps(storage: &Storage) -> Vec<String> {
     if crate::calendly::connected() {
         out.push("Calendly".to_string());
     }
+    if crate::supermemory::connected() {
+        out.push("Supermemory".to_string());
+    }
     // As last seen by Settings (`line.rs`), so no trip to the server.
     let line = storage.get_string_setting("line_state_seen", "");
     if matches!(line.split('|').next(), Some("linked" | "active")) {

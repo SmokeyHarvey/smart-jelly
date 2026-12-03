@@ -25,7 +25,7 @@
 //! was replaced (old claim, new claim, dates) and what is open. Beside what
 //! was on screen, the evidence is what they said, wrote and decided, dated
 //! and newest first (`work_now::said_about`): notes, chats and Talk,
-//! decisions from their coding apps, meetings. The
+//! decisions from their coding apps, Supermemory documents, meetings. The
 //! model decides what is current and what was replaced; a newer decision
 //! rewrites the page sooner than screen activity does.
 

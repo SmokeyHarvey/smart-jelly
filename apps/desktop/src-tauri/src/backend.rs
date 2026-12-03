@@ -72,11 +72,37 @@ pub fn is_hosted() -> bool {
     session_token().is_some()
 }
 
+/// The person chose their own AI (own_ai.rs), signed in or not: nothing
+/// that thinks or listens goes to our servers, so it never spends credits
+/// and never stands in when their AI fails (owner, 2026-12-03: "let jelly
+/// users have the choice to use existing subscription after sign in as
+/// well").
+pub fn own_ai_only() -> bool {
+    crate::own_ai::is_on()
+}
+
+/// The session our model relay may be called with: none while their own
+/// AI is chosen. Cloud features (agents, the phone, sync) use
+/// `session_token` as before.
+fn relay_session() -> Option<String> {
+    if own_ai_only() {
+        None
+    } else {
+        session_token()
+    }
+}
+
+/// Signed in, and our servers think: what a feature that exists only on
+/// the relay (typed judgements, the voice agent) asks.
+pub fn relay_thinks() -> bool {
+    relay_session().is_some()
+}
+
 /// The voice agent's WebSocket, which is not a POST and so does not go
 /// through `route`. The token rides in the query string: every WebSocket
 /// client can set one, not every one can set headers.
 pub fn agent_ws_url() -> Option<String> {
-    let token = session_token()?;
+    let token = relay_session()?;
     let base = proxy_base().replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
     Some(format!("{base}/v1/agent?token={}", urlencode(&token)))
 }
@@ -88,7 +114,7 @@ pub fn agent_ws_url() -> Option<String> {
 /// there is no direct URL and no BYOK path, so the notetaker falls back
 /// to the chunked cloud pass or, failing that, the on-device recogniser.
 pub fn listen_ws_url(query: &str) -> Option<String> {
-    let token = session_token()?;
+    let token = relay_session()?;
     let base = proxy_base().replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
     Some(format!("{base}/v1/listen?token={}&{query}", urlencode(&token)))
 }
@@ -183,7 +209,7 @@ pub fn route(
             return Ok(Routed { url: direct_url.to_string(), bearer: k, hosted: false, scheme: "Bearer" });
         }
     }
-    if let Some(token) = session_token() {
+    if let Some(token) = relay_session() {
         return Ok(Routed {
             url: format!("{}{}", proxy_base(), endpoint.proxy_path()),
             bearer: token,
@@ -401,14 +427,17 @@ pub fn using_own_keys() -> bool {
     if crate::own_engine::chosen().is_some() {
         return false;
     }
+    // Their own AI chosen: the relay switch has nothing to prefer.
+    let own_ai = own_ai_only();
     let k = own_keys().lock().unwrap();
-    k.openai.is_some() && !k.prefer_relay
+    k.openai.is_some() && (!k.prefer_relay || own_ai)
 }
 
 /// The Deepgram key in use, if the reader's own keys are in use at all.
 pub(crate) fn active_deepgram_key() -> Option<String> {
+    let own_ai = own_ai_only();
     let k = own_keys().lock().unwrap();
-    if k.prefer_relay {
+    if k.prefer_relay && !own_ai {
         return None;
     }
     k.deepgram.clone()
@@ -420,7 +449,9 @@ pub(crate) fn active_deepgram_key() -> Option<String> {
 /// off rather than quietly using the relay. On the
 /// relay it needs the session.
 pub fn voice_available() -> bool {
-    if using_own_keys() {
+    // Signed in on their own AI: their voice key, never our servers. (With
+    // no account it stays as it was: no session, no voice.)
+    if using_own_keys() || (own_ai_only() && is_hosted()) {
         return active_deepgram_key().is_some();
     }
     session_token().is_some()
@@ -434,6 +465,10 @@ pub fn voice_unavailable_reason() -> Option<&'static str> {
     if using_own_keys() && crate::own_ai::server_off() {
         // No account, so no relay to offer.
         Some("Talking to Jelly, meeting notes and the live helper need a Deepgram key. Add one in Settings › How Jelly thinks.")
+    } else if own_ai_only() && is_hosted() {
+        // Signed in on their own AI: our servers are a choice, never a
+        // fallback.
+        Some("Talking to Jelly, meeting notes and the live helper need a voice key while Jelly thinks with your own AI. Add one in Settings › How Jelly thinks, or switch to Smart Jelly Pro's servers there.")
     } else if using_own_keys() {
         Some("Talking to Jelly, meeting notes and the live helper need a Deepgram key while you use your own keys. Add one in Settings › How Jelly thinks, or switch to Smart Jelly's relay there.")
     } else {
@@ -470,7 +505,7 @@ pub fn agent_ws() -> Option<WsTarget> {
     if let Some(k) = active_deepgram_key() {
         return Some(WsTarget { url: DEEPGRAM_AGENT_URL.to_string(), auth: Some(format!("Token {k}")) });
     }
-    if using_own_keys() {
+    if using_own_keys() || own_ai_only() {
         return None; // own keys, no Deepgram: off, never the relay
     }
     agent_ws_url().map(|url| WsTarget { url, auth: None })
@@ -481,7 +516,7 @@ pub fn listen_ws(query: &str) -> Option<WsTarget> {
     if let Some(k) = active_deepgram_key() {
         return Some(WsTarget { url: format!("{DEEPGRAM_LISTEN_URL}?{query}"), auth: Some(format!("Token {k}")) });
     }
-    if using_own_keys() {
+    if using_own_keys() || own_ai_only() {
         return None;
     }
     listen_ws_url(query).map(|url| WsTarget { url, auth: None })
@@ -623,6 +658,97 @@ mod own_key_tests {
         assert!(own_key_refused().is_none(), "a new key clears the refusal");
         set_own_openai_key(None);
         set_session_token(None);
+    }
+}
+
+#[cfg(test)]
+mod own_ai_tests {
+    use super::*;
+    use crate::own_ai::{test_mode, ThinksWith};
+
+    fn no_key() -> Result<String, DeliberationError> {
+        Err(DeliberationError("no key".into()))
+    }
+
+    /// Signed in with their own AI chosen: every call that thinks or
+    /// listens goes to their AI or nowhere, never to our servers, so no
+    /// credit is spent; the account's session stays for the cloud.
+    #[test]
+    fn signed_in_on_their_own_ai_nothing_that_thinks_reaches_our_servers() {
+        let _g = tests::lock();
+        set_session_token(Some("session-token".into()));
+        test_mode(Some(Some(ThinksWith::Key)));
+        set_own_openai_key(Some("sk-mine".into()));
+        // A relay switch left on from before has nothing to prefer now.
+        set_prefer_relay(true);
+        assert!(is_hosted() && own_ai_only() && !relay_thinks());
+        assert!(using_own_keys());
+        let chat = route(Endpoint::Chat, OPENAI_CHAT_URL, no_key()).unwrap();
+        assert_eq!((chat.url.as_str(), chat.bearer.as_str(), chat.hosted), (OPENAI_CHAT_URL, "sk-mine", false));
+        for ep in [Endpoint::Chat, Endpoint::ChatStream, Endpoint::Responses, Endpoint::Embeddings, Endpoint::Transcribe, Endpoint::Judge, Endpoint::Speak] {
+            if let Ok(r) = route(ep, "https://api.openai.com/v1/x", no_key()) {
+                assert!(!r.hosted && r.bearer != "session-token", "{ep:?} went to our servers");
+            }
+        }
+        // No voice key: the voice is off and says why, never ours.
+        assert!(agent_ws().is_none() && listen_ws("model=x").is_none());
+        assert!(agent_ws_url().is_none() && listen_ws_url("model=x").is_none());
+        assert!(!voice_available());
+        let why = voice_unavailable_reason().unwrap();
+        assert!(why.contains("Smart Jelly Pro's servers") && !why.contains('\u{2014}'), "{why}");
+        assert!(!crate::agent::available());
+        // With a voice key it is theirs.
+        set_own_deepgram_key(Some("dg-mine".into()));
+        assert_eq!(agent_ws().unwrap().auth.as_deref(), Some("Token dg-mine"));
+        assert!(voice_available() && crate::agent::available());
+        set_own_deepgram_key(None);
+
+        // Their key gone: an error to show, never our servers instead.
+        set_own_openai_key(None);
+        assert!(route(Endpoint::Chat, OPENAI_CHAT_URL, no_key()).is_err());
+        assert!(route(Endpoint::Embeddings, "https://api.openai.com/v1/embeddings", no_key()).is_err());
+        // An AI app thinks: the key route is not used either.
+        test_mode(Some(Some(ThinksWith::Claude)));
+        assert!(route(Endpoint::Chat, OPENAI_CHAT_URL, no_key()).is_err());
+
+        // The cloud keeps its session: the phone, cloud agents and sync
+        // still go to our servers, which decide on the plan.
+        assert_eq!(session_token().as_deref(), Some("session-token"));
+        assert!(!crate::own_ai::server_off());
+
+        set_prefer_relay(false);
+        test_mode(None);
+        set_session_token(None);
+    }
+
+    /// Back to our servers: everything that thinks goes there again.
+    #[test]
+    fn switching_back_to_our_servers_sends_thinking_there_again() {
+        let _g = tests::lock();
+        set_session_token(Some("session-token".into()));
+        test_mode(Some(Some(ThinksWith::Codex)));
+        assert!(!relay_thinks());
+        test_mode(Some(None));
+        assert!(relay_thinks() && !own_ai_only());
+        let chat = route(Endpoint::Chat, OPENAI_CHAT_URL, no_key()).unwrap();
+        assert!(chat.hosted && chat.bearer == "session-token");
+        assert!(agent_ws().unwrap().auth.is_none(), "the voice is ours again");
+        assert!(voice_available() && crate::agent::available());
+        test_mode(None);
+        set_session_token(None);
+    }
+
+    /// With no account nothing changes: no session, no voice.
+    #[test]
+    fn with_no_account_the_voice_and_the_relay_stay_as_they_were() {
+        let _g = tests::lock();
+        set_session_token(None);
+        test_mode(Some(Some(ThinksWith::Claude)));
+        set_own_deepgram_key(Some("dg-mine".into()));
+        assert!(!voice_available(), "as before: no session, no voice");
+        assert!(route(Endpoint::Chat, OPENAI_CHAT_URL, no_key()).unwrap_err().0.contains("not signed in"));
+        set_own_deepgram_key(None);
+        test_mode(None);
     }
 }
 

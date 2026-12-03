@@ -30,6 +30,7 @@ function lineFor(key: string): string {
   if (key.startsWith("agent:")) return `${key.slice(6)} is connected. It sees your tasks and hands its work back here for your OK.`;
   const app = key.slice(4);
   if (app === "Calendly") return "Calendly is connected. I can see the meetings people book with you now.";
+  if (app === "Supermemory") return "Supermemory is connected. I search it when you ask.";
   if (app === "Jelly on iMessage") return "Jelly on iMessage is linked. You can text me from your phone.";
   if (app === "Google") return `Google is connected. I read your mail and calendar on this ${OS.computer} now.`;
   return `${app} is connected.`;

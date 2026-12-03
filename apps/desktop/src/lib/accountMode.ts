@@ -40,14 +40,37 @@ export function useAccountMode(): AccountMode | null {
   return mode;
 }
 
-/** Whether this copy runs on the person's own AI, with no account. */
+/** Whether this copy runs on the person's own AI, with no account: the one
+ * decision every screen uses (own_ai.rs `no_account`). */
 export function useOwnAi(): boolean {
-  return useAccountMode()?.mode === "own_ai";
+  return useAccountMode()?.no_account === true;
 }
 
 /** Own AI and nobody signed in: nothing reaches Smart Jelly's server, so
  * agents live on this computer (`local_agents.rs`). */
 export function useNoAccount(): boolean {
   const m = useAccountMode();
-  return m?.mode === "own_ai" && !m.signed_in_as;
+  return m?.no_account === true && !m.signed_in_as;
+}
+
+/** Their own AI thinks, signed in or not: nothing that thinks goes to our
+ * servers or spends credits (owner, 2026-12-03). */
+export function thinksOwnAi(m: AccountMode | null): boolean {
+  return !!m?.thinks_with;
+}
+
+export function useThinksOwnAi(): boolean {
+  return thinksOwnAi(useAccountMode());
+}
+
+/** No sign-in, invite or plan gate stands in front of this copy: it has
+ * no account, or it is an open build, which never asks for one. */
+export function gatesOff(m: AccountMode): boolean {
+  return m.no_account || m.open_build;
+}
+
+/** An open build that lost its no-account choice (a reinstall over a used
+ * folder, a sign-out): turning it back on puts it in its own folder. */
+export function fallsBack(m: AccountMode): boolean {
+  return m.open_build && m.mode === "none";
 }

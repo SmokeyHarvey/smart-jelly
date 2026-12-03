@@ -1,10 +1,14 @@
-//! Running on the person's own AI, with no Smart Jelly account.
+//! Running on the person's own AI, with or without a Smart Jelly account.
 //!
 //! The choice is a small file beside the accounts pointer (`own-ai`), not
 //! a setting: settings live in each account's database, and this has to
 //! be known before a database is chosen and opened. The file holds one
-//! word, what thinks. While it is there nothing asks for a sign-in, and
-//! nothing reaches Smart Jelly's server by itself.
+//! word, what thinks. With nobody signed in, nothing asks for a sign-in,
+//! and nothing reaches Smart Jelly's server by itself. Signed in, the
+//! account stays for what only our servers do (the phone, cloud agents,
+//! sync), and nothing that thinks goes there (`backend::own_ai_only`):
+//! owner, 2026-12-03, "let jelly users have the choice to use existing
+//! subscription after sign in as well".
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -221,24 +225,54 @@ pub fn or_add_ai(usual: &'static str) -> &'static str {
 #[derive(serde::Serialize, Debug)]
 pub struct AccountMode {
     /// "cloud" (signed in), "own_ai" (no account, by choice) or "none".
+    /// Signed in on their own AI is "cloud", with `thinks_with` set.
     pub mode: &'static str,
     pub signed_in_as: Option<String>,
     /// Whether anything can think right now: the account, a key, or an
     /// AI app on this computer.
     pub can_think: bool,
-    /// What thinks in own-AI mode: "key", "claude" or "chatgpt".
+    /// What thinks while their own AI is chosen, signed in or not: "key",
+    /// "claude" or "chatgpt". None is our servers (or nothing yet).
     pub thinks_with: Option<&'static str>,
     /// A build that starts with no account (`open_build`).
     pub open_build: bool,
+    /// No account, for every screen alike: no sign-in, invite or plan is
+    /// asked (`no_account`).
+    pub no_account: bool,
 }
 
-fn mode_of(with: Option<ThinksWith>, signed_in_as: Option<String>, can_think: bool) -> AccountMode {
-    let mode = if with.is_some() { "own_ai" } else if signed_in_as.is_some() { "cloud" } else { "none" };
-    AccountMode { mode, signed_in_as, can_think, thinks_with: with.map(ThinksWith::as_str), open_build: open_build() }
+/// The one answer to "does this copy run with no account". Nobody is
+/// signed in, and the mode is on or this is an open build: its `own-ai`
+/// file can be missing (a reinstall over a used folder, a sign-out), and
+/// it then falls back to no account rather than asking for a sign-in.
+/// Signed in is always an account, whatever thinks.
+fn no_account(open: bool, with: Option<ThinksWith>, signed_in: bool) -> bool {
+    !signed_in && (with.is_some() || open)
+}
+
+fn mode_of(open: bool, with: Option<ThinksWith>, signed_in_as: Option<String>, can_think: bool) -> AccountMode {
+    let mode = if signed_in_as.is_some() { "cloud" } else if with.is_some() { "own_ai" } else { "none" };
+    let no_account = no_account(open, with, signed_in_as.is_some());
+    AccountMode { mode, signed_in_as, can_think, thinks_with: with.map(ThinksWith::as_str), open_build: open, no_account }
 }
 
 pub fn mode_now(storage: &Storage) -> AccountMode {
-    mode_of(thinks_with(), crate::signin::signed_in_email(storage), crate::openai::is_available())
+    mode_of(open_build(), thinks_with(), crate::signin::signed_in_email(storage), crate::openai::is_available())
+}
+
+/// Back from "Connect your AI" undoes the choice, so the sign-in before it
+/// works as it always did. An open build keeps it: it has no sign-in to go
+/// back to.
+fn back_undoes(open: bool) -> bool {
+    !open
+}
+
+#[tauri::command(async)]
+pub fn leave_own_ai(storage: State<Storage>) -> AccountMode {
+    if back_undoes(open_build()) {
+        turn_off();
+    }
+    mode_now(&storage)
 }
 
 #[tauri::command(async)]
@@ -262,6 +296,28 @@ pub fn use_own_ai(app: tauri::AppHandle, storage: State<Storage>) -> Result<Acco
     }
     start_here(&app, &storage);
     Ok(mode_now(&storage))
+}
+
+/// "Smart Jelly Pro's servers", for a signed-in account: their own AI is
+/// no longer chosen, and a saved key stays saved but unused, so our servers
+/// really are what thinks.
+#[tauri::command(async)]
+pub fn use_our_servers(storage: State<Storage>) -> Result<AccountMode, String> {
+    if crate::signin::signed_in_email(&storage).is_none() {
+        return Err(NEEDS_ACCOUNT.to_string());
+    }
+    to_our_servers(&storage);
+    crate::own_engine::thinking_changed();
+    Ok(mode_now(&storage))
+}
+
+fn to_our_servers(storage: &Storage) {
+    turn_off();
+    if crate::backend::own_openai_key_saved() || crate::backend::own_deepgram_key().is_some() {
+        storage.set_bool_setting("prefer_relay", true);
+        crate::backend::set_prefer_relay(true);
+    }
+    println!("[own-ai] signed in, back to our servers");
 }
 
 /// What the mode needs running: the keys, and the socket other apps on
@@ -323,15 +379,79 @@ mod tests {
 
     #[test]
     fn the_mode_names_itself_and_never_invents_an_account() {
-        let m = mode_of(Some(ThinksWith::Key), None, false);
+        let m = mode_of(false, Some(ThinksWith::Key), None, false);
         assert_eq!((m.mode, m.signed_in_as.as_deref(), m.can_think, m.thinks_with), ("own_ai", None, false, Some("key")));
-        let m = mode_of(None, Some("a@b.co".into()), true);
+        let m = mode_of(false, None, Some("a@b.co".into()), true);
         assert_eq!((m.mode, m.thinks_with), ("cloud", None));
-        assert_eq!(mode_of(None, None, false).mode, "none");
-        let m = mode_of(Some(ThinksWith::Claude), None, true);
+        assert_eq!(mode_of(false, None, None, false).mode, "none");
+        let m = mode_of(false, Some(ThinksWith::Claude), None, true);
         assert_eq!((m.mode, m.thinks_with), ("own_ai", Some("claude")));
         // The account's name for it, never its tool's.
-        assert_eq!(mode_of(Some(ThinksWith::Codex), None, true).thinks_with, Some("chatgpt"));
+        assert_eq!(mode_of(false, Some(ThinksWith::Codex), None, true).thinks_with, Some("chatgpt"));
+    }
+
+    #[test]
+    fn an_open_build_with_nobody_signed_in_has_no_account_whatever_the_file_says() {
+        // The hosted app: only the chosen mode means no account.
+        assert!(no_account(false, Some(ThinksWith::Key), false));
+        assert!(!no_account(false, None, false), "signed out in the hosted app is the sign-in");
+        assert!(!no_account(false, None, true));
+        // The open build: a missing file never brings the sign-in back.
+        assert!(no_account(true, None, false));
+        assert!(no_account(true, Some(ThinksWith::Claude), false));
+        // Signed in, an open build is an account like any other.
+        assert!(!no_account(true, None, true));
+        let m = mode_of(true, None, None, false);
+        assert_eq!((m.mode, m.no_account, m.open_build), ("none", true, true));
+        let m = mode_of(true, None, Some("a@b.co".into()), true);
+        assert_eq!((m.mode, m.no_account), ("cloud", false));
+        assert!(!mode_of(false, None, None, false).no_account);
+    }
+
+    #[test]
+    fn signed_in_is_an_account_whatever_thinks() {
+        assert!(!no_account(false, Some(ThinksWith::Claude), true));
+        assert!(!no_account(true, Some(ThinksWith::Key), true));
+        let m = mode_of(false, Some(ThinksWith::Claude), Some("a@b.co".into()), true);
+        assert_eq!((m.mode, m.thinks_with, m.no_account, m.signed_in_as.as_deref()), ("cloud", Some("claude"), false, Some("a@b.co")));
+        let m = mode_of(false, None, Some("a@b.co".into()), true);
+        assert_eq!((m.mode, m.thinks_with), ("cloud", None), "our servers");
+    }
+
+    /// "Smart Jelly Pro's servers": their AI is no longer chosen, and a
+    /// saved key stays saved but unused, so our servers think.
+    #[test]
+    fn going_back_to_our_servers_leaves_nothing_of_theirs_thinking() {
+        let _g = crate::backend::test_lock();
+        let storage = Storage::in_memory_for_tests();
+        crate::backend::set_session_token(Some("session-token".into()));
+        test_mode(Some(Some(ThinksWith::Key)));
+        crate::backend::set_own_openai_key(Some("sk-mine".into()));
+        crate::backend::set_prefer_relay(false);
+        assert!(crate::backend::using_own_keys() && !crate::backend::relay_thinks());
+        to_our_servers(&storage);
+        assert!(!is_on() && thinks_with().is_none());
+        assert!(storage.get_bool_setting("prefer_relay", false) && crate::backend::prefer_relay());
+        assert!(!crate::backend::using_own_keys(), "the key is kept, not used");
+        assert!(crate::backend::relay_thinks());
+        assert!(crate::backend::own_openai_key_saved());
+        crate::backend::set_prefer_relay(false);
+        crate::backend::set_own_openai_key(None);
+        crate::backend::set_session_token(None);
+        test_mode(None);
+    }
+
+    #[test]
+    fn back_from_connect_your_ai_undoes_the_choice_only_where_there_is_a_sign_in() {
+        assert!(back_undoes(false));
+        assert!(!back_undoes(true));
+        // Undoing leaves no account mode behind: sign-in is asked as before.
+        test_mode(Some(Some(ThinksWith::Key)));
+        assert!(is_on());
+        turn_off();
+        assert!(!is_on() && thinks_with().is_none());
+        assert_eq!(mode_of(false, thinks_with(), None, false).mode, "none");
+        test_mode(None);
     }
 
     /// The flag is never flipped in a test: it is one for the whole
@@ -349,7 +469,7 @@ mod tests {
         assert!(!open_flavour(Some("staging")));
         assert!(open_flavour(Some("open")));
         // The tests are built as production: nothing starts by itself.
-        assert!(!open_build() && !mode_of(None, None, false).open_build);
+        assert!(!open_build() && !mode_of(open_build(), None, None, false).open_build);
     }
 
     #[test]

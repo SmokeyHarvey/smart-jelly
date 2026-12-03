@@ -1,5 +1,6 @@
 import { AgentChat, AgentTitle } from "./components/views/AgentChat";
-import { APP_NAME } from "./lib/appName";
+import { APP_NAME, OPEN_BUILD } from "./lib/appName";
+import { gatesOff, fallsBack, thinksOwnAi } from "./lib/accountMode";
 import { useEffect, useState, type ReactNode } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import "./styles/theme.css";
@@ -126,14 +127,26 @@ export default function App() {
   // sign-in or sign-out says so.
   // A copy that runs on the person's own AI (own_ai.rs) has no account by
   // choice: no sign-in, invite or plan gate stands in front of it.
+  // An open build never shows a gate (owner, 2026-12-03): with nobody
+  // signed in it falls back to no account (lib/accountMode.ts).
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
-  const [ownAi, setOwnAi] = useState(false);
+  const [noGates, setNoGates] = useState(OPEN_BUILD);
+  const [fallBack, setFallBack] = useState(false);
+  // Signed in on their own AI, no plan is needed to think (owner,
+  // 2026-12-03): the plan gate stays away.
+  const [ownThinks, setOwnThinks] = useState(false);
   useEffect(() => {
-    const read = () => void api.accountMode().then((m) => { setOwnAi(m.mode === "own_ai"); setSignedIn(!!m.signed_in_as); }).catch(() => setSignedIn(false));
+    const read = () => void api.accountMode().then((m) => { setNoGates(gatesOff(m)); setFallBack(fallsBack(m)); setOwnThinks(thinksOwnAi(m)); setSignedIn(!!m.signed_in_as); }).catch(() => setSignedIn(false));
     read();
     window.addEventListener("session-changed", read);
     return () => window.removeEventListener("session-changed", read);
   }, []);
+  // Only once onboarding is done: a sign-out in the middle of "Use another
+  // account" there must not restart the app.
+  useEffect(() => {
+    if (!firstRunComplete || !fallBack) return;
+    void api.turnOnOwnAi().then(() => window.dispatchEvent(new Event("session-changed"))).catch(() => {});
+  }, [firstRunComplete, fallBack]);
   const needsCode = !!plan?.access?.invite_only && plan.access.granted === false;
   useEffect(() => {
     if (needsCode) setInviteGate(true);
@@ -499,11 +512,11 @@ export default function App() {
     );
   }
 
-  if (signedIn === false && !ownAi) {
+  if (signedIn === false && !noGates) {
     return <SignInGate onSignedIn={() => { setSignedIn(true); void refreshPlan(true); }} />;
   }
 
-  if (inviteGate && !ownAi) {
+  if (inviteGate && !noGates) {
     return (
       <InviteGate
         onDone={() => {
@@ -542,7 +555,7 @@ export default function App() {
     <div className="app-shell signature-shell">
       {/* A launch with no plan, trial or own keys (2026-11-10),
           while the admin's switch is on, waits behind the gate. */}
-      {featureOn("paywall") && !ownAi && <PlanGate plan={plan} />}
+      {featureOn("paywall") && !noGates && !ownThinks && <PlanGate plan={plan} />}
       <Sidebar
         activeView={activeView}
         onNavigate={setActiveView}
@@ -603,7 +616,7 @@ export default function App() {
         )}
         {page === "review" && <SignatureFrame kicker="A second look, together" title="Review" subtitle="Jelly found a connection or action. You decide whether it is right."><Review /></SignatureFrame>}
         {page === "training" && <SignatureFrame kicker="Jelly's learning library" title="Training" subtitle="Inspect the examples that help Jelly understand your context."><Training /></SignatureFrame>}
-        {(page === "world" || page === "mind" || page === "sessions") && <Memory activeView={page} onNavigate={setActiveView} onAsk={(q) => { setActiveChat(null); setActiveView("today"); setPendingAsk(q); }} onOpenSearch={() => setSearchOpen(true)} />}
+        {(page === "world" || page === "mind" || page === "sessions") && <Memory activeView={page} onNavigate={setActiveView} onAsk={(q) => { setActiveChat(null); setActiveView("today"); setPendingAsk(q); }} onOpenSearch={() => setSearchOpen(true)} onOpenSupermemory={() => openSettings("supermemory")} />}
         {page === "meetings" && (
           // A full-height page of its own (2026-10-06): the
           // call list, and the call as a document with its ask bar.

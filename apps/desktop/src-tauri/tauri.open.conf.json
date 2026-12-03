@@ -9,7 +9,14 @@
   "app": {
     "windows": [
       {
-        "title": "Smart Jelly"
+        "title": "Smart Jelly",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 900,
+        "minHeight": 600,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "acceptFirstMouse": true
       }
     ],
     "trayIcon": {
@@ -18,10 +25,8 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJGNjM5NkMyMEFBQUNCNUEKUldSYXk2b0t3cFpqdjhGTHpiRHBDSWlFTXRTbGxrYndlTGhYSURoa0lhdnFSbHBpcWRJVzdpL3YK",
-      "endpoints": [
-        "https://jellysync-proxy-staging.jellysync.workers.dev/v1/updates/latest.json"
-      ]
+      "pubkey": "",
+      "endpoints": []
     },
     "deep-link": {
       "desktop": {

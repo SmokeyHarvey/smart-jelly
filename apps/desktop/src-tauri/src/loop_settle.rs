@@ -83,6 +83,16 @@ fn record(storage: &Storage, task_id: &str, s: Option<Settled>) {
     storage.set_string_setting(KEY, &serde_json::to_string(&map).unwrap_or_default());
 }
 
+/// Keeps a loop waiting for their approval when its agent moved to this
+/// computer (carry_from_pro.rs): the agent's own "waiting" stayed with the
+/// server. False when the loop was handed to no one.
+pub(crate) fn keep_waiting(storage: &Storage, task_id: &str) -> bool {
+    let Some(h) = handovers(storage).remove(task_id) else { return false };
+    let s = Settled { agent_id: h.agent_id, handed_at: h.at, live: None, verdict: Some("needs_ok".into()), why: None, seen: String::new(), at: crate::jobs::now_ms() as i64 };
+    record(storage, task_id, Some(s));
+    true
+}
+
 /// Who a loop was handed to, and when.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Handover {

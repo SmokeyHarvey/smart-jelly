@@ -199,9 +199,10 @@ pub fn voice_choices() -> Vec<[String; 2]> {
 }
 
 /// The voice is reachable only through the proxy, so it is available
-/// exactly when the reader is signed in.
+/// exactly when the reader is signed in. On their own AI it is their own
+/// voice key or nothing (`backend::agent_ws`).
 pub fn available() -> bool {
-    crate::backend::is_hosted()
+    crate::backend::is_hosted() && (!crate::backend::own_ai_only() || crate::backend::agent_ws().is_some())
 }
 
 fn now_ms() -> u64 {

@@ -48,6 +48,10 @@ pub fn current(storage: &Storage) -> Option<(String, i64)> {
     Some((text, at))
 }
 
+/// The setting holding what the reader's own Supermemory says about them
+/// (`supermemory::read_profile`), folded into the material below.
+pub const SUPERMEMORY_PROFILE: &str = "supermemory_profile";
+
 /// The setting holding what the reader pasted from another AI app about
 /// themselves (`import.rs`), in their own words.
 pub const IMPORTED_PROFILE: &str = "imported_profile";
@@ -183,6 +187,15 @@ pub fn material(storage: &Storage) -> String {
         out.push_str(&format!("  also appears as: {}\n", identities.join(", ")));
     }
     out.push_str(&format!("  today: {}\n", chrono::Local::now().format("%A %-d %B %Y")));
+
+    // What their own Supermemory keeps about them (2026-11-07): their
+    // account, their words, so it shapes every answer from day one.
+    let theirs = storage.get_string_setting(SUPERMEMORY_PROFILE, "");
+    if !theirs.trim().is_empty() {
+        out.push_str("\nWHAT THEIR OWN SUPERMEMORY KNOWS ABOUT THEM:\n");
+        out.push_str(theirs.trim());
+        out.push('\n');
+    }
 
     // What they brought from another AI app: their words about themselves.
     let brought = storage.get_string_setting(IMPORTED_PROFILE, "");

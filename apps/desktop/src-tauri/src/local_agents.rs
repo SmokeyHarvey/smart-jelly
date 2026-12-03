@@ -176,6 +176,22 @@ pub(crate) fn kept(storage: &Storage) -> Vec<Agent> {
     read(storage)
 }
 
+/// An account's agents become this computer's with the same ids, so every
+/// chat, to-do and job that names one stays with it, and its default one
+/// is the default here (carry_from_pro.rs, board 344). They replace any
+/// list this data held before. What only the server gives is left off.
+pub(crate) fn take_over(storage: &Storage, agents: &[Agent], default_id: Option<&str>) {
+    let _one = EDIT.lock().unwrap_or_else(|e| e.into_inner());
+    let all: Vec<Agent> = agents
+        .iter()
+        .map(|a| Agent { may_google: false, may_inbox: false, may_card: false, agent_email: None, state: "idle".into(), ..a.clone() })
+        .collect();
+    write(storage, &all);
+    // No default from the account: one is made on the first ask.
+    let default = default_id.filter(|d| all.iter().any(|a| a.id == *d)).unwrap_or("");
+    storage.set_string_setting(DEFAULT_KEY, default);
+}
+
 /// Whether the default agent is as it was made: then the account's own
 /// default one is left as it is when the carry-on maps one onto the other.
 pub(crate) fn is_stock_chief(a: &Agent) -> bool {

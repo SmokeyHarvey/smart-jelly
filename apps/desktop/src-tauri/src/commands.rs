@@ -247,16 +247,25 @@ pub fn reset_first_run(storage: State<Storage>) {
 /// The onboarding fork (consumer plan §4.5): "cloud" -- the productivity
 /// track, the default -- or "local" -- local intelligence, only ever set
 /// after explicit consent. Nothing is downloaded on the strength of this
-/// value alone; it records the choice.
+/// value alone; it records the choice. "own_ai" is a copy with no account,
+/// thinking with the person's own AI: recording it as "cloud" said the
+/// wrong thing.
 #[tauri::command(async)]
 pub fn get_intelligence_track(storage: State<Storage>) -> String {
-    let t = storage.get_string_setting("intelligence_track", "cloud");
-    if t == "local" { t } else { "cloud".to_string() }
+    track_word(&storage.get_string_setting("intelligence_track", "cloud")).to_string()
+}
+
+fn track_word(track: &str) -> &'static str {
+    match track {
+        "local" => "local",
+        "own_ai" => "own_ai",
+        _ => "cloud",
+    }
 }
 
 #[tauri::command(async)]
 pub fn set_intelligence_track(storage: State<Storage>, track: String) -> String {
-    let t = if track == "local" { "local" } else { "cloud" };
+    let t = track_word(&track);
     storage.set_string_setting("intelligence_track", t);
     println!("[onboarding] intelligence track -> {t}");
     t.to_string()
@@ -1578,6 +1587,12 @@ fn ask_jelly_core_under(
         .iter()
         .filter_map(|h| match h {
             crate::memory_search::MemoryHit::Event(e) => Some(e.clone()),
+            // What came from their Supermemory is a source too, in the
+            // order it ranked (2026-11-07).
+            crate::memory_search::MemoryHit::Note(n) if matches!(n.kind.as_str(), "smdoc" | "smem") => {
+                let url = if n.kind == "smdoc" { storage.supermemory_part_url(&n.id) } else { None };
+                crate::supermemory::source_event(n, url)
+            }
             _ => None,
         })
         .collect();
@@ -7277,7 +7292,7 @@ mod tests {
         let hits = hybrid_search_with(&storage, &vectors, "copper kettle", &opts);
         assert_eq!(hits.iter().map(|e| e.id).collect::<Vec<_>>(), vec![kettle]);
         // The same through Ask Jelly's and the MCP tool's search.
-        let fused = crate::memory_search::search(&storage, &vectors, "copper kettle", now, None, None);
+        let fused = crate::supermemory::without_live(|| crate::memory_search::search(&storage, &vectors, "copper kettle", now, None, None));
         assert!(fused.query_vector.is_none());
         assert!(fused.hits.iter().any(|h| matches!(h, crate::memory_search::MemoryHit::Event(e) if e.id == kettle)), "the keyword hit is missing");
         // Nothing matching is still nothing.
@@ -7519,6 +7534,14 @@ pub fn backfill_training_library(storage: State<Storage>) -> i64 {
 #[cfg(test)]
 mod onboarding_resume_tests {
     use super::*;
+
+    #[test]
+    fn the_track_records_no_account_as_its_own_and_nothing_else_new() {
+        assert_eq!(track_word("own_ai"), "own_ai");
+        assert_eq!(track_word("local"), "local");
+        assert_eq!(track_word("cloud"), "cloud");
+        assert_eq!(track_word("anything"), "cloud");
+    }
 
     #[test]
     fn the_same_copy_resumes_and_a_fresh_install_starts_over_signed_out() {

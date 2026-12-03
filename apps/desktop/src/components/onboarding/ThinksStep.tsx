@@ -1,17 +1,12 @@
-import { useState } from "react";
-import { OwnKeysStep } from "./PlanStep";
 import { OS } from "../../lib/os";
 
 /// The three ways Jelly can think, shown during onboarding: picked once at the
-/// start and changed any time in Settings › How Jelly thinks. The relay is
-/// the default and needs nothing. Your own keys shows only while the
-/// admin's own-keys switch is on, as on the plan step. Local intelligence
-/// is named and held back as coming soon.
-export function ThinksStep({ keysAllowed, preview, onDone }: { keysAllowed: boolean; preview: boolean; onDone: (withOwnKeys: boolean) => void }) {
-  const [keys, setKeys] = useState(false);
-  if (keys) {
-    return <OwnKeysStep onBack={() => setKeys(false)} onDone={() => onDone(true)} />;
-  }
+/// start and changed any time in Settings › How Jelly thinks. Our servers
+/// are the default and need nothing. Their own AI opens Connect your AI,
+/// the open build's rows: an AI plan signed in on this computer, or their
+/// own key, spending no credits (owner, 2026-12-03). Local intelligence is
+/// named and held back as coming soon.
+export function ThinksStep({ preview, onOwnAi, onDone }: { preview: boolean; onOwnAi: () => void; onDone: () => void }) {
   return (
     <div className="ob-page">
       <h1 id="ob-title" className="ob-title">Pick how Jelly thinks</h1>
@@ -19,36 +14,34 @@ export function ThinksStep({ keysAllowed, preview, onDone }: { keysAllowed: bool
       <div className="ob-plan-tiers">
         <div className="ob-plan-tier is-pick">
           <span className="ob-plan-tag">Recommended</span>
-          <h3>Smart Jelly's relay</h3>
+          <h3>Smart Jelly Pro's servers</h3>
           <div className="ob-plan-price">Included <small>with your plan</small></div>
-          <p className="ob-plan-line">Nothing to set up. Every request passes through our relay and is never stored.</p>
+          <p className="ob-plan-line">Nothing to set up. Every request passes through our servers and is never stored.</p>
           <ul className="ob-plan-list">
             <li><Tick />Everything works</li>
             <li><Tick />Jelly picks the model for each job</li>
             <li><Tick />Your plan's monthly allowance</li>
           </ul>
-          <button type="button" className="ob-primary is-sky is-tier" onClick={() => onDone(false)}>Use the relay</button>
+          <button type="button" className="ob-primary is-sky is-tier" onClick={onDone}>Use our servers</button>
         </div>
-        {keysAllowed && (
-          <div className="ob-plan-tier">
-            <span className="ob-plan-tag is-blank">·</span>
-            <h3>Your own keys</h3>
-            <div className="ob-plan-price">You pay <small>the providers</small></div>
-            <p className="ob-plan-line">Bring an OpenAI key, and a Deepgram key for voice. No limits from us.</p>
-            <ul className="ob-plan-list">
-              <li><Tick />Straight to the providers</li>
-              <li><Tick />You choose the model</li>
-              <li><Tick />Voice needs the second key</li>
-            </ul>
-            {/* A preview walks the screens without saving anything. */}
-            <button type="button" className="ob-primary is-tier is-outline" onClick={() => (preview ? onDone(false) : setKeys(true))}>Add my keys</button>
-          </div>
-        )}
+        <div className="ob-plan-tier">
+          <span className="ob-plan-tag is-blank">·</span>
+          <h3>Your own AI</h3>
+          <div className="ob-plan-price">Your plan <small>no credits used</small></div>
+          <p className="ob-plan-line">A Claude or ChatGPT plan signed in on this {OS.computer}, or your own key.</p>
+          <ul className="ob-plan-list">
+            <li><Tick />Answers and to-dos use no credits</li>
+            <li><Tick />You choose the model</li>
+            <li><Tick />Your phone and cloud agents use your plan</li>
+          </ul>
+          {/* A preview walks the screens without saving anything. */}
+          <button type="button" className="ob-primary is-tier is-outline" onClick={() => (preview ? onDone() : onOwnAi())}>Connect your AI</button>
+        </div>
         <div className="ob-plan-tier">
           <span className="ob-plan-tag">Coming soon</span>
           <h3>Local intelligence</h3>
           <div className="ob-plan-price">Free <small>to run</small></div>
-          <p className="ob-plan-line">Local reasoning by Sting, with an open model on this {OS.computer}.</p>
+          <p className="ob-plan-line">Runs on an open AI model on this {OS.computer}.</p>
           <ul className="ob-plan-list">
             <li><Tick />Nothing leaves this {OS.computer} for its jobs</li>
             <li><Tick />Less accurate, only some jobs</li>

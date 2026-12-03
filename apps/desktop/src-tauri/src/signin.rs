@@ -307,9 +307,10 @@ pub async fn sign_in_with_google(
         .await
         .map_err(|e| format!("sign-in task failed: {e}"))??;
 
-    // An account now: the no-account mode ends, and the account's own
-    // folder is used as for any sign-in.
-    crate::own_ai::turn_off();
+    // An account now, and the account's own folder is used as for any
+    // sign-in. What thinks stays theirs: signing in never moves their
+    // thinking to our servers (owner, 2026-12-03: "Let them decide what
+    // they wish to do").
 
     // Each account has its own data folder (accounts.rs, 2026-11-10). A
     // different account than the folder's owner gets its own: the session

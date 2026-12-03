@@ -43,10 +43,11 @@ export function SignInGate({ onSignedIn }: { onSignedIn: () => void }) {
           <span>I agree to the <a href="https://smartjelly.ai/terms" target="_blank" rel="noreferrer">Terms</a> and the <a href="https://smartjelly.ai/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>.</span>
         </label>
         <button type="button" className="plan-gate-btn is-sky" disabled={waiting || !agreed} onClick={start}>{waiting ? "Waiting for your browser…" : "Continue with Google"}</button>
-        <button type="button" className="ob-link" disabled={waiting || !agreed} onClick={ownAi}>Use the AI you already have instead</button>
+        {/* No account: no service to agree to, so no tick is asked. */}
+        <button type="button" className="ob-link" disabled={waiting} onClick={ownAi}>Use the AI you already have instead</button>
         {error && <p className="signin-gate-error">{error}</p>}
         <p className="signin-gate-fine">
-          For the relay and your plan. Nothing you read or say is stored by us.
+          Signing in is for Smart Jelly Pro's servers and your plan. Nothing you read or say is stored by us.
         </p>
       </div>
     </div>

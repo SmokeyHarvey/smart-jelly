@@ -4,12 +4,14 @@ import { emit } from "@tauri-apps/api/event";
 import { api } from "../lib/tauri";
 import { accountInUse, accountReady, accountWho, shortTime, useAiAccounts, useAiThinking } from "../lib/aiAccounts";
 import { AiAccountChoices, AiMark, AiUsageLines } from "./AiAccountParts";
+import { useAccountMode } from "../lib/accountMode";
 import { Icon } from "./Icon";
 import type { AiThinking } from "../types";
 
-/// The top bar's pill, with no account: which AI Jelly thinks with now,
-/// and a menu to switch. It asks what thinks once, then follows
-/// "ai-thinking-changed"; the accounts are only asked when the menu opens.
+/// The top bar's pill: which AI Jelly thinks with now, and a menu to
+/// switch. Signed in, our servers are one of the choices. It asks what
+/// thinks once, then follows "ai-thinking-changed"; the accounts are only
+/// asked when the menu opens.
 export function AiPill() {
   const thinking = useAiThinking();
   const [open, setOpen] = useState(false);
@@ -53,6 +55,19 @@ export function AiPill() {
 /// over the app under the pill, as the account menu's own submenus are.
 function AiMenu({ thinking, anchor, box, onClose }: { thinking: AiThinking; anchor: RefObject<HTMLButtonElement | null>; box: RefObject<HTMLDivElement | null>; onClose: () => void }) {
   const { rows, use, checking, said } = useAiAccounts();
+  // Signed in: Smart Jelly Pro's servers, beside their own AI.
+  const signedIn = !!useAccountMode()?.signed_in_as;
+  const [serversBusy, setServersBusy] = useState(false);
+  const [serversSaid, setServersSaid] = useState<string | null>(null);
+  const pickServers = () => {
+    setServersBusy(true);
+    setServersSaid(null);
+    void api.useOurServers()
+      .then(() => window.dispatchEvent(new Event("session-changed")))
+      .catch((e) => setServersSaid(typeof e === "string" ? e : "That didn't save. Try again."))
+      .finally(() => setServersBusy(false));
+  };
+  const onServers = thinking.kind === "cloud";
   // Whether a key is saved; null until known.
   const [keySaved, setKeySaved] = useState<boolean | null>(null);
   useEffect(() => {
@@ -78,6 +93,18 @@ function AiMenu({ thinking, anchor, box, onClose }: { thinking: AiThinking; anch
           <div className="acct-sub-label">Usage</div>
           <div className="plan-block"><AiUsageLines usage={usage} /></div>
           <div className="acct-sep" />
+        </>
+      )}
+
+      {signedIn && (
+        <>
+          <div className="acct-sub-label">Smart Jelly Pro</div>
+          <button type="button" className="acct-item" role="menuitemradio" aria-checked={onServers} disabled={checking !== null || serversBusy} onClick={() => { if (!onServers) pickServers(); }}>
+            <img className="aa-icon" src="/jelly-icon.png" alt="" width={36} height={36} />
+            <span className="acct-item-text">Smart Jelly Pro's servers<small>{serversBusy ? "Switching…" : "Uses your plan's credits"}</small></span>
+            {onServers && <Icon name="check" size={16} className="acct-sub-chev" />}
+          </button>
+          {serversSaid && <div className="set-note is-error">{serversSaid}</div>}
         </>
       )}
 

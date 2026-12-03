@@ -7,7 +7,7 @@ import { onPrices, pricesNow, priceOf } from "../../lib/prices";
 import type { PlanPrices } from "../../lib/tauri";
 import { PlanPicker, Price, paidPlans, type Cycle, type PaidPlan } from "../views/PlanPicker";
 import { useFeatures } from "../../lib/features";
-import { onOs } from "../../lib/os";
+import { OS, onOs } from "../../lib/os";
 
 /// After onboarding everyone picks
 /// how they start. Since 2026-11-25 that is free credits instead of the
@@ -37,7 +37,9 @@ function dayWord(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
-export function PlanStep({ onDone, keysAllowed, inGate = false }: { onDone: () => void; keysAllowed: boolean; inGate?: boolean }) {
+/// `onboarding`: never a dead end there. A relay with no free plan still
+/// lets the person carry on and decide in Settings › Account & plan.
+export function PlanStep({ onDone, keysAllowed, inGate = false, onboarding = false }: { onDone: () => void; keysAllowed: boolean; inGate?: boolean; onboarding?: boolean }) {
   const [mode, setMode] = useState<Mode>("pick");
   const [prices, setPrices] = useState<PlanPrices>(pricesNow);
   const [plan, setPlan] = useState<PlanStatus | null>(planNow);
@@ -87,7 +89,6 @@ export function PlanStep({ onDone, keysAllowed, inGate = false }: { onDone: () =
     }
   };
 
-  const money = (n: number | null) => (n === null ? "$00" : `$${n}`);
   const plans = paidPlans(plan?.credits);
 
   if (mode === "keys") {
@@ -112,20 +113,24 @@ export function PlanStep({ onDone, keysAllowed, inGate = false }: { onDone: () =
 
   if (mode === "started") {
     const b = plan?.billing ?? null;
-    const planName = "Smart Jelly";
     const first = dayWord(b?.renews_at);
     // Whichever of the three plans they bought, by the month or the year.
     const key = plan?.credits?.plan ?? "plus";
     const yearly = b?.cycle === "annual";
+    // Plans are told apart by their credits; their keys are never shown.
+    const credits = plan?.credits?.plans?.find((p) => p.plan === key)?.credits ?? null;
+    const planName = credits === null ? "Paid plan" : `${credits.toLocaleString()} credits a month${yearly ? ", paid yearly" : ""}`;
     const each = priceOf(prices, key, yearly ? "annual" : "monthly");
     const next = each === null ? null : yearly ? each * 12 : each;
+    // An unknown price is left out, never a made-up number.
+    const when = first || "the renewal date";
     return (
       <div className="ob-page">
-        <h1 id="ob-title" className="ob-title">You're on {planName}</h1>
+        <h1 id="ob-title" className="ob-title">You're all set</h1>
         <p className="ob-sub">Thank you. Cancel any time in Settings › Account & plan.</p>
         <div className="ob-plan-facts">
           <div><span>Plan</span><b>{planName}</b></div>
-          <div><span>Next payment</span><b>{money(next)} on {first || "the renewal date"}</b></div>
+          <div><span>Next payment</span><b>{next === null ? `On ${when}` : `$${next} on ${when}`}</b></div>
           {b?.payment && <div><span>Card</span><b>{b.payment.brand} •••• {b.payment.last4}, saved with Stripe</b></div>}
         </div>
         <div className="ob-foot">
@@ -187,6 +192,7 @@ export function PlanStep({ onDone, keysAllowed, inGate = false }: { onDone: () =
       error={error}
       onKeys={keysAllowed ? () => setMode("keys") : undefined}
       onPaid={() => void go("plus")}
+      onLater={onboarding && !inGate ? onDone : undefined}
     />
   );
 }
@@ -194,7 +200,7 @@ export function PlanStep({ onDone, keysAllowed, inGate = false }: { onDone: () =
 /// The gate (a relay older than free credits): the paid plan on Stripe's
 /// own page. While the admin hides prices the price is the blurred stand-in.
 function GateCard({
-  prices, paidCredits, busy, error, onKeys, onPaid,
+  prices, paidCredits, busy, error, onKeys, onPaid, onLater,
 }: {
   prices: PlanPrices;
   paidCredits: number;
@@ -202,12 +208,23 @@ function GateCard({
   error: string | null;
   onKeys?: () => void;
   onPaid: () => void;
+  /// In onboarding: carry on without a plan for now.
+  onLater?: () => void;
 }) {
   const monthly = priceOf(prices, "plus", "monthly");
   return (
     <div className="ob-page">
-      <h1 id="ob-title" className="ob-title">Jelly needs a plan to carry on</h1>
-      <p className="ob-sub">Your memory is here and safe. Add a card or a coupon on Stripe to carry on.</p>
+      {onLater ? (
+        <>
+          <h1 id="ob-title" className="ob-title">Pick your plan</h1>
+          <p className="ob-sub">Add a card or a coupon on Stripe. Or carry on, and pick a plan later in Settings › Account & plan.</p>
+        </>
+      ) : (
+        <>
+          <h1 id="ob-title" className="ob-title">Jelly needs a plan to carry on</h1>
+          <p className="ob-sub">Your memory is here and safe. Add a card or a coupon on Stripe to carry on.</p>
+        </>
+      )}
       <div className="ob-week">
         <div className="ob-plan-tier is-pick ob-week-plan">
           <h3>Smart Jelly</h3>
@@ -229,6 +246,7 @@ function GateCard({
           <button type="button" className="ob-primary is-sky ob-week-go" disabled={busy !== null} onClick={onPaid}>{busy !== null ? "Opening Stripe…" : "Continue to Stripe"}</button>
           {error && <p className="ob-plan-error">{error}</p>}
           {onKeys && <button type="button" className="ob-quiet is-link" onClick={onKeys}>Use your own keys instead</button>}
+          {onLater && <button type="button" className="ob-quiet is-link" disabled={busy !== null} onClick={onLater}>Decide later</button>}
         </div>
       </div>
     </div>
@@ -268,7 +286,7 @@ export function OwnKeysStep({ onBack, onDone, ownAi = false }: { onBack: () => v
   return (
     <div className="ob-page">
       <h1 id="ob-title" className="ob-title">Use your own keys</h1>
-      <p className="ob-sub">{ownAi ? "No account and no card." : "No plan and no card."} {onOs("Your keys stay in your Mac's Keychain", "Your keys stay in Windows Credential Manager on your PC")} and your requests go straight to OpenAI and Deepgram; you pay them for what you use. Some of Jelly runs on our servers and is not included.</p>
+      <p className="ob-sub">{ownAi ? "No account and no card." : "No plan and no card."} {onOs("Your keys stay in your Mac's Keychain", "Your keys stay in Windows Credential Manager on your PC")} and your requests go straight to OpenAI and Deepgram; you pay them for what you use. {ownAi ? `A few things need ${PRO_ACCOUNT}.` : "A few things need a Smart Jelly Pro plan."}</p>
       <div className="ob-plan-cols">
         <div className="ob-plan-col">
           <h3>Works with your keys</h3>
@@ -279,12 +297,17 @@ export function OwnKeysStep({ onBack, onDone, ownAi = false }: { onBack: () => v
           </ul>
         </div>
         <div className="ob-plan-col">
-          <h3>{ownAi ? `Needs ${PRO_ACCOUNT}` : "Needs a Smart Jelly plan"}</h3>
+          <h3>{ownAi ? `Needs ${PRO_ACCOUNT}` : "Needs a Smart Jelly Pro plan"}</h3>
           <ul className="ob-plan-list is-missing">
-            <li><Cross />Agents and Dream <span>· they work on our servers</span></li>
+            {/* With no account agents work on this computer; only the ones
+                that keep going while it is off need an account. */}
+            {ownAi
+              ? <li><Cross />Agents that keep working while your {OS.computer} is off</li>
+              : <li><Cross />Agents <span>· they work on our servers</span></li>}
+            <li><Cross />Jelly working through your to&#8209;dos on its own</li>
             <li><Cross />Morning checks and routines</li>
             <li><Cross />Jelly's voice outside a call <span>· the system voice reads instead</span></li>
-            <li><Cross />Typed judgements that keep loops tidy</li>
+            <li><Cross />Extra checks that keep your to&#8209;dos tidy</li>
           </ul>
         </div>
       </div>
