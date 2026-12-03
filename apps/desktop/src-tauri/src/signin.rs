@@ -312,6 +312,10 @@ pub async fn sign_in_with_google(
     // thinking to our servers (owner, 2026-12-03: "Let them decide what
     // they wish to do").
 
+    // An AI choice put aside by "Bring it back here" is theirs again
+    // (carry_on.rs), as what thinks always stays theirs.
+    crate::carry_on::signed_in();
+
     // Each account has its own data folder (accounts.rs, 2026-11-10). A
     // different account than the folder's owner gets its own: the session
     // is left for that folder and the app restarts into it.

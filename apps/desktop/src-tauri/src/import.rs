@@ -136,7 +136,7 @@ pub const IMPORTED_SERVICE: &str = "Imported";
 
 /// The meetings in a meeting notes CSV, and how many rows could not be read.
 pub fn csv_meetings(csv_text: &str) -> Result<(Vec<ImportedMeeting>, usize), String> {
-    const NOT_MEETINGS: &str = "This does not look like a meeting notes export. Choose a CSV file with a date and a summary or transcript for each meeting.";
+    const NOT_MEETINGS: &str = "This does not look like Granola's CSV file. In Granola, open Settings, then Profile, and press Generate CSV.";
     let mut rdr = csv::ReaderBuilder::new().flexible(true).from_reader(csv_text.as_bytes());
     let headers: Vec<String> = rdr.headers().map_err(|_| NOT_MEETINGS.to_string())?.iter().map(|h| h.trim().to_lowercase()).collect();
     let title = column(&headers, &["title", "name", "subject"]);
@@ -535,7 +535,7 @@ mod tests {
     #[test]
     fn a_file_that_is_not_a_meetings_export_is_refused_in_plain_words() {
         let e = csv_meetings("a,b\n1,2\n").unwrap_err();
-        assert!(e.contains("meeting notes export") && !e.contains("csv::"), "{e}");
+        assert!(e.contains("Granola") && !e.contains("csv::"), "{e}");
     }
 
     #[test]

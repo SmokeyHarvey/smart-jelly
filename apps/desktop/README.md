@@ -7,7 +7,8 @@ screens are React and TypeScript in `src`, bundled by Vite.
 ## What you need
 
 - Rust (stable), with Cargo.
-- Node and npm. The build machines use Node 22.
+- Node 22.18 or later, and npm. `npm test` runs the `.ts` test files with
+  plain `node`, which needs a Node that strips TypeScript types by itself.
 - On macOS: the Xcode Command Line Tools (`xcode-select --install`). Some of
   the Rust crates link against the Swift libraries that ship with them; see
   `.cargo/config.toml` at the repo root.

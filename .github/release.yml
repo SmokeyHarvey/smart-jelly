@@ -1,0 +1,28 @@
+# How GitHub groups merged pull requests in a release's notes. Used by
+# open-release.yml (it drafts each release with generated notes) and by
+# the "Generate release notes" button on a release. GitHub adds the
+# "New Contributors" list and the full changelog link on its own.
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+      - duplicate
+      - invalid
+      - wontfix
+    authors:
+      - dependabot[bot]
+      - github-actions[bot]
+  categories:
+    - title: Features
+      labels:
+        - enhancement
+    - title: Fixes
+      labels:
+        - bug
+    - title: Docs
+      labels:
+        - docs
+        - documentation
+    - title: Other changes
+      labels:
+        - "*"

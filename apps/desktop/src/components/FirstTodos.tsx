@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../lib/tauri";
-import { OS, isWindows } from "../lib/os";
-import { isOn } from "../lib/features";
+import { OS } from "../lib/os";
 import { useOwnAi } from "../lib/accountMode";
 import type { BroughtSource, FirstTodosFound } from "../types";
-import { ImportFlow, connectNotion, notionConnected } from "./views/SettingsImport";
+import { ImportFlow } from "./views/SettingsImport";
 import { InfoIcon } from "./onboarding/Onboarding";
 
 /// "Find your first to-dos": once, right after onboarding. The person
@@ -26,35 +25,20 @@ type App = { kind: "notion" | "notes"; action: string; done: string; allow: () =
 /// here; `works` leaves its row out until it answers true.
 type Source = { key: string; name: string; why: string; marks: string[]; ways: Way[]; app?: App; works?: () => Promise<boolean> };
 
+// Granola and Wispr Flow by name, and no Notion or Apple Notes here; those
+// stay in Connected apps (owner, 2026-12-03: "if you are showing apple
+// notes & notion then instead of that show supermemory, granola, wisprflow").
 const SOURCES: Source[] = [
   {
     key: "meetings",
     name: "Your latest meetings",
-    why: "From your notetaker's export, your dictation history, or pasted",
-    marks: [],
+    why: "From Granola, Wispr Flow or another notetaker, or pasted",
+    marks: ["/brand/granola.png", "/brand/wispr.png"],
     ways: [
-      { key: "meetings_csv", name: "Meeting notes export (CSV)", why: "The CSV file your meeting notes app makes for you.", action: "Choose", file: "meetings_csv" },
-      { key: "dictation_zip", name: "Dictation history (ZIP)", why: "Your dictation app's data download, a ZIP file.", action: "Choose", file: "dictation_zip" },
+      { key: "meetings_csv", name: "Granola", why: "The CSV file Granola makes for you.", action: "Choose", file: "meetings_csv" },
+      { key: "dictation_zip", name: "Wispr Flow", why: "Its data download, a ZIP file.", action: "Choose", file: "dictation_zip" },
       { key: "paste", name: "Paste", why: "Notes or a transcript from any notetaker.", action: "Paste", paste: true },
     ],
-  },
-  {
-    key: "notion",
-    name: "Notion",
-    why: "Your recent pages",
-    marks: ["/brand/apps/notion.png"],
-    ways: [],
-    app: { kind: "notion", action: "Connect", done: "Connected", allow: connectNotion, has: () => api.connectorsList().then(notionConnected) },
-  },
-  {
-    // A Mac app, and only while its switch is on.
-    key: "notes",
-    name: "Apple Notes",
-    why: "Your recent notes",
-    marks: ["/brand/notes.png"],
-    ways: [],
-    app: { kind: "notes", action: "Allow", done: "Allowed", allow: api.allowReadingNotes },
-    works: () => (isWindows ? Promise.resolve(false) : api.getFeatures().then((f) => isOn(f, "apple_notes"))),
   },
 ];
 

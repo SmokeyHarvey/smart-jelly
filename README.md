@@ -1,58 +1,94 @@
-# Smart Jelly
+<p align="center"><img src="apps/desktop/public/jelly-icon.png" width="88" alt="Smart Jelly logo"></p>
 
-Smart Jelly finds your to-dos, tasks and commitments across the apps you use,
-and gets them done with what it already knows about you. Nothing is sent,
-posted or pushed until you say OK.
+<h1 align="center">Smart Jelly</h1>
 
-It runs on your computer. It reads the apps you choose, keeps a memory of your
-work in an encrypted store on your own disk, and uses that memory when it
-answers a question or works on a task.
+<p align="center"><b>Free, open-source personal AI agent for Mac and Windows.</b></p>
 
-Website: https://smartjelly.ai
+<p align="center">
+  <a href="https://github.com/SmartJellyAi/smart-jelly/releases/latest"><img src="https://img.shields.io/github/v/release/SmartJellyAi/smart-jelly?label=release&color=346FEE" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-346FEE" alt="License: AGPL-3.0"></a>
+  <a href="https://github.com/SmartJellyAi/smart-jelly/stargazers"><img src="https://img.shields.io/github/stars/SmartJellyAi/smart-jelly?color=346FEE" alt="GitHub stars"></a>
+  <a href="https://github.com/SmartJellyAi/smart-jelly/discussions"><img src="https://img.shields.io/github/discussions/SmartJellyAi/smart-jelly?color=346FEE" alt="GitHub Discussions"></a>
+  <a href="https://github.com/SmartJellyAi/smart-jelly/releases"><img src="https://img.shields.io/github/downloads/SmartJellyAi/smart-jelly/total?color=346FEE" alt="Downloads"></a>
+</p>
 
-## What is in this repository
+<p align="center"><img src="docs/assets/hero.gif" width="720" alt="Smart Jelly finds a to-do in an email, links it to the person who asked, and does it after you say OK"></p>
 
-| Folder | What it is |
-| --- | --- |
-| `apps/desktop` | The desktop app for macOS and Windows. Built with Tauri: Rust in `src-tauri`, React in `src`. |
-| `apps/mobile` | The phone app's native shell. |
+<p align="center">
+  Smart Jelly finds your to-dos across your apps and links each to the people behind it.<br>
+  Agents are free and run on your ChatGPT, Claude or other AI plan, or your own API key.<br>
+  Memory is encrypted on your device.
+</p>
 
-The server that Smart Jelly Pro, the hosted app, talks to is not in this
-repository.
+<p align="center">
+  <a href="https://github.com/SmartJellyAi/smart-jelly/releases/latest"><img src="https://img.shields.io/badge/Download-Mac-346FEE?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac"></a>
+  <a href="https://github.com/SmartJellyAi/smart-jelly/releases/latest"><img src="https://img.shields.io/badge/Download-Windows-346FEE?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0wIDBoMTF2MTFIMHpNMTMgMGgxMXYxMUgxM3pNMCAxM2gxMXYxMUgwek0xMyAxM2gxMXYxMUgxM3oiLz48L3N2Zz4=" alt="Download for Windows"></a>
+  <img src="https://img.shields.io/badge/iPhone-coming%20soon-8D97BD?style=for-the-badge&logo=apple&logoColor=white" alt="iPhone: coming soon">
+  <img src="https://img.shields.io/badge/Android-coming%20soon-8D97BD?style=for-the-badge&logo=android&logoColor=white" alt="Android: coming soon">
+</p>
 
-## Build and run
+<p align="center"><a href="https://github.com/SmartJellyAi/smart-jelly"><b>Star this repo</b></a> to follow new releases and help other people find Smart Jelly.</p>
 
-You need Rust, Node 20 or later, and on macOS the Xcode command line tools.
+## Features
 
-### Run it yourself, with no account
+- **Finds your to-dos** in the mail, chats, documents and web pages you choose to share.
+- **Links each to-do to a person**, so you see who is waiting on what.
+- **Agents do the work** on a to-do, and nothing is sent, posted or pushed until you say OK.
+- **Ask Jelly** answers questions about your own work from what it remembers.
+- **Shares its memory with your other AI apps** over MCP, at the sharing level you choose.
+- **Needs no account**: it runs on your Claude or ChatGPT plan, or your own API key.
 
-Build the open version. It starts with no sign-in and uses an AI you already
-have: a Claude or ChatGPT plan that is signed in on your computer, or your own
-API key. It is called "Smart Jelly" and keeps its own data folder, so it
-never mixes with Smart Jelly Pro, the hosted app.
+## How it compares
 
-On a Mac:
+See how it compares with other personal AI agents at [smartjelly.ai/compare](https://smartjelly.ai/compare).
+
+## Quick start for developers
+
+You need a Mac with the Xcode Command Line Tools (`xcode-select --install`),
+Rust, Node 22.18 or later, and the protobuf compiler (`brew install protobuf`),
+which the memory index needs to build. `npm test` runs the TypeScript tests
+with plain `node`, which only works on a Node that strips types by itself:
+22.18 or later.
 
 ```sh
-cd apps/desktop
+git clone https://github.com/SmartJellyAi/smart-jelly.git
+cd smart-jelly/apps/desktop
 npm install
 JELLY_FLAVOR=open scripts/dev-app.sh
 ```
 
-This builds the app and opens it from its own app bundle, so macOS asks for
-permissions in the app's name. Run the last line again after every change.
+The last line builds the open version and opens it from its own app bundle,
+so macOS asks for permissions in the app's name. The first build compiles
+every dependency and takes a while; later builds are quicker. Run the last
+line again after every change.
 
-On Windows, follow [WINDOWS.md](WINDOWS.md), and build with `JELLY_ENV=open`
-set and `--config src-tauri/tauri.open.conf.json --config
-src-tauri/tauri.open.windows.conf.json` added to the `tauri` command. Its
-installer is called "Smart Jelly Open", so it installs beside Smart Jelly
-Pro instead of over it. Inside, the app still says "Smart Jelly".
+### Run it yourself, with no account
+
+The open version starts with no sign-in and uses an AI you already have: a
+Claude or ChatGPT plan that is signed in on your computer, or your own API
+key. It is called "Smart Jelly" and keeps its own data folder, so it never
+mixes with Smart Jelly Pro, the hosted app.
 
 The phone, agents that keep working while your computer is off, and sync
 between devices need Smart Jelly Pro, so the open version does not have
 them.
 
-Checks:
+The script signs the app with a code-signing certificate named "Jellysync
+Local Dev" if your keychain has one, or with the one named in
+`JELLY_SIGN_IDENTITY`. Without either it signs the app ad hoc, and macOS
+asks for its permissions again after every rebuild. Connecting Google apps
+needs your own OAuth client; without one the app builds and runs with
+Google left unconnected. See [apps/desktop/README.md](apps/desktop/README.md).
+
+### On Windows
+
+Follow [WINDOWS.md](WINDOWS.md), and build with `JELLY_ENV=open` set and
+`--config src-tauri/tauri.open.conf.json --config
+src-tauri/tauri.open.windows.conf.json` added to the `tauri` command. Its
+installer is called "Smart Jelly Open", so it installs beside Smart Jelly
+Pro instead of over it. Inside, the app still says "Smart Jelly".
+
+### Checks
 
 ```sh
 cd apps/desktop && npx tsc --noEmit -p .
@@ -114,14 +150,88 @@ Signing is optional:
 
 The release notes say which of these applies.
 
-## How the app thinks
+## Architecture
+
+Smart Jelly is one desktop app built with [Tauri](https://tauri.app). The
+screens are React and TypeScript. The engine is Rust: it reads the apps you
+allow, finds to-dos and the people behind them in what it reads, keeps
+everything in an encrypted SQLite database (SQLCipher), with its search index
+encrypted beside it, and asks your AI when it needs to think. On your own plan
+it starts the official Claude, ChatGPT, Gemini or Grok command-line app on your
+computer for
+each request (`own_engine.rs`), and never handles that app's sign-in. Other
+AI apps reach the memory through `jellysync-mcp`, a small relay that speaks
+MCP and passes each request to the running app over a local socket.
+
+```mermaid
+flowchart LR
+  apps["Apps you choose<br/>mail, chats, documents, web pages"]
+  subgraph computer["Your computer"]
+    ui["Screens<br/>React and TypeScript"]
+    engine["Engine<br/>Rust"]
+    db[("Encrypted memory<br/>SQLite with SQLCipher")]
+    index[("Search index<br/>encrypted, SQLCipher")]
+    relay["jellysync-mcp<br/>MCP relay"]
+  end
+  ai["Your AI<br/>Claude or ChatGPT plan, or your own key"]
+  others["Your other AI apps"]
+  pro["Smart Jelly Pro server<br/>phone, cloud agents, sync"]
+
+  apps -->|read with your permission| engine
+  ui <-->|Tauri commands| engine
+  engine --> db
+  engine --> index
+  engine -->|when it needs to think| ai
+  others -->|MCP| relay
+  relay -->|local socket| engine
+  engine -.->|Smart Jelly Pro only| pro
+```
+
+### What is in this repository
+
+| Folder | What it is |
+| --- | --- |
+| `apps/desktop` | The desktop app for macOS and Windows. Built with Tauri: Rust in `src-tauri`, React in `src`. |
+| `apps/mobile` | The phone app's native shell. |
+
+The server that Smart Jelly Pro, the hosted app, talks to is not in this
+repository.
+
+### How the app thinks
 
 Every instruction the app gives a model has a name and lives in the code,
 see `apps/desktop/src-tauri/src/prompts.rs`. The text in this repository is
 the general version of each one. Smart Jelly Pro may use its own wording
 for a named prompt, which is why the name travels with the text.
 
-## Licence
+## Memory SDK
+
+Smart Jelly's memory already works with other AI apps on your computer. The
+app has a built-in local connection over MCP: an assistant you connect in
+Settings > Connections can search and read what Jelly remembers, at the
+sharing level you choose (see
+[mcp_tools.rs](apps/desktop/src-tauri/src/mcp_tools.rs)). The Memory SDK,
+for building that memory into your own apps, lives in its own repository,
+[smartjelly-memory](https://github.com/SmartJellyAi/smartjelly-memory).
+
+## Contributing
+
+Changes are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup,
+branch names, commit style and the pull request checklist. You agree to the
+[Contributor Licence Agreement](CLA.md) once, on your first pull request.
+Everyone here follows the [Code of Conduct](CODE_OF_CONDUCT.md). To report
+a security problem, see [SECURITY.md](SECURITY.md).
+
+## Community
+
+- Ask a question or share an idea in
+  [Discussions](https://github.com/SmartJellyAi/smart-jelly/discussions).
+- Report a bug or ask for a feature in
+  [Issues](https://github.com/SmartJellyAi/smart-jelly/issues).
+- Website: [smartjelly.ai](https://smartjelly.ai)
+- Contact: Nishant Chinchole, nishant@smartjelly.ai
+
+## License
 
 Smart Jelly is open source under the GNU AGPL, version 3. Using it in a way
 the AGPL does not allow, such as selling a hosted or closed version, needs a
@@ -129,6 +239,11 @@ commercial licence. See [LICENSING.md](LICENSING.md).
 
 The Smart Jelly name and logo are not covered by the licence.
 
-## Contact
+## Star history
 
-Nishant Chinchole, nishant@smartjelly.ai
+<a href="https://star-history.com/#SmartJellyAi/smart-jelly&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=SmartJellyAi/smart-jelly&amp;type=Date&amp;theme=dark">
+    <img alt="Star history chart" src="https://api.star-history.com/svg?repos=SmartJellyAi/smart-jelly&amp;type=Date">
+  </picture>
+</a>

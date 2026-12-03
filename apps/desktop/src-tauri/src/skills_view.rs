@@ -641,7 +641,7 @@ fn nest(text: &str) -> String {
         .join("\n")
 }
 
-const SAVE_FAILED: &str = crate::os_words::by_os!("Smart Jelly could not save to your Downloads folder. Check that it may use Downloads in System Settings, Privacy & Security, Files and Folders, then try again.", "Smart Jelly could not save to your Downloads folder. Check that it may save to your Downloads folder in Windows Settings, then try again.");
+const SAVE_FAILED: &str = crate::app_paths::SAVE_TO_DOWNLOADS_FAILED;
 const WHERE: &str = "Downloads, Smart Jelly, Agent skills";
 
 fn reveal(path: &std::path::Path) {

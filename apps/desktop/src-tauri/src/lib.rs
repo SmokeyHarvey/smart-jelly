@@ -2864,6 +2864,9 @@ pub fn run() {
             // rebuilds any table whose width disagrees, asking the wrong
             // component for the number made every launch silently drop the
             // 1536-wide index the job worker had just paid to build.
+            // The first launch after 2026-12-03 also moves the old
+            // unencrypted LanceDB index in, once, in the background
+            // (vector_store.rs): an index still filling is not empty.
             startup_mark("opening the vector store");
             let vector_store = crate::rt::block_on(VectorStore::open());
             // An empty index beside a database that believes its events are
@@ -2872,7 +2875,7 @@ pub fn run() {
             // Clear the flags so embedding starts over for THIS index, and
             // queue the last week straight away; older events fill in as a
             // search touches them, the same as everywhere else.
-            if crate::rt::block_on(vector_store.row_count()) == 0 {
+            if !vector_store.importing() && crate::rt::block_on(vector_store.row_count()) == 0 {
                 let storage = app.state::<Storage>();
                 let forgotten = storage.forget_embeddings();
                 if forgotten > 0 {

@@ -1,4 +1,5 @@
 import { onOs } from "../../lib/os";
+import { fileName } from "../../lib/fileName";
 import { useEffect, useState } from "react";
 import { useFeatures } from "../../lib/features";
 import { listen } from "@tauri-apps/api/event";
@@ -276,7 +277,7 @@ function SendToAgent({ task }: { task: Task }) {
     if (state === "sent" && sent) {
       return (
         <span className="task-agent-sent">
-          <b>Added to {sent.path.replace(/^.*\//, "")}</b>
+          <b>Added to {fileName(sent.path)}</b>
           <button className="task-pane-btn" onClick={() => void navigator.clipboard.writeText(sent.path)}>
             Copy path
           </button>

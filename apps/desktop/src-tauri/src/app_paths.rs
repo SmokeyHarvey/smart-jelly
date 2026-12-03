@@ -57,21 +57,38 @@ pub fn db_file() -> PathBuf {
     db_dir().join("jellysync.db")
 }
 
-/// The vector index, beside the database whose event ids it holds.
+/// The vector index, beside the database whose event ids it holds, and
+/// encrypted with its key (vector_store.rs, 2026-12-03).
 ///
 /// It used to sit in the shared folder, so production and staging wrote
 /// one index keyed by two databases' ids: the same number was a different
 /// event in each, and a meaning search in one build could surface the
 /// other's text (found 2026-10-01 while moving one build's data
 /// into the other). An index is only meaningful next to its own
-/// database. Production's path is unchanged by this.
-pub fn vectors_dir() -> PathBuf {
-    db_dir().join("vectors.lance")
+/// database.
+#[cfg(test)]
+pub fn vectors_file() -> PathBuf {
+    db_dir().join(crate::vector_store::FILE_NAME)
 }
 
 pub fn logs_dir() -> PathBuf {
     logs_base().join(FOLDER)
 }
+
+/// The person's Downloads folder, where the system says it is: on Windows
+/// it is often moved (to OneDrive, another drive), so home + "Downloads"
+/// would save where they never look. Home + "Downloads" only when the
+/// system names none.
+pub fn downloads_dir() -> Option<PathBuf> {
+    dirs::download_dir().or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+}
+
+/// Said when a save into Downloads fails. A PC has no System Settings,
+/// Privacy & Security, Files and Folders.
+pub const SAVE_TO_DOWNLOADS_FAILED: &str = crate::os_words::by_os!(
+    "Smart Jelly could not save to your Downloads folder. Check that it may use Downloads in System Settings, Privacy & Security, Files and Folders, then try again.",
+    "Smart Jelly could not save to your Downloads folder. Check that the folder is there and has free space, then try again."
+);
 
 /// Moves one folder to its new name. `Some(line)` says what happened.
 fn move_folder(from: &Path, to: &Path) -> Option<String> {
@@ -126,6 +143,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sj-paths-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn downloads_is_a_folder_and_a_pc_is_not_sent_to_system_settings() {
+        let d = downloads_dir().expect("a Downloads folder");
+        assert!(d.is_absolute(), "{}", d.display());
+        assert!(d.file_name().is_some(), "{}", d.display());
+        assert!(SAVE_TO_DOWNLOADS_FAILED.contains("Downloads folder"));
+        assert_eq!(SAVE_TO_DOWNLOADS_FAILED.contains("System Settings"), !cfg!(windows));
     }
 
     #[test]

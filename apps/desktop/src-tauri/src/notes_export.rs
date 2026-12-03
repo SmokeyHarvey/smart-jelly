@@ -535,10 +535,9 @@ pub fn meeting_note_filename(note: &MeetingNote) -> String {
     format!("{day} {}.md", if title.is_empty() { "Meeting" } else { title.trim() })
 }
 
-/// ~/Downloads/Smart Jelly notes, made on first use.
+/// Downloads/Smart Jelly notes, made on first use.
 pub fn export_folder() -> Result<std::path::PathBuf, String> {
-    let home = dirs::home_dir().ok_or("Jelly could not find your home folder.")?;
-    let dir = home.join("Downloads").join("Smart Jelly notes");
+    let dir = crate::app_paths::downloads_dir().ok_or("Jelly could not find your Downloads folder.")?.join("Smart Jelly notes");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Jelly could not make the folder: {e}"))?;
     Ok(dir)
 }

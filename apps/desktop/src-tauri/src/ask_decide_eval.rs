@@ -309,13 +309,23 @@ fn ask_decide_eval() {
     assert!(crate::openai::prime_key_from_settings_for_tests(), "no hosted session (set JELLYSYNC_LIVE_TESTS=1)");
     assert!(crate::backend::session_token().is_some(), "the run goes through the hosted relay only");
     let storage = Storage::open_copy_for_tests().expect("a copy of the database");
-    // The vector index, cloned (copy-on-write) so the live one is never opened.
-    let live = crate::app_paths::vectors_dir();
-    let clone = std::env::temp_dir().join("jelly_decide_eval_vectors.lance");
+    // The vector index, cloned (copy-on-write) so the live one is never
+    // opened; an old LanceDB folder not yet moved in comes too, and is
+    // moved in on the clone.
+    let live = crate::app_paths::vectors_file();
+    let clone = std::env::temp_dir().join("jelly_decide_eval_vectors");
     let _ = std::fs::remove_dir_all(&clone);
-    let ok = std::process::Command::new("cp").arg("-cR").arg(&live).arg(&clone).status().map(|s| s.success()).unwrap_or(false);
-    assert!(ok, "could not clone the vector index");
-    let vectors = crate::rt::block_on(VectorStore::open_at(clone.to_str().unwrap(), crate::openai::EMBED_DIMENSION));
+    std::fs::create_dir_all(&clone).expect("a folder for the clone");
+    let names = [crate::vector_store::FILE_NAME.to_string(), format!("{}-wal", crate::vector_store::FILE_NAME), crate::vector_store::LEGACY_DIR.to_string()];
+    for name in names {
+        let from = live.with_file_name(&name);
+        if from.exists() {
+            let ok = std::process::Command::new("cp").arg("-cR").arg(&from).arg(clone.join(&name)).status().map(|s| s.success()).unwrap_or(false);
+            assert!(ok, "could not clone the vector index");
+        }
+    }
+    let key = crate::keychain::get_or_create_db_key();
+    let vectors = crate::rt::block_on(VectorStore::open_in(&clone, crate::openai::EMBED_DIMENSION, &key));
 
     let out_path = env("JELLY_DECIDE_EVAL_OUT").unwrap_or_else(|| std::env::temp_dir().join("jelly-decide-eval.json").to_string_lossy().to_string());
     let earlier: BTreeMap<String, Row> = std::fs::read_to_string(&out_path)

@@ -193,7 +193,7 @@ pub fn add_one(
     today_label: &str,
 ) -> Result<(std::path::PathBuf, usize), String> {
     let task = storage.get_task(task_id).ok_or("that task no longer exists")?;
-    let dir = dirs::download_dir().ok_or("no Downloads folder on this Mac")?;
+    let dir = crate::app_paths::downloads_dir().ok_or(crate::os_words::by_os!("no Downloads folder on this Mac", "no Downloads folder on this PC"))?;
     let path = dir.join(format!("jelly-tasks-{today_stamp}.md"));
 
     let existing = std::fs::read_to_string(&path).unwrap_or_default();

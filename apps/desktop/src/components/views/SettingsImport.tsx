@@ -1,14 +1,12 @@
-import { isWindows, onOs, OS } from "../../lib/os";
+import { onOs, OS } from "../../lib/os";
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../../lib/tauri";
-import { useFeatures } from "../../lib/features";
+import { fileName } from "../../lib/fileName";
 import type { Connector, ImportDone } from "../../types";
 
-/// The apps Jelly reads itself for to-dos, once the person allows each:
-/// their recent Notion pages and Apple Notes (brought.rs).
-type AppKind = "notion" | "notes";
-
+/// Notion, which Jelly can read itself for to-dos once it is connected
+/// (brought.rs). No longer a row here: Connected apps connects it.
 export const notionConnected = (all: Connector[]) => all.some((c) => c.hosted === "notion" && c.connected && !c.off);
 
 /// Notion's own sign-in in the browser, as on Connected apps. Rejects
@@ -19,7 +17,7 @@ export const connectNotion = () =>
   });
 
 /// Import memory from other AI apps and from files other apps export
-/// (meeting notes, dictation history). The card on Settings › Import
+/// (Granola's meeting notes, Wispr Flow's dictation). The card on Settings › Import
 /// memory, one row per source, and one dialog of two steps: get it from
 /// the other app, then add it here. Memory's own Import adds another
 /// agent's memory file and any file or pasted text to the same dialog.
@@ -47,19 +45,21 @@ Put everything in one code block so I can copy it. After the code block, say whe
 /// Hidden folders show in the Mac's file window with this.
 const HIDDEN = onOs("In the file window, press Command, Shift and full stop to see hidden folders.", "In the file window, type the folder's address at the top, or turn on Hidden items in File Explorer's View menu.");
 
+// The meeting notes CSV and the dictation ZIP are Granola's and Wispr
+// Flow's, named (owner, 2026-12-03: "show supermemory, granola, wisprflow").
 const FILES: Record<FileKind, { title: string; get: string; how: string; ext: string; drop: string; fine: string }> = {
   meetings_csv: {
-    title: "Import a meeting notes export",
-    get: "Export your meeting notes",
-    how: "In your meeting notes app, export your notes as a CSV file. Each row needs the meeting's date, and its summary or transcript.",
+    title: "Import from Granola",
+    get: "Get your notes from Granola",
+    how: "In Granola, open Settings, then Profile, and press Generate CSV. Granola emails you a link. Download the file within 24 hours.",
     ext: "csv",
     drop: "Drop the CSV file here",
-    fine: "Jelly adds each meeting with its summary and transcript. Rows with no summary and no transcript are left out.",
+    fine: "Jelly adds each meeting with its summary and transcript. Granola leaves out notes that have no summary.",
   },
   dictation_zip: {
-    title: "Import your dictation history",
-    get: "Download your dictation history",
-    how: "In your dictation app's settings, download your data. It comes as a ZIP file.",
+    title: "Import from Wispr Flow",
+    get: "Get your data from Wispr Flow",
+    how: "In Wispr Flow, open Settings, then Data and Privacy, and press Download your data. It comes as a ZIP file.",
     ext: "zip",
     drop: "Drop the ZIP file here",
     fine: "Jelly reads what is in the download and adds it to your memory.",
@@ -82,80 +82,51 @@ const FILES: Record<FileKind, { title: string; get: string; how: string; ext: st
   },
 };
 
+/// What the Import memory card opens: the import's kind, and the AI app
+/// named in its first step.
+type Opened = { kind: Kind; app?: string };
+
+/// Import memory shows AI apps' memory, Supermemory, Granola and Wispr Flow,
+/// each by name with its logo (owner, 2026-12-03: "instead of that show
+/// supermemory, granola, wisprflow, and AI apps like chatgpt, claude's
+/// memory"). Notion and Apple Notes stay in Connected apps.
 export function ImportMemoryCard({ onOpenSupermemory }: { onOpenSupermemory: () => void }) {
-  const [open, setOpen] = useState<Kind | null>(null);
-  const feature = useFeatures();
+  const [open, setOpen] = useState<Opened | null>(null);
   // Supermemory is connected on its own page (owner, 2026-12-03: "add
   // supermemory as connection or where you import memory from").
   const [smOn, setSmOn] = useState(false);
   useEffect(() => {
     void api.supermemoryStatus().then((s) => setSmOn(s.connected)).catch(() => {});
   }, []);
-  const [allowed, setAllowed] = useState<Record<AppKind, boolean>>({ notion: false, notes: false });
-  const [busy, setBusy] = useState<AppKind | null>(null);
-  const [said, setSaid] = useState<Partial<Record<AppKind, string>>>({});
-  useEffect(() => {
-    void api.connectorsList().then((all) => setAllowed((a) => ({ ...a, notion: notionConnected(all) }))).catch(() => {});
-    if (!isWindows) void api.checkAppleNotesAccess().then((s) => setAllowed((a) => ({ ...a, notes: s === "authorized" }))).catch(() => {});
-  }, []);
-  // The first press allows the app; the next one reads it.
-  const act = (kind: AppKind) => {
-    setBusy(kind);
-    setSaid((s) => ({ ...s, [kind]: undefined }));
-    const run = allowed[kind]
-      ? api.findFirstTodos([{ kind }]).then((r) => r.troubles[0]?.said ?? r.imports[0]?.note ?? "")
-      : (kind === "notion" ? connectNotion() : api.allowReadingNotes()).then(() => { setAllowed((a) => ({ ...a, [kind]: true })); return ""; });
-    run.then((note) => setSaid((s) => ({ ...s, [kind]: note || undefined }))).catch((e) => setSaid((s) => ({ ...s, [kind]: String(e) }))).finally(() => setBusy(null));
-  };
-  const app = (kind: AppKind, label: string, desc: string, allow: string) => (
-    <div className="set-row">
-      <div className="set-row-text">
-        <strong>{label}</strong>
-        <p>{said[kind] ?? desc}</p>
-      </div>
-      <div className="set-row-control">
-        <button type="button" className="set-row-button" disabled={busy !== null} onClick={() => act(kind)}>{!allowed[kind] ? allow : busy === kind ? "Reading" : "Find to-dos"}</button>
-      </div>
-    </div>
-  );
-  const row = (kind: Kind, label: string, desc: string, action: string) => (
-    <div className="set-row">
+  // A row with no logo keeps the logo's place, so every name lines up.
+  const row = (logo: string | null, label: string, desc: string, action: string, onClick: () => void) => (
+    <div className="set-row aa-row" key={label}>
+      {logo ? <img className="aa-icon" src={logo} alt="" width={36} height={36} decoding="async" /> : <span className="aa-icon" aria-hidden="true" />}
       <div className="set-row-text">
         <strong>{label}</strong>
         <p>{desc}</p>
       </div>
       <div className="set-row-control">
-        <button type="button" className="set-row-button" onClick={() => setOpen(kind)}>{action}</button>
+        <button type="button" className="set-row-button" onClick={onClick}>{action}</button>
       </div>
     </div>
   );
+  const ai = (logo: string, app: string) => row(logo, app, `What ${app} remembers about you. You copy a prompt, and it writes it out.`, "Start import", () => setOpen({ kind: "ai", app }));
   return (
     <section className="set-card">
       <h3 className="set-card-title">Import memory</h3>
       <p className="set-card-sub">Bring what other apps already know about you. Everything is added to your memory on this Mac.</p>
       <div className="set-rows">
-        {row("ai", "Another AI app", "ChatGPT, Gemini, Grok or any other. You copy a prompt, and it writes out what it knows about you.", "Start import")}
-        {row("meetings_csv", "Meeting notes export (CSV)", "Your meeting notes and transcripts, from the CSV file your notes app makes.", "Import")}
-        {row("dictation_zip", "Dictation history (ZIP)", "What you dictated, from your dictation app's data download.", "Import")}
-        <div className="set-row">
-          <div className="set-row-text">
-            <strong>Supermemory</strong>
-            <p>{`Your Supermemory, searched when you ask and read to this ${OS.computer}.`}</p>
-          </div>
-          <div className="set-row-control">
-            <button type="button" className="set-row-button" onClick={onOpenSupermemory}>{smOn ? "Open" : "Connect"}</button>
-          </div>
-        </div>
-        {app("notion", "Notion", "Your recent pages, read for to-dos and kept as memory.", "Connect")}
-        {!isWindows && feature("apple_notes") && app("notes", "Apple Notes", "Your recent notes, read for to-dos and kept as memory.", "Allow")}
+        {ai("/brand/chatgpt.png", "ChatGPT")}
+        {ai("/brand/claude.png", "Claude")}
+        {row(null, "Grok, Gemini or another AI app", "You copy a prompt, and it writes out what it knows about you.", "Start import", () => setOpen({ kind: "ai" }))}
+        {row("/brand/supermemory.png", "Supermemory", `Your Supermemory, searched when you ask and read to this ${OS.computer}.`, smOn ? "Open" : "Connect", onOpenSupermemory)}
+        {row("/brand/granola.png", "Granola", "Your meeting notes and transcripts, from the CSV file Granola makes for you.", "Import", () => setOpen({ kind: "meetings_csv" }))}
+        {row("/brand/wispr.png", "Wispr Flow", "What you dictated in Flow, from its data download.", "Import", () => setOpen({ kind: "dictation_zip" }))}
       </div>
-      {open && <ImportDialog kind={open} onClose={() => setOpen(null)} />}
+      {open && <ImportDialog kind={open.kind} app={open.app} onClose={() => setOpen(null)} />}
     </section>
   );
-}
-
-function fileName(path: string) {
-  return path.split("/").pop() ?? path;
 }
 
 /// The two steps of an import, and what it added once done. Settings shows
@@ -296,7 +267,7 @@ export function ImportFlow({
   );
 }
 
-export function ImportDialog({ kind, onClose }: { kind: Kind; onClose: () => void }) {
+export function ImportDialog({ kind, app, onClose }: { kind: Kind; app?: string; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const file = kind === "ai" ? null : FILES[kind];
@@ -317,10 +288,10 @@ export function ImportDialog({ kind, onClose }: { kind: Kind; onClose: () => voi
     <div className="cg-modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
       <div className="cg-modal im-modal" role="dialog" aria-modal="true" aria-labelledby="im-title">
         <div className="im-head">
-          <h2 id="im-title">{done ? "Added to your memory" : file ? file.title : "Import memory to Smart Jelly"}</h2>
+          <h2 id="im-title">{done ? "Added to your memory" : file ? file.title : app ? `Import from ${app}` : "Import memory to Smart Jelly"}</h2>
           <button type="button" className="im-x" aria-label="Close" disabled={busy} onClick={onClose}>✕</button>
         </div>
-        <ImportFlow kind={kind} onClose={onClose} onBusy={setBusy} onDone={() => setDone(true)} />
+        <ImportFlow kind={kind} app={app} onClose={onClose} onBusy={setBusy} onDone={() => setDone(true)} />
       </div>
     </div>
   );

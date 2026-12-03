@@ -28,7 +28,7 @@ export function ThinksStep({ preview, onOwnAi, onDone }: { preview: boolean; onO
           <span className="ob-plan-tag is-blank">·</span>
           <h3>Your own AI</h3>
           <div className="ob-plan-price">Your plan <small>no credits used</small></div>
-          <p className="ob-plan-line">A Claude or ChatGPT plan signed in on this {OS.computer}, or your own key.</p>
+          <p className="ob-plan-line">A Claude, ChatGPT, Gemini or Grok plan signed in on this {OS.computer}, or your own key.</p>
           <ul className="ob-plan-list">
             <li><Tick />Answers and to-dos use no credits</li>
             <li><Tick />You choose the model</li>

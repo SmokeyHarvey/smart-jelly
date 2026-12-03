@@ -50,7 +50,7 @@ const DECLINED: &str = "carry-from-pro-declined";
 /// What the open build's first launch writes (own_ai.rs): their presence
 /// means it is not a first launch.
 const OPEN_STARTED: &str = "open-started";
-const OWN_AI_FILE: &str = "own-ai";
+pub(crate) const OWN_AI_FILE: &str = "own-ai";
 /// This build's link, which Smart Jelly Pro opens to hand over.
 pub(crate) const OPEN_SCHEME: &str = "smartjelly-open";
 
@@ -60,7 +60,7 @@ const PER_BUILD: [&str; 3] = ["calendly-tokens", "google_connector", "supermemor
 
 /// What Smart Jelly Pro's own folder holds for every account and for the
 /// app itself: never moved with the first account's data.
-const LEAVE: [&str; 17] = [
+const LEAVE: [&str; 18] = [
     "account",
     "accounts.json",
     "account.handoff",
@@ -78,11 +78,13 @@ const LEAVE: [&str; 17] = [
     ".DS_Store",
     "moved-to-pro",
     "Logs",
+    crate::carry_on::BRING_BACK,
 ];
 
 // ---- words people read ------------------------------------------------------------------
 
 pub const QUIT_PRO_FIRST: &str = "Quit Smart Jelly Pro first, then press Carry on.";
+pub const QUIT_PRO_FIRST_BACK: &str = "Quit Smart Jelly Pro first, then press Bring it back here.";
 
 // ---- where things are ---------------------------------------------------------------
 
@@ -126,6 +128,38 @@ fn offer_at(s: &Sides) -> bool {
 /// Pro's data. Reads files only; nothing asks the Keychain yet.
 pub fn offer_now() -> bool {
     crate::own_ai::open_build() && offer_at(&Sides::from_open())
+}
+
+/// "Bring it back here" in the open build whose data went to Smart Jelly
+/// Pro (board 344 follow-up, owner approved 2026-12-03): this move again,
+/// when Smart Jelly Pro's active account has data here that has not moved.
+fn back_at(s: &Sides) -> bool {
+    s.open_base.join(crate::carry_on::MARKER).exists() && pro_data(&s.pro_base).is_some()
+}
+
+pub fn back_now() -> bool {
+    crate::own_ai::open_build() && back_at(&Sides::from_open())
+}
+
+/// Before the dialog: the move may start, and Smart Jelly Pro is not
+/// running. Reads files only; nothing asks the Keychain yet.
+pub(crate) fn back_check_at(s: &Sides, held: &dyn Fn(&Path) -> bool) -> Result<(), Failure> {
+    let Some((_, from)) = pro_data(&s.pro_base).filter(|_| back_at(s)) else { return Err(Failure::Failed("nothing to bring back".into())) };
+    if held(&from.join(DB_FILE)) {
+        return Err(Failure::Running);
+    }
+    Ok(())
+}
+
+pub(crate) fn back_check() -> Result<(), String> {
+    match back_check_at(&Sides::from_open(), &crate::carry_on::held_elsewhere) {
+        Ok(()) => Ok(()),
+        Err(Failure::Running) => Err(QUIT_PRO_FIRST_BACK.into()),
+        Err(Failure::Failed(e)) => {
+            println!("[carry-from-pro] {e}");
+            Err(DIDNT_WORK.into())
+        }
+    }
 }
 
 /// Smart Jelly Pro's database key's name for an account's folder.
@@ -602,6 +636,7 @@ pub fn pro_carry_check() -> Option<ProCarryCheck> {
 
 /// "Carry on": the move, then a restart into the moved folder. Waits on the
 /// Keychain's prompts and on the server; nothing holds a database meanwhile.
+/// From the first launch's offer, or from "Bring it back here".
 #[tauri::command]
 pub async fn pro_carry_start(app: AppHandle) -> Result<(), String> {
     let said = |f: Failure| match f {
@@ -611,7 +646,7 @@ pub async fn pro_carry_start(app: AppHandle) -> Result<(), String> {
             DIDNT_WORK.to_string()
         }
     };
-    if !offer_now() {
+    if !offer_now() && !back_now() {
         return Err(DIDNT_WORK.into());
     }
     let p = tauri::async_runtime::spawn_blocking(|| prepare(&Sides::from_open(), &RealVault, &crate::carry_on::held_elsewhere))
@@ -1096,9 +1131,77 @@ mod tests {
         cleanup(&s);
     }
 
+    /// "Bring it back here" in the open build whose data went to Smart Jelly
+    /// Pro: only then, only with Smart Jelly Pro quit, and it is this move.
+    #[test]
+    fn bring_it_back_here_runs_this_move_again_once_smart_jelly_pro_is_quit() {
+        let _jobs = crate::coding::test_jobs_dir("carry-from-pro-bring-back");
+        let s = sides();
+        let v = FakeVault::default();
+        pro_app(&s, &v, false);
+        // Nothing went to Smart Jelly Pro from here: nothing to bring back.
+        assert!(!back_at(&s));
+        assert!(matches!(back_check_at(&s, &free), Err(Failure::Failed(_))));
+
+        // There (this move), then back to Smart Jelly Pro (board 343).
+        carry(&s, &v).unwrap();
+        assert!(!back_at(&s), "the data is here");
+        let who = crate::carry_on::Who { email: "me@example.com".into(), token: "tok2".into() };
+        let slug = crate::carry_on::move_in(&s, &v, &who, &free).unwrap();
+        assert!(back_at(&s), "the open app says where it went, and can bring it back");
+
+        // Smart Jelly Pro is running: refused, and nothing changes.
+        assert_eq!(back_check_at(&s, &|_: &Path| true), Err(Failure::Running));
+        assert!(s.open_base.join(crate::carry_on::MARKER).exists() && !s.pro_base.join(MARKER).exists());
+        assert!(!open_dir(&s).exists());
+
+        // Quit: the same journaled move, the same dialog's "Carry on".
+        back_check_at(&s, &free).unwrap();
+        let p = prepare(&s, &v, &free).unwrap();
+        move_in_open(&s, &v, &p).unwrap();
+        assert!(open_dir(&s).join(DB_FILE).is_file());
+        assert!(!s.pro_base.join("accounts").join(&slug).join(DB_FILE).exists(), "a rename, not a copy");
+        assert!(!s.open_base.join(crate::carry_on::MARKER).exists(), "the open build opens as itself again");
+        assert!(s.pro_base.join(MARKER).exists());
+        assert!(!back_at(&s), "not offered twice");
+        cleanup(&s);
+    }
+
+    /// The encrypted vector index moves with the data, from an account's
+    /// own folder and from Smart Jelly Pro's folder itself (the first
+    /// account, moved file by file), and opens with the key carried over.
+    #[test]
+    fn the_encrypted_vector_index_moves_and_still_searches() {
+        use crate::vector_store::VectorStore;
+        let _jobs = crate::coding::test_jobs_dir("carry-from-pro-vectors");
+        for first in [false, true] {
+            let s = sides();
+            let v = FakeVault::default();
+            let from = pro_app(&s, &v, first);
+            let dim = 16;
+            let rows: Vec<(i64, Vec<f32>)> = (0..20).map(|i| (i, (0..dim).map(|j| ((i * 31 + j as i64) % 7) as f32 - 3.0).collect())).collect();
+            let index = crate::rt::block_on(VectorStore::open_in(&from, dim, &PRO_KEY));
+            crate::rt::block_on(index.upsert_many(&rows)).unwrap();
+            crate::rt::block_on(index.replace_questions("note", "n1", &[("pick up the keys".into(), rows[4].1.clone())])).unwrap();
+            let before = crate::rt::block_on(index.search(&rows[3].1, 5));
+            drop(index);
+
+            carry(&s, &v).unwrap();
+            let to = open_dir(&s);
+            assert!(!from.join(crate::vector_store::FILE_NAME).exists(), "first={first}: moved, not copied");
+            let key = v.get(OPEN_SVC, "db-encryption-key-local").unwrap().unwrap();
+            let index = crate::rt::block_on(VectorStore::open_in(&to, dim, &key));
+            assert_eq!(crate::rt::block_on(index.row_count()), 20, "first={first}");
+            assert_eq!(crate::rt::block_on(index.search(&rows[3].1, 5)), before, "first={first}");
+            assert_eq!(crate::rt::block_on(index.search_questions_of(&rows[4].1, &["note"], 1))[0].1, "n1");
+            drop(index);
+            cleanup(&s);
+        }
+    }
+
     #[test]
     fn the_words_hold_no_dash() {
-        for w in [QUIT_PRO_FIRST, DIDNT_WORK] {
+        for w in [QUIT_PRO_FIRST, QUIT_PRO_FIRST_BACK, DIDNT_WORK] {
             assert!(!w.contains('\u{2014}') && !w.contains('\u{2013}'), "{w}");
         }
     }

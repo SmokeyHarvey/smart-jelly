@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../../lib/tauri";
+import { fileName } from "../../lib/fileName";
 import { ImportDialog, type ImportKind } from "./SettingsImport";
 
 /// Memory, editable: every Memory tab and its data can be edited.
@@ -137,7 +138,7 @@ export function ImportExport({ onOpenSupermemory }: { onOpenSupermemory: () => v
     setExporting(true);
     setSaved(null);
     void api.exportMemory()
-      .then((r) => { if (r) setSaved(`Saved to ${r.folder}: ${r.path.split("/").pop()}`); })
+      .then((r) => { if (r) setSaved(`Saved to ${r.folder}: ${fileName(r.path)}`); })
       .catch((e) => setSaved(typeof e === "string" ? e : "Jelly could not write the file. Try again."))
       .finally(() => setExporting(false));
   };

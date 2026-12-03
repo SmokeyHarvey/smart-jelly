@@ -1,7 +1,9 @@
 //! macOS Keychain-backed encryption key for the SQLCipher database.
 //! Architecture doc's non-negotiable: "Everything encrypted at rest --
 //! SQLCipher-encrypted SQLite + encrypted LanceDB volume, keys in the
-//! macOS Keychain." This covers the SQLite half.
+//! macOS Keychain." One key covers both: the database and the vector
+//! index beside it (`vector_store.rs`, a SQLCipher file since 2026-12-03,
+//! no longer LanceDB).
 
 use rand::RngCore;
 #[cfg(target_os = "macos")]

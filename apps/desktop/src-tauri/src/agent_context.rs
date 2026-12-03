@@ -595,9 +595,9 @@ pub fn tool_agent_history(storage: &Storage, name: &str, query: &str) -> String 
 // export_agent_skills: a person can export what their agents learned, from a chat.
 
 /// Where the files go: beside what an agent's Library saves
-/// (`agents::agent_library_save`, ~/Downloads/Smart Jelly).
+/// (`agents::agent_library_save`, Downloads/Smart Jelly).
 pub(crate) fn export_dir() -> Option<std::path::PathBuf> {
-    dirs::home_dir().map(|h| h.join("Downloads").join("Smart Jelly").join("Agent skills"))
+    crate::app_paths::downloads_dir().map(|d| d.join("Smart Jelly").join("Agent skills"))
 }
 
 /// What the call asked for: an agent's name (empty for all of them) and,
@@ -724,7 +724,7 @@ pub(crate) fn export_to(dir: &std::path::Path, home: Option<&std::path::Path>, a
     }
     let count = |n: usize| format!("{n} skill{}", if n == 1 { "" } else { "s" });
     let mut said = match written.as_slice() {
-        [] if failed.is_some() => "Could not save the file: Smart Jelly could not write to the Downloads folder. Check that it may use Downloads in System Settings, Privacy & Security, Files and Folders, then try again.".to_string(),
+        [] if failed.is_some() => format!("Could not save the file. {}", crate::app_paths::SAVE_TO_DOWNLOADS_FAILED),
         [] if agents.len() == 1 => format!("{} has not written any skills yet. An agent writes one after a longer job, or when the user asks it to save what it did as a skill.", agents[0].name),
         [] => "None of the agents has written a skill yet. An agent writes one after a longer job, or when the user asks it to save what it did as a skill.".to_string(),
         [(p, n)] => format!("DONE: saved what {} learned ({}) as {}.", agents.iter().find(|a| !a.skills.is_empty()).map(|a| a.name.as_str()).unwrap_or("the agent"), count(*n), shown(p)),
@@ -770,7 +770,7 @@ pub fn tool_export_agent_skills(storage: &Storage, args: &serde_json::Value) -> 
             None => return format!("No agent called {:?}. The agents: {}.", asked.name, agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
         }
     };
-    let Some(dir) = export_dir() else { return crate::os_words::by_os!("Could not find the home folder on this Mac.", "Could not find the home folder on this PC.").into() };
+    let Some(dir) = export_dir() else { return crate::os_words::by_os!("Could not find the Downloads folder on this Mac.", "Could not find the Downloads folder on this PC.").into() };
     // Fresh from the server: an export is what the agent knows now.
     let mut served = skills_of(&picked, Duration::ZERO, 15);
     let to_export: Vec<ToExport> = picked

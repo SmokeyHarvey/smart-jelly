@@ -384,43 +384,53 @@ fn main() {
             continue;
         }
         let Ok(req) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
-        let id = req.get("id").cloned();
-        let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
-
-        let result = match method {
-            "initialize" => {
-                // A name given with `--as` stays (`set` keeps the first).
-                let name = req.pointer("/params/clientInfo/name").and_then(|n| n.as_str()).unwrap_or("unknown");
-                let _ = CLIENT.set(name.to_string());
-                // Tells the app this client is here; it may not be running.
-                let _ = ask(serde_json::json!({ "method": "hello" }));
-                Some(serde_json::json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": { "tools": {} },
-                "serverInfo": { "name": "smart-jelly", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": instructions(),
-                }))
-            }
-            "tools/list" => Some(tool_list()),
-            "tools/call" => {
-                let params = req.get("params").cloned().unwrap_or_default();
-                let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                let args = params.get("arguments").cloned().unwrap_or(serde_json::json!({}));
-                Some(call_tool(name, &args))
-            }
-            // Notifications carry no id and expect no reply.
-            _ if id.is_none() => None,
-            other => Some(serde_json::json!({
-                "error": { "code": -32601, "message": format!("method not found: {other}") }
-            })),
-        };
-
-        let (Some(result), Some(id)) = (result, id) else { continue };
-        let response = serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result });
+        let Some(response) = reply(&req) else { continue };
         if writeln!(stdout, "{response}").is_err() || stdout.flush().is_err() {
             break;
         }
     }
+}
+
+/// The whole JSON-RPC 2.0 message for one request: `result`, or an `error`
+/// beside `id` (never inside `result`, where a client reads it as success).
+/// `None` for a notification (no `id`), which expects no reply.
+fn reply(req: &serde_json::Value) -> Option<serde_json::Value> {
+    let id = req.get("id").cloned();
+    let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
+
+    let result = match method {
+        "initialize" => {
+            // A name given with `--as` stays (`set` keeps the first).
+            let name = req.pointer("/params/clientInfo/name").and_then(|n| n.as_str()).unwrap_or("unknown");
+            let _ = CLIENT.set(name.to_string());
+            // Tells the app this client is here; it may not be running.
+            let _ = ask(serde_json::json!({ "method": "hello" }));
+            Ok(serde_json::json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "smart-jelly", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": instructions(),
+            }))
+        }
+        // MCP: a client may ping to check the server is alive; the answer is
+        // an empty result.
+        "ping" => Ok(serde_json::json!({})),
+        "tools/list" => Ok(tool_list()),
+        "tools/call" => {
+            let params = req.get("params").cloned().unwrap_or_default();
+            let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(serde_json::json!({}));
+            Ok(call_tool(name, &args))
+        }
+        other => Err(serde_json::json!({ "code": -32601, "message": format!("method not found: {other}") })),
+    };
+
+    // Notifications carry no id and expect no reply.
+    let id = id?;
+    Some(match result {
+        Ok(result) => serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err(error) => serde_json::json!({ "jsonrpc": "2.0", "id": id, "error": error }),
+    })
 }
 
 #[cfg(test)]
@@ -465,6 +475,35 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), n, "each tool once");
+    }
+
+    #[test]
+    fn ping_gets_an_empty_result() {
+        let r = reply(&serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })).unwrap();
+        assert_eq!(r, serde_json::json!({ "jsonrpc": "2.0", "id": 1, "result": {} }));
+    }
+
+    #[test]
+    fn an_unknown_method_gets_a_top_level_error_and_no_result() {
+        let r = reply(&serde_json::json!({ "jsonrpc": "2.0", "id": "a", "method": "nope" })).unwrap();
+        assert_eq!(r["jsonrpc"], "2.0");
+        assert_eq!(r["id"], "a");
+        assert_eq!(r["error"]["code"], -32601);
+        assert!(r["error"]["message"].as_str().unwrap().contains("nope"));
+        assert!(r.get("result").is_none(), "{r}");
+    }
+
+    #[test]
+    fn a_notification_gets_no_reply() {
+        assert_eq!(reply(&serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })), None);
+        assert_eq!(reply(&serde_json::json!({ "jsonrpc": "2.0", "method": "ping" })), None);
+    }
+
+    #[test]
+    fn tools_list_is_a_result() {
+        let r = reply(&serde_json::json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/list" })).unwrap();
+        assert!(r["result"]["tools"].is_array());
+        assert!(r.get("error").is_none());
     }
 
     #[test]

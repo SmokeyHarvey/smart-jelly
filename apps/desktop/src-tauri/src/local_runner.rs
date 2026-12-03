@@ -71,7 +71,7 @@ fn cut_short_words(app: &str) -> String {
 /// What a person calls the app a run was kept under: their plan, not
 /// the tool.
 fn says_for(app: &str) -> &str {
-    [Engine::Claude, Engine::Codex].into_iter().find(|e| e.name() == app).map_or(app, |e| e.says())
+    Engine::ALL.into_iter().find(|e| e.name() == app).map_or(app, |e| e.says())
 }
 /// The Dream page's reason for a run the person stopped.
 const STOPPED_BY_THEM: &str = "You stopped it.";
@@ -80,10 +80,13 @@ const HANDED_IN_FOR_IT: &str = "Finished. The full result is in this to-do's cha
 const NOT_OPEN: &str = "That to-do is no longer here.";
 
 /// The app's row in Settings, Agents, AI & apps: its switches apply.
+/// Antigravity and Grok Build have no row there yet, so nothing is
+/// switched off for them: their own id holds the defaults.
 fn row_of(engine: Engine) -> &'static str {
     match engine {
         Engine::Claude => "claude_code",
         Engine::Codex => "codex",
+        Engine::Gemini | Engine::Grok => engine.id(),
     }
 }
 
@@ -462,6 +465,7 @@ for a in "$@"; do
   printf '%s\n' "$a" >> "$me.argv"
   if [ "$prev" = "--system-prompt-file" ]; then cat "$a" > "$me.system"; stat -f '%Lp' "$a" > "$me.mode" 2>/dev/null || stat -c '%a' "$a" > "$me.mode"; fi
   if [ "$prev" = "--mcp-config" ]; then cat "$a" > "$me.mcp"; fi
+  if [ "$prev" = "--prompt-file" ]; then cat "$a" > "$me.promptfile"; fi
   prev="$a"
 done
 pwd > "$me.cwd"
@@ -821,13 +825,44 @@ exit 0
         assert!(sent.starts_with("You do one to-do for a person") && sent.contains("THE TO-DO: Write the launch post") && !sent.contains("jelly:"), "{sent}");
     }
 
+    /// Antigravity and Grok Build are not on the computer this was
+    /// written on: a to-do on each, against the stand-in. Jelly's tools
+    /// are not given to them, so Jelly hands their answer in for them.
+    #[test]
+    fn a_to_do_on_gemini_or_grok_is_handed_in_for_it_with_no_tool_that_writes() {
+        let gemini = [
+            serde_json::json!({ "event": "step_update", "step_update": { "step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "The post." } }),
+            serde_json::json!({ "event": "result", "result": { "status": "SUCCESS", "response": "The post.", "usage": { "input_tokens": 5, "output_tokens": 2 } } }),
+        ];
+        let grok = [serde_json::json!({ "type": "text", "data": "The post." }), serde_json::json!({ "type": "end", "stopReason": "end_turn", "usage": { "input_tokens": 5, "output_tokens": 2 } })];
+        for (engine, lines, app) in [(Engine::Gemini, &gemini[..], "Antigravity CLI"), (Engine::Grok, &grok[..], "Grok Build")] {
+            let s = Storage::in_memory_for_tests();
+            let t = to_do(&s);
+            let out: String = lines.iter().map(|l| format!("{l}\n")).collect();
+            let fake = Fake::new(engine, &out, true);
+            let run = begin(&s, &t.id, crate::jobs::now_ms()).unwrap();
+            assert_eq!(status()[0].app, engine.says(), "named by their plan");
+            let Ended::ForIt(h) = finish(&s, &run, "") else { panic!("{app}: not handed in") };
+            done(&s, &t.id);
+            assert_eq!(h.from, app);
+            assert_eq!(chat(&s, &t), vec![format!("{app} finished this. Nothing has been sent.\n\nThe post.")]);
+            assert_eq!(state(&s, &t), Some("needs_ok"), "it waits for their approval");
+            let argv = fake.argv();
+            assert!(!argv.iter().any(|a| a.contains("smart-jelly") || a.contains("mcp") || a.contains("skip-permissions") || a == "--yolo"), "{argv:?}");
+            let sent = if engine == Engine::Gemini { fake.got("stdin") } else { fake.got("promptfile") };
+            assert!(sent.contains("You do one to-do for a person") && sent.contains("You have no tools to reach Jelly here") && sent.contains("THE TO-DO: Write the launch post") && !sent.contains("jelly:"), "{sent}");
+            assert!(!argv.iter().any(|a| a.contains("launch post")), "nothing of the work rides on the command line");
+        }
+    }
+
     #[test]
     fn only_with_no_account_is_a_pick_a_run_here() {
         // A test is never in the mode with no account: the pick goes where it did.
         assert!(!takes("claude_code") && !takes("codex") && !takes("cursor"));
-        assert_eq!((row_of(Engine::Claude), row_of(Engine::Codex)), ("claude_code", "codex"));
+        assert_eq!((row_of(Engine::Claude), row_of(Engine::Codex), row_of(Engine::Gemini), row_of(Engine::Grok)), ("claude_code", "codex", "agy", "grok"));
         // A sentence a person reads names their plan, not the tool.
         assert_eq!((says_for("Claude Code"), says_for("Codex"), says_for("Another")), ("Claude", "ChatGPT", "Another"));
+        assert_eq!((says_for("Antigravity CLI"), says_for("Grok Build")), ("Gemini", "Grok"));
         for words in [failed_words("Codex"), timed_out_words("Codex"), busy_words("Codex"), not_started_words("Codex"), cut_short_words("Codex"), STOPPED_BY_THEM.to_string(), HANDED_IN_FOR_IT.to_string(), NOT_OPEN.to_string()] {
             plain(&words);
         }

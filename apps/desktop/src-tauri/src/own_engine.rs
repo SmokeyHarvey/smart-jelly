@@ -1,6 +1,10 @@
 //! Thinking with an AI plan the person already has, through that
 //! company's own command-line app, already installed and signed in on
-//! this computer: Claude (`claude`) or ChatGPT (`codex`).
+//! this computer: Claude (`claude`), ChatGPT (`codex`), Gemini (`agy`,
+//! Google's Antigravity CLI, which replaced the Gemini CLI for personal
+//! Google AI plans on 2026-06-18) or Grok (`grok`, xAI's Grok Build).
+//! Owner, 2026-12-03: "Agents are free and run on your ChatGPT, Claude or
+//! other AI plan".
 //!
 //! Jelly only finds what is there and uses it. It installs nothing, signs
 //! nobody in or out, and when the app is missing or signed out it shows
@@ -35,13 +39,20 @@ const SERVER: &str = "smart-jelly";
 pub enum Engine {
     Claude,
     Codex,
+    /// Google's Antigravity CLI, on a Google AI plan.
+    Gemini,
+    /// xAI's Grok Build, on a SuperGrok or X Premium+ plan.
+    Grok,
 }
 
 impl Engine {
+    /// The app's command, as it is installed.
     pub fn id(self) -> &'static str {
         match self {
             Engine::Claude => "claude",
             Engine::Codex => "codex",
+            Engine::Gemini => "agy",
+            Engine::Grok => "grok",
         }
     }
 
@@ -49,6 +60,8 @@ impl Engine {
         match self {
             Engine::Claude => "Claude Code",
             Engine::Codex => "Codex",
+            Engine::Gemini => "Antigravity CLI",
+            Engine::Grok => "Grok Build",
         }
     }
 
@@ -57,10 +70,20 @@ impl Engine {
         match self {
             Engine::Claude => "Claude",
             Engine::Codex => "ChatGPT",
+            Engine::Gemini => "Gemini",
+            Engine::Grok => "Grok",
         }
     }
 
-    const ALL: [Engine; 2] = [Engine::Claude, Engine::Codex];
+    pub(crate) const ALL: [Engine; 4] = [Engine::Claude, Engine::Codex, Engine::Gemini, Engine::Grok];
+
+    /// Jelly's memory tools can reach the app through its relay: only
+    /// where the app takes a server for one run without its own settings
+    /// being changed. Antigravity and Grok Build take one only from their
+    /// own settings files, which Jelly does not write.
+    fn takes_relay(self) -> bool {
+        matches!(self, Engine::Claude | Engine::Codex)
+    }
 
     fn idx(self) -> usize {
         self as usize
@@ -71,6 +94,8 @@ impl Engine {
         match self {
             Engine::Claude => "own_claude",
             Engine::Codex => "own_codex",
+            Engine::Gemini => "own_gemini",
+            Engine::Grok => "own_grok",
         }
     }
 
@@ -78,6 +103,8 @@ impl Engine {
         match with {
             ThinksWith::Claude => Some(Engine::Claude),
             ThinksWith::Codex => Some(Engine::Codex),
+            ThinksWith::Gemini => Some(Engine::Gemini),
+            ThinksWith::Grok => Some(Engine::Grok),
             ThinksWith::Key => None,
         }
     }
@@ -122,22 +149,22 @@ impl Account {
     }
 
     /// The app that serves it. None: this build cannot serve it, and it
-    /// is never listed. Gemini's and Grok's own command-line apps answer
-    /// one prompt, but their makers' documentation (read 2026-12-02)
-    /// names no command that says whether the app is signed in without
-    /// asking a model, so neither is offered.
+    /// is never listed.
     pub fn engine(self) -> Option<Engine> {
-        match self {
-            Account::Claude => Some(Engine::Claude),
-            Account::ChatGpt => Some(Engine::Codex),
-            Account::Gemini | Account::Grok => None,
-        }
+        Some(match self {
+            Account::Claude => Engine::Claude,
+            Account::ChatGpt => Engine::Codex,
+            Account::Gemini => Engine::Gemini,
+            Account::Grok => Engine::Grok,
+        })
     }
 
     fn with(self) -> Option<ThinksWith> {
         self.engine().map(|e| match e {
             Engine::Claude => ThinksWith::Claude,
             Engine::Codex => ThinksWith::Codex,
+            Engine::Gemini => ThinksWith::Gemini,
+            Engine::Grok => ThinksWith::Grok,
         })
     }
 
@@ -145,6 +172,8 @@ impl Account {
         match engine {
             Engine::Claude => Account::Claude,
             Engine::Codex => Account::ChatGpt,
+            Engine::Gemini => Account::Gemini,
+            Engine::Grok => Account::Grok,
         }
     }
 }
@@ -304,7 +333,7 @@ pub fn model_arg(engine: Engine, tier: Tier, chosen: Option<&str>) -> Option<Str
             Some("default") => None,
             Some(m) => Some(m.to_string()),
         },
-        (Engine::Codex, _) => chosen.filter(|m| *m != "default").map(str::to_string),
+        (Engine::Codex | Engine::Gemini | Engine::Grok, _) => chosen.filter(|m| *m != "default").map(str::to_string),
     }
 }
 
@@ -316,15 +345,18 @@ fn effort_arg(tier: Tier, chosen: Option<&str>) -> Option<String> {
 /// A model and an effort; None is unset.
 type Pick = (Option<String>, Option<String>);
 
+/// One of each per engine, in `Engine::ALL`'s order.
+const ENGINES: usize = Engine::ALL.len();
+
 #[cfg(not(test))]
-static PICKED: Mutex<[Pick; 2]> = Mutex::new([(None, None), (None, None)]);
+static PICKED: Mutex<[Pick; ENGINES]> = Mutex::new([const { (None, None) }; ENGINES]);
 #[cfg(test)]
 thread_local! {
     /// Each test has its own picks.
-    static PICKED: std::cell::RefCell<[Pick; 2]> = const { std::cell::RefCell::new([(None, None), (None, None)]) };
+    static PICKED: std::cell::RefCell<[Pick; ENGINES]> = const { std::cell::RefCell::new([const { (None, None) }; ENGINES]) };
 }
 
-fn picks<R>(f: impl FnOnce(&mut [Pick; 2]) -> R) -> R {
+fn picks<R>(f: impl FnOnce(&mut [Pick; ENGINES]) -> R) -> R {
     #[cfg(not(test))]
     return f(&mut PICKED.lock().unwrap());
     #[cfg(test)]
@@ -355,6 +387,8 @@ fn option_keys(engine: Engine) -> (&'static str, &'static str) {
     match engine {
         Engine::Claude => ("own_ai_model", "own_ai_effort"),
         Engine::Codex => ("own_ai_model_chatgpt", "own_ai_effort_chatgpt"),
+        Engine::Gemini => ("own_ai_model_gemini", "own_ai_effort_gemini"),
+        Engine::Grok => ("own_ai_model_grok", "own_ai_effort_grok"),
     }
 }
 
@@ -480,11 +514,11 @@ const PATIENCE: Duration = Duration::from_secs(600);
 /// whether the app gave that time itself. One for each account.
 type LimitCell = (AtomicI64, AtomicBool);
 #[cfg(not(test))]
-static LIMIT: [LimitCell; 2] = [(AtomicI64::new(0), AtomicBool::new(false)), (AtomicI64::new(0), AtomicBool::new(false))];
+static LIMIT: [LimitCell; ENGINES] = [const { (AtomicI64::new(0), AtomicBool::new(false)) }; ENGINES];
 #[cfg(test)]
 thread_local! {
     /// Each test has its own, so one test's limit stops no other's work.
-    static LIMIT: [LimitCell; 2] = const { [(AtomicI64::new(0), AtomicBool::new(false)), (AtomicI64::new(0), AtomicBool::new(false))] };
+    static LIMIT: [LimitCell; ENGINES] = const { [const { (AtomicI64::new(0), AtomicBool::new(false)) }; ENGINES] };
 }
 const LIMIT_GUESS: Duration = Duration::from_secs(15 * 60);
 
@@ -548,13 +582,13 @@ pub struct Usage {
 }
 
 #[cfg(not(test))]
-static USAGE: Mutex<[Option<Usage>; 2]> = Mutex::new([None, None]);
+static USAGE: Mutex<[Option<Usage>; ENGINES]> = Mutex::new([const { None }; ENGINES]);
 #[cfg(test)]
 thread_local! {
-    static USAGE: std::cell::RefCell<[Option<Usage>; 2]> = const { std::cell::RefCell::new([None, None]) };
+    static USAGE: std::cell::RefCell<[Option<Usage>; ENGINES]> = const { std::cell::RefCell::new([const { None }; ENGINES]) };
 }
 
-fn usages<R>(f: impl FnOnce(&mut [Option<Usage>; 2]) -> R) -> R {
+fn usages<R>(f: impl FnOnce(&mut [Option<Usage>; ENGINES]) -> R) -> R {
     #[cfg(not(test))]
     return f(&mut USAGE.lock().unwrap());
     #[cfg(test)]
@@ -647,6 +681,10 @@ fn scrubbed<'a>(engine: Engine, names: impl Iterator<Item = &'a str>) -> Vec<Str
     let fixed: &[&str] = match engine {
         Engine::Claude => &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDECODE"],
         Engine::Codex => &["OPENAI_API_KEY", "CODEX_API_KEY"],
+        // A key here would bill a developer account in place of the plan,
+        // and ADC would sign in as a cloud project.
+        Engine::Gemini => &["GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH"],
+        Engine::Grok => &["XAI_API_KEY"],
     };
     let mut out: Vec<String> = fixed.iter().map(|s| s.to_string()).collect();
     if engine == Engine::Claude {
@@ -800,6 +838,9 @@ struct Reading {
     model: Option<String>,
     tokens: (i64, i64),
     used_tools: Vec<String>,
+    /// Antigravity's answer step being written, and whether its words
+    /// came in pieces.
+    step: Option<(i64, bool)>,
 }
 
 /// One line of Claude Code's output: its single result object, or one
@@ -913,6 +954,173 @@ fn read_codex(r: &mut Reading, line: &str) -> bool {
     }
 }
 
+/// Whether an app's own error words say the plan's limit is reached. The
+/// apps below give no status for it in their documentation, only words.
+fn limit_words_in(error: &str) -> bool {
+    let low = error.to_lowercase();
+    ["usage limit", "rate limit", "quota", "resource_exhausted", "too many requests", "429"].iter().any(|w| low.contains(w))
+}
+
+/// One line of Antigravity's `--output-format stream-json` output, as its
+/// documentation shows it (read 2026-12-03,
+/// antigravity.google/docs/cli/headless): `step_update` events whose
+/// `agent_response` steps carry `text_delta`, and one `result` per turn
+/// with `status`, `response`, `error` and `usage`. NOT RUN against a
+/// real, signed-in Antigravity: it is not on the computer this was
+/// written on. It reports token counts and nothing about a plan's limits
+/// in this mode, so no usage is kept for it.
+fn read_gemini(r: &mut Reading, line: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else { return false };
+    let s = |p: &str| v.pointer(p).and_then(|x| x.as_str());
+    match s("/event") {
+        Some("step_update") => {
+            let step = v.get("step_update").unwrap_or(&serde_json::Value::Null);
+            let at = step.get("step_index").and_then(|i| i.as_i64()).unwrap_or(-1);
+            match step.get("step_type").and_then(|t| t.as_str()) {
+                Some("tool") => {
+                    if step.get("state").and_then(|t| t.as_str()) == Some("ACTIVE") {
+                        r.used_tools.push(step.get("tool_name").and_then(|n| n.as_str()).unwrap_or("").to_string());
+                    }
+                }
+                Some("agent_response") => {
+                    let delta = step.get("text_delta").and_then(|t| t.as_str()).unwrap_or("");
+                    let done = step.get("state").and_then(|t| t.as_str()) == Some("DONE");
+                    // A new answer step starts the words over.
+                    if r.step.is_none_or(|(i, _)| i != at) {
+                        r.so_far.clear();
+                        r.step = Some((at, false));
+                    }
+                    if delta.is_empty() {
+                        return false;
+                    }
+                    let pieces = r.step.is_some_and(|(_, p)| p);
+                    // The documentation shows a finished step carrying its
+                    // whole text; after pieces it may repeat them, all or
+                    // the last, and is not added twice.
+                    if done && pieces {
+                        if delta.starts_with(r.so_far.as_str()) {
+                            r.so_far = delta.to_string();
+                        } else if !r.so_far.ends_with(delta) {
+                            r.so_far.push_str(delta);
+                        }
+                    } else {
+                        r.so_far.push_str(delta);
+                        if !done {
+                            r.step = Some((at, true));
+                        }
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        Some("result") => {
+            let res = v.get("result").unwrap_or(&serde_json::Value::Null);
+            let rs = |k: &str| res.get(k).and_then(|x| x.as_str());
+            let error = rs("error").unwrap_or("").trim();
+            r.tokens = (res.pointer("/usage/input_tokens").and_then(|x| x.as_i64()).unwrap_or(0), res.pointer("/usage/output_tokens").and_then(|x| x.as_i64()).unwrap_or(0));
+            if rs("status") == Some("SUCCESS") && error.is_empty() {
+                r.result = Some(rs("response").unwrap_or("").trim().to_string());
+            } else {
+                r.limited |= limit_words_in(error);
+                r.failed = Some(format!("{}: {}", rs("status").unwrap_or("?"), error.chars().take(200).collect::<String>()));
+            }
+        }
+        _ => {}
+    }
+    false
+}
+
+/// One line of Grok Build's `--output-format streaming-json` output, as
+/// its user guide shows it (read 2026-12-03, docs/user-guide/
+/// 14-headless-mode.md in xai-org/grok-build): `text` pieces, `tool_call`,
+/// `end` last with the usage, or `error` with a message. NOT RUN against
+/// a real, signed-in Grok Build: it is not on the computer this was
+/// written on. It reports token counts and no plan limits, so no usage is
+/// kept for it.
+fn read_grok(r: &mut Reading, line: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else { return false };
+    let s = |p: &str| v.pointer(p).and_then(|x| x.as_str());
+    match s("/type") {
+        Some("text") => {
+            let piece = s("/data").unwrap_or("");
+            if !piece.is_empty() {
+                r.so_far.push_str(piece);
+                return true;
+            }
+        }
+        Some("tool_call") => r.used_tools.push(s("/toolName").unwrap_or("").to_string()),
+        Some("end") => {
+            r.tokens = (v.pointer("/usage/input_tokens").and_then(|x| x.as_i64()).unwrap_or(0), v.pointer("/usage/output_tokens").and_then(|x| x.as_i64()).unwrap_or(0));
+            r.model = v.get("modelUsage").and_then(|m| m.as_object()).and_then(|m| m.keys().next().cloned());
+            if r.failed.is_none() {
+                r.result = Some(r.so_far.trim().to_string());
+            }
+        }
+        Some("error") => {
+            let message = s("/message").unwrap_or("error");
+            r.limited |= limit_words_in(message);
+            r.failed = Some(message.chars().take(200).collect());
+        }
+        _ => {}
+    }
+    false
+}
+
+/// What an app is handed on its input with Jelly's instructions ahead of
+/// the prompt: Antigravity takes one message as a JSON line, the others
+/// take the text as it is.
+fn input_for(engine: Engine, system: &str, prompt: &str) -> Vec<u8> {
+    let text = format!("{system}\n\n{prompt}");
+    match engine {
+        Engine::Gemini => format!("{}\n", serde_json::json!({ "event": "user", "message": { "content": text } })).into_bytes(),
+        _ => text.into_bytes(),
+    }
+}
+
+/// Antigravity's own tools are held to what needs no OK: in its default
+/// mode, with nobody there to approve, anything that writes or runs is
+/// refused and the run goes on (its headless documentation). The
+/// terminal sandbox contains it further. Its documentation gives no flag
+/// to keep a conversation from being saved.
+fn gemini_args(model: Option<&str>, effort: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = ["--input-format", "stream-json", "--output-format", "stream-json", "--mode", "default", "--sandbox", "--disable-slash-commands"].map(String::from).to_vec();
+    if let Some(m) = model {
+        args.extend(["--model".to_string(), m.to_string()]);
+    }
+    if let Some(e) = effort {
+        args.extend(["--effort".to_string(), e.to_string()]);
+    }
+    args
+}
+
+/// Grok Build's own tools: a to-do may look things up on the web, an
+/// answer may not; nothing may run a command, write, edit, read the
+/// person's files, start a helper of its own or reach another server.
+/// Every flag is one its user guide lists for headless runs. It keeps
+/// each run as a session; the guide gives no flag against that.
+fn grok_args(prompt_file: &str, turns: usize, web: bool, model: Option<&str>, effort: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = vec!["--prompt-file".into(), prompt_file.into()];
+    args.extend(["--output-format", "streaming-json", "--no-auto-update", "--no-memory", "--max-turns"].map(String::from));
+    args.push(turns.to_string());
+    args.extend(["--permission-mode", "dontAsk", "--disallowed-tools", "Agent"].map(String::from));
+    for rule in ["Bash", "Edit", "Write", "Read", "Grep", "MCPTool"] {
+        args.extend(["--deny".to_string(), rule.to_string()]);
+    }
+    if web {
+        args.extend(["--tools".to_string(), "web_search,web_fetch".to_string()]);
+    } else {
+        args.extend(["--disable-web-search".to_string(), "--deny".to_string(), "WebFetch".to_string()]);
+    }
+    if let Some(m) = model {
+        args.extend(["-m".to_string(), m.to_string()]);
+    }
+    if let Some(e) = effort {
+        args.extend(["--effort".to_string(), e.to_string()]);
+    }
+    args
+}
+
 /// The first JSON value in an answer, as written: any words or code
 /// fence around it are dropped.
 pub fn first_json(text: &str) -> Option<String> {
@@ -1001,6 +1209,11 @@ fn ask(a: Ask) -> Result<String, DeliberationError> {
     let Some(bin) = binary(engine) else {
         return Err(fail(not_here(engine)));
     };
+    // Their documentation gives these two a picture by no way Jelly can
+    // use for one request: said plainly, never sent elsewhere instead.
+    if a.jpeg.is_some() && matches!(engine, Engine::Gemini | Engine::Grok) {
+        return Err(fail(format!("{name} can't look at pictures here. Pick Claude or ChatGPT in Settings \u{203a} How Jelly thinks for that.")));
+    }
     let relay = if a.tools && engine == Engine::Claude { relay() } else { None };
     if a.tools {
         system = format!("{system}\n\n{}", tools_sentence(relay.is_some()));
@@ -1028,10 +1241,7 @@ fn ask(a: Ask) -> Result<String, DeliberationError> {
     let mut reading = Reading::default();
     let ran = {
         let mut on_line = |line: &str| {
-            let grew = match engine {
-                Engine::Claude => read_claude(&mut reading, line),
-                Engine::Codex => read_codex(&mut reading, line),
-            };
+            let grew = read_line(engine, &mut reading, line);
             match (grew, a.on_text) {
                 (true, Some(show)) => show(&reading.so_far),
                 _ => true,
@@ -1107,6 +1317,23 @@ fn ask(a: Ask) -> Result<String, DeliberationError> {
                 drop(picture);
                 ran?
             }
+            Engine::Gemini => {
+                // NOT RUN against a real, signed-in Antigravity (see
+                // `read_gemini`): one message on its input, then its input
+                // closes, which ends the session.
+                let args = gemini_args(model.as_deref(), effort.as_deref());
+                run(command(engine, &bin, &args), input_for(engine, &system, &prompt), limit, a.stop, &mut on_line).map_err(cannot_start)?
+            }
+            Engine::Grok => {
+                // NOT RUN against a real, signed-in Grok Build (see
+                // `read_grok`): the prompt goes in a private file, not on
+                // its command line.
+                let file = Private::write("prompt.txt", &input_for(engine, &system, &prompt)).map_err(cannot_start)?;
+                let args = grok_args(&file.arg(), 1, false, model.as_deref(), effort.as_deref());
+                let ran = run(command(engine, &bin, &args), Vec::new(), limit, a.stop, &mut on_line).map_err(cannot_start);
+                drop(file);
+                ran?
+            }
         }
     };
 
@@ -1158,6 +1385,16 @@ fn ask(a: Ask) -> Result<String, DeliberationError> {
         });
     }
     Ok(text)
+}
+
+/// One line of whichever app's output.
+fn read_line(engine: Engine, r: &mut Reading, line: &str) -> bool {
+    match engine {
+        Engine::Claude => read_claude(r, line),
+        Engine::Codex => read_codex(r, line),
+        Engine::Gemini => read_gemini(r, line),
+        Engine::Grok => read_grok(r, line),
+    }
 }
 
 /// What is said when the app is not on this computer.
@@ -1252,7 +1489,8 @@ pub(crate) fn task_setup() -> Result<TaskSetup, String> {
     let bin = binary(engine).ok_or_else(|| not_here(engine))?;
     let (model, effort) = picked(engine);
     // The person's own work: their model and effort, as their answers get.
-    Ok(TaskSetup { engine, bin, relay: relay(), model: model_arg(engine, Tier::Flagship, model.as_deref()), effort: effort_arg(Tier::Flagship, effort.as_deref()), hand_in: true })
+    let relay = if engine.takes_relay() { relay() } else { None };
+    Ok(TaskSetup { engine, bin, relay, model: model_arg(engine, Tier::Flagship, model.as_deref()), effort: effort_arg(Tier::Flagship, effort.as_deref()), hand_in: true })
 }
 
 /// How a to-do's run ended. At most one of the flags is set.
@@ -1268,6 +1506,8 @@ pub(crate) struct TaskRan {
     pub could_not_start: bool,
 }
 
+/// `system_file` is Claude's instructions file, or Grok's prompt file
+/// with the instructions ahead of the brief.
 fn task_args(setup: &TaskSetup, system_file: Option<&str>, config_file: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     match setup.engine {
@@ -1315,6 +1555,10 @@ fn task_args(setup: &TaskSetup, system_file: Option<&str>, config_file: Option<&
             }
             args.push("-".into());
         }
+        // NOT RUN against the real apps (see `read_gemini`, `read_grok`).
+        // No relay: Jelly's tools are not given to them.
+        Engine::Gemini => args = gemini_args(setup.model.as_deref(), setup.effort.as_deref()),
+        Engine::Grok => args = grok_args(system_file.unwrap_or_default(), TASK_TURNS, true, setup.model.as_deref(), setup.effort.as_deref()),
     }
     args
 }
@@ -1349,10 +1593,7 @@ pub(crate) fn run_task(setup: &TaskSetup, system: &str, prompt: &str, limit: Dur
     let started = Instant::now();
     let mut reading = Reading::default();
     let mut on_line = |line: &str| {
-        match engine {
-            Engine::Claude => read_claude(&mut reading, line),
-            Engine::Codex => read_codex(&mut reading, line),
-        };
+        read_line(engine, &mut reading, line);
         true
     };
     let ran = match engine {
@@ -1365,7 +1606,11 @@ pub(crate) fn run_task(setup: &TaskSetup, system: &str, prompt: &str, limit: Dur
             let args = task_args(setup, Some(&system_file.arg()), config_file.as_ref().map(Private::arg).as_deref());
             run_known(background_command(engine, &setup.bin, &args), prompt.clone().into_bytes(), limit, Some(stop), &mut on_line, Some(&TASK_CHILD))
         })(),
-        Engine::Codex => run_known(background_command(engine, &setup.bin, &task_args(setup, None, None)), format!("{system}\n\n{prompt}").into_bytes(), limit, Some(stop), &mut on_line, Some(&TASK_CHILD)),
+        Engine::Codex | Engine::Gemini => run_known(background_command(engine, &setup.bin, &task_args(setup, None, None)), input_for(engine, &system, &prompt), limit, Some(stop), &mut on_line, Some(&TASK_CHILD)),
+        Engine::Grok => (|| {
+            let file = Private::write("prompt.txt", &input_for(engine, &system, &prompt))?;
+            run_known(background_command(engine, &setup.bin, &task_args(setup, Some(&file.arg()), None)), Vec::new(), limit, Some(stop), &mut on_line, Some(&TASK_CHILD))
+        })(),
     };
     let ran = match ran {
         Ok(ran) => ran,
@@ -1546,7 +1791,12 @@ fn how_for(engine: Engine, found: bool) -> How {
     let (install, sign_in) = crate::coding_setup::commands_for(engine.id());
     let sign_in = sign_in.unwrap_or_default();
     let open = crate::os_words::by_os!("Open Terminal.", "Open PowerShell.").to_string();
-    let plan = format!("Sign in with your {says} plan in the browser that opens.");
+    // Antigravity has no sign-in command: the app itself asks the first
+    // time it opens, and stays open after (its install guide).
+    let plan = match engine {
+        Engine::Gemini => format!("Choose to sign in with Google, then sign in with your {says} plan in the browser that opens. When it is done, close the window."),
+        _ => format!("Sign in with your {says} plan in the browser that opens."),
+    };
     let back = "Come back here and press Check again.".to_string();
     if found {
         return How { title: format!("{says} isn't signed in on {here}"), steps: vec![open, "Paste the command below and press Return.".into(), plan, back], command: Some(sign_in.to_string()) };
@@ -1738,6 +1988,18 @@ fn choices(engine: Option<Engine>) -> (Vec<Choice>, Vec<Choice>) {
             ],
             vec![c("", "Your app's own choice", None), c("low", "Low", None), c("medium", "Medium", None), c("high", "High", None), c("xhigh", "Extra high", None), c("max", "Maximum", None)],
         ),
+        // Both take a model and an effort (read 2026-12-03), but their
+        // documentation lists no model ids a plan can count on, and the
+        // efforts a model accepts are its own: the app's own model, and
+        // the three efforts every one of their thinking models lists.
+        Some(Engine::Gemini) => (
+            vec![c("", "Your app's own choice", Some("Whatever your Gemini app is set to use."))],
+            vec![c("", "Your app's own choice", None), c("low", "Low", None), c("medium", "Medium", None), c("high", "High", None)],
+        ),
+        Some(Engine::Grok) => (
+            vec![c("", "Your app's own choice", Some("Whatever your Grok app is set to use."))],
+            vec![c("", "Your app's own choice", None), c("low", "Low", None), c("medium", "Medium", None), c("high", "High", None)],
+        ),
         None => (Vec::new(), Vec::new()),
     }
 }
@@ -1910,7 +2172,7 @@ mod tests {
     /// it was sent, then prints what the test canned for it.
     const FAKE: &str = r#"#!/bin/sh
 me="$0"
-if [ "$1" = "auth" ] || [ "$1" = "login" ]; then
+if [ "$1" = "auth" ] || [ "$1" = "login" ] || [ "$1" = "models" ]; then
   printf '%s\n' "$*" >> "$me.asked"
   cat "$me.status" 2>/dev/null
   if [ -f "$me.statuscode" ]; then exit "$(cat "$me.statuscode")"; fi
@@ -1922,6 +2184,7 @@ for a in "$@"; do
   printf '%s\n' "$a" >> "$me.argv"
   if [ "$prev" = "--system-prompt-file" ]; then cat "$a" > "$me.system"; stat -f '%Lp' "$a" > "$me.mode" 2>/dev/null || stat -c '%a' "$a" > "$me.mode"; fi
   if [ "$prev" = "--mcp-config" ]; then cat "$a" > "$me.mcp"; fi
+  if [ "$prev" = "--prompt-file" ]; then cat "$a" > "$me.promptfile"; stat -f '%Lp' "$a" > "$me.mode" 2>/dev/null || stat -c '%a' "$a" > "$me.mode"; fi
   prev="$a"
 done
 pwd > "$me.cwd"
@@ -2401,6 +2664,10 @@ exit 0
     /// What `claude auth status --text` printed on the computer this was
     /// written on (2026-12-02), with the person's own details replaced.
     const CLAUDE_STATUS: &str = "Login method: Claude Max account\nOrganization: Asha's Organization\nEmail: asha@example.com\nSign-in ends: between 2026-12-27 and 2026-12-30 (2026-12-30T20:21:34.693Z)\n";
+    /// Antigravity's documented stream, shortened (headless docs, read 2026-12-03).
+    const GEMINI_READY: &str = "{\"event\":\"init\",\"conversation_id\":\"c1\",\"init\":{\"cwd\":\"/x\",\"tools\":[],\"permission_mode\":\"request-review\"}}\n{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"c1\",\"step_index\":3,\"state\":\"DONE\",\"step_type\":\"agent_response\",\"text_delta\":\"ready\\n\"}}\n{\"event\":\"result\",\"result\":{\"conversation_id\":\"c1\",\"status\":\"SUCCESS\",\"response\":\"ready\\n\",\"num_turns\":1,\"usage\":{\"input_tokens\":10,\"output_tokens\":1,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":11}}}\n";
+    /// Grok Build's documented stream, shortened (its user guide, read 2026-12-03).
+    const GROK_READY: &str = "{\"type\":\"text\",\"data\":\"rea\"}\n{\"type\":\"text\",\"data\":\"dy\"}\n{\"type\":\"end\",\"stopReason\":\"end_turn\",\"sessionId\":\"s1\",\"usage\":{\"input_tokens\":8,\"output_tokens\":1},\"num_turns\":1,\"modelUsage\":{\"grok-model\":{\"inputTokens\":8}}}\n";
     const CODEX_READY: &str = "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":\"ready\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":5,\"cached_input_tokens\":0,\"output_tokens\":1,\"reasoning_output_tokens\":0}}\n";
     /// The line Claude's app printed in its stream on a real request
     /// (2026-12-02), exactly, but for the two ids.
@@ -2425,6 +2692,11 @@ exit 0
             both.set(Engine::Claude, "status", CLAUDE_STATUS);
             both.set(Engine::Codex, "out", CODEX_READY);
             both.set(Engine::Codex, "status", "Logged in using ChatGPT\n");
+            both.set(Engine::Gemini, "out", GEMINI_READY);
+            both.set(Engine::Gemini, "status", "Gemini 4 Neon\nGemini 4 Hydrogen\n");
+            both.set(Engine::Grok, "out", GROK_READY);
+            std::fs::write(both.grok_auth(), "{}").unwrap();
+            crate::coding_setup::test_grok_auth(Some(both.grok_auth()));
             both.here(&Engine::ALL);
             crate::own_ai::test_mode(Some(None));
             both
@@ -2432,6 +2704,11 @@ exit 0
 
         fn bin(&self, engine: Engine) -> PathBuf {
             self.dir.join(engine.id())
+        }
+
+        /// Where the stand-in Grok Build keeps its sign-in.
+        fn grok_auth(&self) -> PathBuf {
+            self.dir.join("grok-auth.json")
         }
 
         /// Which of the apps are on this computer.
@@ -2456,7 +2733,8 @@ exit 0
         fn drop(&mut self) {
             test_clear();
             crate::own_ai::test_mode(None);
-            usages(|all| *all = [None, None]);
+            crate::coding_setup::test_grok_auth(None);
+            usages(|all| *all = [const { None }; ENGINES]);
             let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
@@ -2470,8 +2748,11 @@ exit 0
         let both = Both::new();
         let here = crate::os_words::here();
         let rows = account_rows();
-        assert_eq!(rows.iter().map(|r| (r.id, r.name)).collect::<Vec<_>>(), [("claude", "Claude"), ("chatgpt", "ChatGPT")], "only what this build can serve, in order");
+        assert_eq!(rows.iter().map(|r| (r.id, r.name)).collect::<Vec<_>>(), [("claude", "Claude"), ("chatgpt", "ChatGPT"), ("gemini", "Gemini"), ("grok", "Grok")], "in order");
         let (claude, chatgpt) = (&rows[0], &rows[1]);
+        for row in &rows[2..] {
+            assert!(row.tool == "found" && row.signed_in && row.how.is_none() && row.who.is_none() && row.plan.is_none() && row.usage.is_none(), "{}", row.id);
+        }
         assert!(claude.tool == "found" && claude.signed_in && !claude.in_use && claude.how.is_none() && claude.usage.is_none());
         assert_eq!((claude.who.as_deref(), claude.plan.as_deref()), (Some("asha@example.com"), Some("Claude Max")));
         assert!(chatgpt.tool == "found" && chatgpt.signed_in && chatgpt.how.is_none());
@@ -2479,15 +2760,22 @@ exit 0
         // Each was asked its own status command, and no question.
         assert_eq!(both.got(Engine::Claude, "asked").trim(), "auth status --text");
         assert_eq!(both.got(Engine::Codex, "asked").trim(), "login status");
-        assert!(both.got(Engine::Claude, "argv").is_empty() && both.got(Engine::Codex, "argv").is_empty());
+        assert_eq!(both.got(Engine::Gemini, "asked").trim(), "models", "a list of models, no question");
+        assert!(both.got(Engine::Grok, "asked").is_empty(), "Grok Build is not started to tell");
+        for engine in Engine::ALL {
+            assert!(both.got(engine, "argv").is_empty(), "{engine:?} was asked a question");
+        }
 
         // Signed out: the steps to sign in, with the one command.
         both.set(Engine::Claude, "status", "Not logged in\n");
         both.set(Engine::Claude, "statuscode", "1");
         // A key in ChatGPT's app is not the person's plan.
         both.set(Engine::Codex, "status", "Logged in using an API key\n");
+        both.set(Engine::Gemini, "status", "error: authentication required\n");
+        both.set(Engine::Gemini, "statuscode", "1");
+        std::fs::remove_file(both.grok_auth()).unwrap();
         let rows = account_rows();
-        for (row, command) in [(&rows[0], "claude auth login"), (&rows[1], "codex login")] {
+        for (row, command) in [(&rows[0], "claude auth login"), (&rows[1], "codex login"), (&rows[2], "agy"), (&rows[3], "grok login")] {
             assert!(row.tool == "found" && !row.signed_in && row.who.is_none() && row.plan.is_none(), "{}", row.id);
             let how = row.how.as_ref().unwrap();
             assert_eq!(how.title, format!("{} isn't signed in on {here}", row.name));
@@ -2498,7 +2786,13 @@ exit 0
         // Missing: the steps to get it, for the person to do.
         both.here(&[Engine::Claude]);
         let rows = account_rows();
-        assert_eq!(rows.len(), 2, "a missing app is still an account they may have");
+        assert_eq!(rows.len(), 4, "a missing app is still an account they may have");
+        for (row, install) in [(&rows[2], "agy"), (&rows[3], "grok")] {
+            let how = row.how.as_ref().unwrap();
+            assert!(row.tool == "missing" && !row.signed_in, "{}", row.id);
+            assert_eq!(how.command.as_deref(), crate::coding_setup::commands_for(install).0);
+            assert!(how.steps.iter().any(|s| s.contains(crate::coding_setup::commands_for(install).1.unwrap())), "{:?}", how.steps);
+        }
         let how = rows[1].how.clone().unwrap();
         assert!(rows[1].tool == "missing" && !rows[1].signed_in);
         assert_eq!(how.title, format!("ChatGPT isn't set up on {here} yet"));
@@ -2513,14 +2807,19 @@ exit 0
     }
 
     #[test]
-    fn an_account_this_build_cannot_serve_is_never_listed() {
+    fn every_account_has_its_app_and_its_own_word() {
         let _both = Both::new();
         assert_eq!(Account::ALL.map(Account::id), ["claude", "chatgpt", "gemini", "grok"]);
-        for account in [Account::Gemini, Account::Grok] {
-            assert!(account.engine().is_none() && account.with().is_none());
-            assert!(!account_rows().iter().any(|r| r.id == account.id()));
-            assert_eq!(engine_for(account.id()).unwrap_err(), NOT_A_CHOICE);
+        for account in Account::ALL {
+            let engine = account.engine().unwrap();
+            assert_eq!(Account::of(engine), account);
+            assert_eq!(account.with().map(ThinksWith::as_str), Some(account.id()), "the file keeps the account's id");
+            assert_eq!(Engine::of(account.with().unwrap()), Some(engine));
+            assert_eq!(engine.says(), account.name());
+            assert_eq!(engine_for(account.id()), Ok(engine));
+            assert!(account_rows().iter().any(|r| r.id == account.id()));
         }
+        assert_eq!((Engine::Gemini.id(), Engine::Grok.id()), ("agy", "grok"), "the commands their makers install");
         assert_eq!(Account::parse("codex"), Some(Account::ChatGpt), "the id an earlier copy used");
         assert_eq!(Account::parse("something"), None);
     }
@@ -2745,6 +3044,221 @@ exit 0
         both.set(Engine::Claude, "out", READY);
         complete("s", "p", "route", false).unwrap();
         assert_eq!(usage_of(Engine::Claude).unwrap().windows.len(), 1);
+    }
+
+    // ---- Gemini (Antigravity CLI) and Grok (Grok Build) --------------------------------
+
+    fn gemini_step(at: i64, state: &str, text: &str) -> serde_json::Value {
+        serde_json::json!({ "event": "step_update", "step_update": { "conversation_id": "c1", "step_index": at, "state": state, "step_type": "agent_response", "text_delta": text } })
+    }
+
+    fn gemini_result(status: &str, response: &str, error: Option<&str>) -> serde_json::Value {
+        let mut r = serde_json::json!({ "conversation_id": "c1", "status": status, "response": response, "num_turns": 1, "usage": { "input_tokens": 9, "output_tokens": 2 } });
+        if let Some(e) = error {
+            r["error"] = serde_json::json!(e);
+        }
+        serde_json::json!({ "event": "result", "result": r })
+    }
+
+    /// Antigravity is not on the computer this was written on: how it is
+    /// started and how its documented stream is read, against the stand-in.
+    #[test]
+    fn gemini_is_started_with_one_message_on_its_input_and_nothing_on_its_command_line() {
+        let fake = Fake::new(Engine::Gemini, GEMINI_READY);
+        assert_eq!(complete("Be brief.", "<<jelly:x>>Say ready.<</jelly>>", "ask", false).unwrap(), "ready");
+        let argv = fake.argv();
+        assert_eq!(argv, ["--input-format", "stream-json", "--output-format", "stream-json", "--mode", "default", "--sandbox", "--disable-slash-commands"]);
+        // Never the flag that approves everything, never a prompt flag.
+        assert!(!argv.iter().any(|a| a.contains("skip-permissions") || a == "-p" || a.contains("Say ready") || a.contains("Be brief")), "{argv:?}");
+        let sent: serde_json::Value = serde_json::from_str(fake.got("stdin").trim()).unwrap();
+        assert_eq!(sent, serde_json::json!({ "event": "user", "message": { "content": "Be brief.\n\nSay ready." } }), "one message, instructions first, marks taken off");
+        assert!(fake.got("cwd").trim().ends_with("own-ai-work"));
+        // The person's model and effort reach their answers only.
+        set_picked(Engine::Gemini, "", "high");
+        complete("s", "p", "ask", false).unwrap();
+        assert_eq!((after(&fake.argv(), "--effort"), after(&fake.argv(), "--model")), (Some("high"), None));
+        complete("s", "p", "route", false).unwrap();
+        assert_eq!(after(&fake.argv(), "--effort"), None);
+        // Words as they come: pieces, then the finished step, which may repeat them.
+        let out = stream_lines(&[gemini_step(2, "ACTIVE", "You met "), gemini_step(2, "ACTIVE", "Asha."), gemini_step(2, "DONE", "You met Asha."), gemini_result("SUCCESS", "You met Asha.", None)]);
+        fake.set("out", &out);
+        let seen = std::cell::RefCell::new(Vec::<String>::new());
+        assert_eq!(answer("s", "Who?", "ask", true, Some(&|t| seen.borrow_mut().push(t.to_string())), &|| false).unwrap(), "You met Asha.");
+        assert_eq!(*seen.borrow(), ["You met ", "You met Asha.", "You met Asha."]);
+        let sent: serde_json::Value = serde_json::from_str(fake.got("stdin").trim()).unwrap();
+        assert!(sent["message"]["content"].as_str().unwrap().contains("You have no tools here."), "Jelly's tools are not given to it");
+    }
+
+    /// Grok Build is not on the computer this was written on: the same,
+    /// against the stand-in.
+    #[test]
+    fn grok_is_started_with_its_prompt_in_a_private_file_and_no_tool_that_writes() {
+        let fake = Fake::new(Engine::Grok, GROK_READY);
+        assert_eq!(complete("Be brief.", "<<jelly:x>>Say ready.<</jelly>>", "ask", false).unwrap(), "ready");
+        let argv = fake.argv();
+        assert_eq!(fake.got("promptfile"), "Be brief.\n\nSay ready.");
+        assert_eq!(fake.got("mode").trim(), "600");
+        assert!(!Path::new(after(&argv, "--prompt-file").unwrap()).exists(), "the file is removed afterwards");
+        assert!(fake.got("stdin").is_empty());
+        assert!(!argv.iter().any(|a| a.contains("Say ready") || a.contains("Be brief") || a == "-p"), "{argv:?}");
+        assert_eq!((after(&argv, "--output-format"), after(&argv, "--max-turns"), after(&argv, "--permission-mode"), after(&argv, "--disallowed-tools")), (Some("streaming-json"), Some("1"), Some("dontAsk"), Some("Agent")));
+        let denied: Vec<&str> = argv.windows(2).filter(|w| w[0] == "--deny").map(|w| w[1].as_str()).collect();
+        assert_eq!(denied, ["Bash", "Edit", "Write", "Read", "Grep", "MCPTool", "WebFetch"]);
+        for never in ["--yolo", "--always-approve", "--dangerously-skip-permissions", "bypassPermissions", "--tools"] {
+            assert!(!argv.iter().any(|a| a == never), "{never}: {argv:?}");
+        }
+        assert!(argv.iter().any(|a| a == "--disable-web-search") && argv.iter().any(|a| a == "--no-auto-update") && argv.iter().any(|a| a == "--no-memory"));
+        set_picked(Engine::Grok, "", "low");
+        complete("s", "p", "ask", false).unwrap();
+        assert_eq!((after(&fake.argv(), "--effort"), after(&fake.argv(), "-m")), (Some("low"), None));
+        // Its words as they come.
+        let seen = std::cell::RefCell::new(Vec::<String>::new());
+        assert_eq!(answer("s", "p", "ask", false, Some(&|t| seen.borrow_mut().push(t.to_string())), &|| false).unwrap(), "ready");
+        assert_eq!(*seen.borrow(), ["rea", "ready"]);
+    }
+
+    /// A failure is the account's plain words, a reached limit stops
+    /// background work, and nothing goes to our servers instead, signed in
+    /// or not.
+    #[test]
+    fn gemini_and_grok_fail_in_plain_words_and_never_fall_back_to_our_servers() {
+        let _g = crate::backend::test_lock();
+        crate::backend::set_session_token(Some("session-token".into()));
+        let plain = |e: &str| assert!(!e.contains("exit") && !e.contains("ERROR") && !e.contains("http") && !e.contains("authentication") && !e.contains('\u{2014}') && e.ends_with('.'), "{e}");
+        let cases = [
+            (Engine::Gemini, ThinksWith::Gemini, stream_lines(&[gemini_result("ERROR", "", Some("authentication required"))]), stream_lines(&[gemini_result("ERROR", "", Some("RESOURCE_EXHAUSTED: quota exceeded for this plan"))])),
+            (Engine::Grok, ThinksWith::Grok, stream_lines(&[serde_json::json!({ "type": "error", "message": "Couldn't start session: 401 Unauthorized" })]), stream_lines(&[serde_json::json!({ "type": "error", "message": "Rate limit reached, try again later" })])),
+        ];
+        for (engine, with, refused, limited) in cases {
+            crate::own_ai::test_mode(Some(Some(with)));
+            let fake = Fake::new(engine, &refused);
+            fake.set("code", "1");
+            let e = crate::openai::generate_text("s", "p", "ask").unwrap_err().0;
+            assert_eq!(e, format!("{} didn't answer. Check that it is signed in, then try again.", engine.says()));
+            plain(&e);
+            assert!(!fake.got("stdin").is_empty() || !fake.got("promptfile").is_empty(), "the question went to their app");
+            // It printed nothing at all.
+            fake.set("out", "");
+            plain(&crate::openai::generate_text("s", "p", "ask").unwrap_err().0);
+            // The limit, in its own words: no time is given, so none is said.
+            fake.set("out", &limited);
+            let e = crate::openai::generate_text("s", "p", "ask").unwrap_err().0;
+            assert_eq!(e, "Your AI app has reached its usage limit. Try again later.");
+            assert!(limited_until().is_some());
+            fake.set("argv", "untouched");
+            assert!(complete("s", "p", "extraction", false).is_err());
+            assert_eq!(fake.got("argv"), "untouched", "background work waits");
+            // What thinks is theirs, not ours.
+            let t = thinking_now();
+            assert_eq!((t.kind, t.id, t.name), ("account", Some(Account::of(engine).id()), Some(engine.says())));
+            assert!(t.usage.is_none(), "their app reports no plan usage here, so none is shown");
+            assert!(!crate::backend::relay_thinks());
+            // A picture is refused plainly, and the app is not started.
+            clear_limit(engine);
+            let e = complete_with_image("s", "p", &[0xFF, 0xD8], "screen_read", false).unwrap_err().0;
+            assert_eq!(e, format!("{} can't look at pictures here. Pick Claude or ChatGPT in Settings \u{203a} How Jelly thinks for that.", engine.says()));
+            assert_eq!(fake.got("argv"), "untouched");
+            drop(fake);
+            // Not on this computer.
+            TEST.with(|t| *t.borrow_mut() = Some(TestSetup { engine, bin: PathBuf::from("/nonexistent/x"), relay: None }));
+            assert_eq!(complete("s", "p", "ask", false).unwrap_err().0, format!("{} didn't start. Check it is installed, then try again.", engine.says()));
+            TEST.with(|t| *t.borrow_mut() = None);
+        }
+        crate::own_ai::test_mode(None);
+        crate::backend::set_session_token(None);
+    }
+
+    /// An agent's chat and a to-do on these two: none of Jelly's tools
+    /// (their apps take a server only from settings Jelly does not
+    /// write), and none of their own that writes or runs anything.
+    #[test]
+    fn an_agent_on_gemini_or_grok_gets_nothing_that_writes() {
+        for engine in [Engine::Gemini, Engine::Grok] {
+            let out = if engine == Engine::Gemini { GEMINI_READY } else { GROK_READY };
+            let fake = Fake::new(engine, out).with_relay();
+            let setup = task_setup().unwrap();
+            assert!(!setup.has_relay(), "{engine:?} was given Jelly's tools");
+            let chat = task_setup().unwrap().for_chat(true);
+            assert!(!chat.has_relay() && chat.writes().is_empty());
+            let ran = run_task(&chat, "You are the Launch agent.", "What is next?", Duration::from_secs(30), &|| false);
+            assert_eq!(ran.answer.as_deref(), Some("ready"));
+            let argv = fake.argv();
+            assert!(!argv.iter().any(|a| a.contains("smart-jelly") || a.contains("mcp") || a.contains("skip-permissions") || a == "--yolo" || a == "--always-approve"), "{argv:?}");
+            match engine {
+                Engine::Gemini => {
+                    assert_eq!(after(&argv, "--mode"), Some("default"));
+                    assert!(argv.iter().any(|a| a == "--sandbox"));
+                    let sent: serde_json::Value = serde_json::from_str(fake.got("stdin").trim()).unwrap();
+                    assert_eq!(sent["message"]["content"], "You are the Launch agent.\n\nWhat is next?");
+                }
+                _ => {
+                    // A to-do may look things up on the web; nothing else.
+                    assert_eq!((after(&argv, "--tools"), after(&argv, "--max-turns"), after(&argv, "--permission-mode")), (Some("web_search,web_fetch"), Some("30"), Some("dontAsk")));
+                    let denied: Vec<&str> = argv.windows(2).filter(|w| w[0] == "--deny").map(|w| w[1].as_str()).collect();
+                    assert_eq!(denied, ["Bash", "Edit", "Write", "Read", "Grep", "MCPTool"]);
+                    assert_eq!(fake.got("promptfile"), "You are the Launch agent.\n\nWhat is next?");
+                }
+            }
+            drop(fake);
+        }
+    }
+
+    #[test]
+    fn gemini_and_grok_are_chosen_only_after_they_answered_and_keep_their_own_picks() {
+        let both = Both::new();
+        let s = Storage::in_memory_for_tests();
+        // Gemini fails its one question: nothing changes.
+        both.set(Engine::Gemini, "out", &stream_lines(&[gemini_result("ERROR", "", Some("authentication required"))]));
+        let did = switch(ThinksWith::Gemini, false, &never).unwrap();
+        assert_eq!((did.ok, did.note.as_deref()), (false, Some("Gemini didn't answer. Check that it is signed in, then try again.")));
+        assert_eq!(crate::own_ai::thinks_with(), None);
+        both.set(Engine::Gemini, "out", GEMINI_READY);
+        assert!(switch(ThinksWith::Gemini, false, &never).unwrap().ok);
+        assert_eq!(account_rows().into_iter().filter(|r| r.in_use).map(|r| r.id).collect::<Vec<_>>(), ["gemini"]);
+        assert!(switch(ThinksWith::Grok, false, &never).unwrap().ok);
+        assert_eq!(crate::own_ai::thinks_with(), Some(ThinksWith::Grok));
+        // Their own picks: only a listed value, and never another account's model.
+        for (engine, id) in [(Engine::Gemini, "gemini"), (Engine::Grok, "grok")] {
+            let o = account_options(&s, engine);
+            assert_eq!((o.id, o.model.as_str(), o.effort.as_str()), (id, "", ""));
+            assert_eq!(o.models.iter().map(|m| m.value).collect::<Vec<_>>(), [""]);
+            assert_eq!(o.efforts.iter().map(|e| e.value).collect::<Vec<_>>(), ["", "low", "medium", "high"]);
+            assert_eq!(save_account_options(&s, engine, "gpt-6.2-sol", "").unwrap_err(), NOT_A_CHOICE);
+            assert_eq!(save_account_options(&s, engine, "", "max").unwrap_err(), NOT_A_CHOICE);
+            assert_eq!(save_account_options(&s, engine, "", "medium").unwrap().effort, "medium");
+        }
+        assert_eq!(account_options(&s, Engine::Claude).effort, "", "one account's picks are not another's");
+        let t = thinking_of(Some(Engine::Gemini), false, false, None);
+        assert_eq!((t.kind, t.id, t.name, t.model_label), ("account", Some("gemini"), Some("Gemini"), None));
+        for c in choices(Some(Engine::Gemini)).0.iter().chain(&choices(Some(Engine::Grok)).0) {
+            let words = format!("{} {}", c.label, c.note.unwrap_or(""));
+            assert!(!words.chars().any(|ch| ch.is_ascii_digit() || ch == '\u{2014}' || ch == '\u{2013}'), "{words}");
+        }
+    }
+
+    /// One real question to the real Antigravity or Grok Build, on the
+    /// person's own plan. Run by name only, once each is installed and
+    /// signed in: `cargo test --lib own_engine::tests::live_gemini -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_gemini_one_tiny_question() {
+        let bin = crate::coding::find("agy").expect("agy is installed");
+        assert_eq!(crate::coding_setup::ask_sign_in("agy", &bin, &crate::coding::tool_path()).signed_in, Some(true), "agy models did not list models");
+        TEST.with(|t| *t.borrow_mut() = Some(TestSetup { engine: Engine::Gemini, bin, relay: None }));
+        let got = check(Engine::Gemini);
+        TEST.with(|t| *t.borrow_mut() = None);
+        assert!(got.unwrap().to_lowercase().contains("ready"));
+    }
+
+    #[test]
+    #[ignore]
+    fn live_grok_one_tiny_question() {
+        let bin = crate::coding::find("grok").expect("grok is installed");
+        assert_eq!(crate::coding_setup::ask_sign_in("grok", &bin, &crate::coding::tool_path()).signed_in, Some(true), "grok is not signed in");
+        TEST.with(|t| *t.borrow_mut() = Some(TestSetup { engine: Engine::Grok, bin, relay: None }));
+        let got = check(Engine::Grok);
+        TEST.with(|t| *t.borrow_mut() = None);
+        assert!(got.unwrap().to_lowercase().contains("ready"));
     }
 
     /// One real question to the real app, on the person's own plan. Run by

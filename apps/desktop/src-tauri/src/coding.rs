@@ -99,11 +99,15 @@ pub(crate) fn bin_dirs() -> Vec<PathBuf> {
         h.join(".bun").join("bin"),
         h.join(".cargo").join("bin"),
         h.join(".volta").join("bin"),
+        // Grok Build's own installer puts it here.
+        h.join(".grok").join("bin"),
     ];
     if let Some(roaming) = dirs::config_dir() {
         dirs.push(roaming.join("npm"));
     }
     if let Some(local) = dirs::data_local_dir() {
+        // Antigravity's own installer puts it here.
+        dirs.push(local.join("agy").join("bin"));
         dirs.push(local.join("Programs").join("Git").join("cmd"));
         dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
     }
@@ -142,6 +146,8 @@ fn bin_dirs() -> Vec<PathBuf> {
         h.join(".bun/bin"),
         h.join(".cargo/bin"),
         h.join(".volta/bin"),
+        // Where Grok Build's own installer may put it.
+        h.join(".grok/bin"),
         PathBuf::from("/usr/bin"),
         PathBuf::from("/bin"),
         PathBuf::from("/usr/sbin"),

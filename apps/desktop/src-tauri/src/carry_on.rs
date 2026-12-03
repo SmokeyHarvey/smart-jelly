@@ -46,6 +46,7 @@ pub(crate) const OPEN_ENV: &str = "open";
 // ---- words people read ------------------------------------------------------------------
 
 pub const QUIT_FIRST: &str = "Quit Smart Jelly first, then press Carry on.";
+pub const QUIT_FIRST_BACK: &str = "Quit Smart Jelly first, then press Bring it back here.";
 pub const DIDNT_WORK: &str = "That didn't work. Nothing was changed.";
 
 // ---- where things are ---------------------------------------------------------------
@@ -840,9 +841,93 @@ pub fn moved_quit(app: AppHandle) {
     app.exit(0);
 }
 
+// ---- "Bring it back here" ------------------------------------------------------------------
+
+/// In Smart Jelly Pro's folder from "Bring it back here" until the next
+/// sign-in: their choice of AI, put aside so the sign-in comes first.
+pub(crate) const BRING_BACK: &str = "bring-back.json";
+
+/// "Bring it back here" in Smart Jelly Pro whose data went to the open app
+/// (board 344 follow-up, owner approved 2026-12-03). The open app's data
+/// must be here and the open app not running. Smart Jelly Pro then opens as
+/// itself again: the sign-in comes first, and after it onboarding offers
+/// this file's carry-on, the same journaled move. Nothing else changes.
+pub(crate) fn bring_back_at(s: &Sides, held: &dyn Fn(&Path) -> bool) -> Result<(), Failure> {
+    let marker = s.pro_base.join(crate::carry_from_pro::MARKER);
+    if !marker.exists() {
+        return Err(Failure::Failed("Smart Jelly Pro's data did not move".into()));
+    }
+    let Some((_, from)) = open_data(&s.open_base) else { return Err(Failure::Failed("no open data here".into())) };
+    if held(&from.join(DB_FILE)) {
+        return Err(Failure::Running);
+    }
+    // With an AI of its own and nobody signed in, Smart Jelly Pro would open
+    // on Connect your AI, with no sign-in.
+    let own_ai = s.pro_base.join(crate::carry_from_pro::OWN_AI_FILE);
+    let aside = s.pro_base.join(BRING_BACK);
+    let kept = std::fs::read_to_string(&own_ai).ok();
+    if let Some(text) = &kept {
+        std::fs::write(&aside, serde_json::json!({ "own_ai": text }).to_string()).map_err(|e| Failure::Failed(format!("aside: {e}")))?;
+        if let Err(e) = std::fs::remove_file(&own_ai) {
+            let _ = std::fs::remove_file(&aside);
+            return Err(Failure::Failed(format!("own ai: {e}")));
+        }
+    }
+    if let Err(e) = std::fs::remove_file(&marker) {
+        if let Some(text) = &kept {
+            let _ = std::fs::write(&own_ai, text);
+            let _ = std::fs::remove_file(&aside);
+        }
+        return Err(Failure::Failed(format!("marker: {e}")));
+    }
+    Ok(())
+}
+
+/// Signed in: the AI choice put aside by "Bring it back here" is theirs
+/// again, unless they chose another meanwhile. True when it came back.
+pub(crate) fn put_back_ai_at(base: &Path) -> bool {
+    let aside = base.join(BRING_BACK);
+    let Ok(text) = std::fs::read_to_string(&aside) else { return false };
+    let own_ai = base.join(crate::carry_from_pro::OWN_AI_FILE);
+    let word = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v.get("own_ai").and_then(|w| w.as_str()).map(str::to_string)).unwrap_or_default();
+    let back = !word.trim().is_empty() && !own_ai.exists() && std::fs::write(&own_ai, word).is_ok();
+    let _ = std::fs::remove_file(&aside);
+    back
+}
+
+/// At sign-in, before the account's folder is chosen.
+pub fn signed_in() {
+    if put_back_ai_at(&crate::app_paths::base_dir()) {
+        crate::own_ai::load();
+        println!("[carry-on] the AI choice put aside for the sign-in is back");
+    }
+}
+
+/// "Bring it back here" on the notice. Smart Jelly Pro restarts into
+/// itself, where the sign-in and then the carry-on follow. The open build
+/// answers Ok when board 344's move may start, and shows its dialog.
+#[tauri::command(async)]
+pub fn moved_bring_back(app: AppHandle) -> Result<(), String> {
+    if crate::own_ai::open_build() {
+        return crate::carry_from_pro::back_check();
+    }
+    match bring_back_at(&Sides::real(), &held_elsewhere) {
+        Ok(()) => {
+            println!("[carry-on] bringing the open app's data back: Smart Jelly Pro opens as itself");
+            app.restart();
+        }
+        Err(Failure::Running) => Err(QUIT_FIRST_BACK.into()),
+        Err(Failure::Failed(e)) => {
+            println!("[carry-on] {e}; nothing was changed");
+            Err(DIDNT_WORK.into())
+        }
+    }
+}
+
 /// The open app with its data gone to Smart Jelly Pro, or Smart Jelly Pro
 /// with its data gone to the open app: one window that says so, and nothing
-/// that opens, makes or changes a data folder. It no longer opens at login.
+/// that opens or makes a data folder. "Bring it back here" starts the move
+/// back, with its own checks and journal. It no longer opens at login.
 pub fn run_moved_notice(context: tauri::Context<tauri::Wry>) {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -852,7 +937,7 @@ pub fn run_moved_notice(context: tauri::Context<tauri::Wry>) {
             let _ = app.autolaunch().disable();
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![moved_away, moved_open_pro, moved_quit])
+        .invoke_handler(tauri::generate_handler![moved_away, moved_open_pro, moved_quit, moved_bring_back, crate::carry_from_pro::pro_carry_start])
         .run(context)
         .expect("error while running the moved notice");
 }
@@ -1161,6 +1246,70 @@ mod tests {
         let _ = std::fs::remove_dir_all(s.pro_base.parent().unwrap());
     }
 
+    /// Smart Jelly Pro after board 344's move: its marker, and its AI choice.
+    fn pro_moved(s: &Sides) {
+        std::fs::write(s.pro_base.join(crate::carry_from_pro::MARKER), r#"{"scheme":"smartjelly-open"}"#).unwrap();
+        std::fs::write(s.pro_base.join(crate::carry_from_pro::OWN_AI_FILE), "claude").unwrap();
+    }
+
+    #[test]
+    fn bring_it_back_here_needs_the_open_apps_data_and_the_open_app_quit() {
+        let s = sides();
+        let v = FakeVault::default();
+        let marker = s.pro_base.join(crate::carry_from_pro::MARKER);
+        let own_ai = s.pro_base.join(crate::carry_from_pro::OWN_AI_FILE);
+        // Nothing moved from here: nothing to bring back.
+        assert!(matches!(bring_back_at(&s, &not_failing()), Err(Failure::Failed(_))));
+        pro_moved(&s);
+        // No open app data on this computer.
+        assert!(matches!(bring_back_at(&s, &not_failing()), Err(Failure::Failed(_))));
+        let from = open_app(&s, &v);
+        // The open app is running: refused, and nothing changes.
+        assert_eq!(bring_back_at(&s, &|_: &Path| true), Err(Failure::Running));
+        assert!(marker.exists() && own_ai.exists() && !s.pro_base.join(BRING_BACK).exists());
+
+        // Smart Jelly Pro opens as itself, asking for the sign-in first.
+        bring_back_at(&s, &not_failing()).unwrap();
+        assert!(!marker.exists(), "Smart Jelly Pro opens as itself");
+        assert!(!own_ai.exists(), "no AI of its own until the sign-in, so the sign-in comes first");
+        assert!(from.join(DB_FILE).is_file(), "the data moves only with the carry-on");
+
+        // Signed in, the carry-on is the same journaled move.
+        let slug = move_in(&s, &v, &who(), &not_failing()).unwrap();
+        assert!(s.pro_base.join("accounts").join(&slug).join(DB_FILE).is_file());
+        assert!(moved_marker(&s.open_base).is_some(), "the open app steps aside");
+        // The AI choice is theirs again at the sign-in, once.
+        assert!(put_back_ai_at(&s.pro_base));
+        assert_eq!(std::fs::read_to_string(&own_ai).unwrap(), "claude");
+        assert!(!s.pro_base.join(BRING_BACK).exists());
+        assert!(!put_back_ai_at(&s.pro_base));
+        let _ = std::fs::remove_dir_all(s.pro_base.parent().unwrap());
+    }
+
+    #[test]
+    fn an_ai_chosen_since_bring_it_back_here_is_kept() {
+        let s = sides();
+        let v = FakeVault::default();
+        open_app(&s, &v);
+        pro_moved(&s);
+        bring_back_at(&s, &not_failing()).unwrap();
+        let own_ai = s.pro_base.join(crate::carry_from_pro::OWN_AI_FILE);
+        std::fs::write(&own_ai, "codex").unwrap();
+        assert!(!put_back_ai_at(&s.pro_base));
+        assert_eq!(std::fs::read_to_string(&own_ai).unwrap(), "codex");
+        assert!(!s.pro_base.join(BRING_BACK).exists());
+        // With no AI of its own before, nothing is put aside or back.
+        let t = sides();
+        open_app(&t, &v);
+        std::fs::write(t.pro_base.join(crate::carry_from_pro::MARKER), "{}").unwrap();
+        bring_back_at(&t, &not_failing()).unwrap();
+        assert!(!t.pro_base.join(BRING_BACK).exists());
+        assert!(!put_back_ai_at(&t.pro_base));
+        assert!(!t.pro_base.join(crate::carry_from_pro::OWN_AI_FILE).exists());
+        let _ = std::fs::remove_dir_all(s.pro_base.parent().unwrap());
+        let _ = std::fs::remove_dir_all(t.pro_base.parent().unwrap());
+    }
+
     #[test]
     fn vault_names_follow_the_build_and_one_build_keys_stay_put() {
         assert_eq!(pro_name("calendly-tokens.open", None).as_deref(), Some("calendly-tokens"));
@@ -1209,13 +1358,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(s.pro_base.parent().unwrap());
     }
 
+    /// The encrypted vector index moves with the folder and opens at the
+    /// other end with the key the move carried, every row in place.
+    #[test]
+    fn the_encrypted_vector_index_moves_and_still_searches() {
+        use crate::vector_store::VectorStore;
+        let s = sides();
+        let v = FakeVault::default();
+        let from = open_app(&s, &v);
+        let dim = 16;
+        let rows: Vec<(i64, Vec<f32>)> = (0..20).map(|i| (i, (0..dim).map(|j| ((i * 31 + j as i64) % 7) as f32 - 3.0).collect())).collect();
+        let index = crate::rt::block_on(VectorStore::open_in(&from, dim, &OPEN_KEY));
+        crate::rt::block_on(index.upsert_many(&rows)).unwrap();
+        crate::rt::block_on(index.replace_questions("note", "n1", &[("pick up the keys".into(), rows[4].1.clone())])).unwrap();
+        let before = crate::rt::block_on(index.search(&rows[3].1, 5));
+        drop(index);
+
+        let slug = move_in(&s, &v, &who(), &not_failing()).unwrap();
+        let to = s.pro_base.join("accounts").join(&slug);
+        let key = v.get(PRO_SVC, &format!("db-encryption-key-{slug}")).unwrap().unwrap();
+        let index = crate::rt::block_on(VectorStore::open_in(&to, dim, &key));
+        assert_eq!(crate::rt::block_on(index.row_count()), 20);
+        assert_eq!(crate::rt::block_on(index.search(&rows[3].1, 5)), before);
+        assert_eq!(crate::rt::block_on(index.search_questions_of(&rows[4].1, &["note"], 1))[0].1, "n1");
+        drop(index);
+        let _ = std::fs::remove_dir_all(s.pro_base.parent().unwrap());
+    }
+
     #[test]
     fn the_summary_counts_in_plain_words() {
         assert_eq!(summary_words(41, 3, 2), "41 to-dos, 3 agents and your memory are here. 2 are waiting for your approval, as they were.");
         assert_eq!(summary_words(1, 1, 1), "1 to-do, 1 agent and your memory are here. 1 is waiting for your approval, as it was.");
         assert_eq!(summary_words(5, 0, 0), "5 to-dos and your memory are here.");
         assert_eq!(summary_words(0, 0, 0), "Your memory is here.");
-        for s in [summary_words(41, 3, 2), QUIT_FIRST.to_string(), DIDNT_WORK.to_string()] {
+        for s in [summary_words(41, 3, 2), QUIT_FIRST.to_string(), QUIT_FIRST_BACK.to_string(), DIDNT_WORK.to_string()] {
             assert!(!s.contains('\u{2014}') && !s.contains('\u{2013}'), "{s}");
         }
     }

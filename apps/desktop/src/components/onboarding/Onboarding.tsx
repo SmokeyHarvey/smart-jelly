@@ -1322,9 +1322,9 @@ const SOURCES: { key: string; name: string; logo: string | null; kind: ImportKin
   { key: "chatgpt", name: "ChatGPT", logo: "/brand/chatgpt.png", kind: "ai" },
   { key: "claude", name: "Claude", logo: "/brand/claude.png", kind: "ai" },
   { key: "codex", name: "Codex", logo: null, kind: "ai" },
-  { key: "meetings_csv", name: "Meeting notes export (CSV)", logo: null, kind: "meetings_csv" },
+  { key: "meetings_csv", name: "Granola", logo: "/brand/granola.png", kind: "meetings_csv" },
   { key: "agent_memory", name: "Another agent's memory", logo: null, kind: "agent_memory" },
-  { key: "dictation_zip", name: "Dictation history (ZIP)", logo: null, kind: "dictation_zip" },
+  { key: "dictation_zip", name: "Wispr Flow", logo: "/brand/wispr.png", kind: "dictation_zip" },
   { key: "other", name: "Another AI app or a file", logo: null, kind: "file" },
 ];
 

@@ -833,6 +833,9 @@ export const api = {
   movedAway: () => invoke<boolean>("moved_away"),
   movedOpenPro: () => invoke<void>("moved_open_pro"),
   movedQuit: () => invoke<void>("moved_quit"),
+  // "Bring it back here": Smart Jelly Pro restarts into itself; the open
+  // build answers when its move may start. Rejects with words to show.
+  movedBringBack: () => invoke<void>("moved_bring_back"),
   // "Try Smart Jelly Pro", open build only (try_pro.rs). Nothing is sent.
   tryProDue: () => invoke<boolean>("try_pro_due"),
   tryProShown: () => invoke<void>("try_pro_shown"),

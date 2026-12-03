@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type CarryOnCheck } from "../lib/tauri";
 import { OPEN_BUILD } from "../lib/appName";
+import { isWindows } from "../lib/os";
 
 /// "Carry on where you left off" (board 343, owner 2026-12-02): after
 /// sign-in, when the open app's data is on this computer, it moves into
@@ -83,7 +84,9 @@ export function CarriedDialog({ text, pickAi, onOpen, onPickAi }: { text: string
 /// launch, before it makes a folder of its own, when Smart Jelly Pro's data
 /// is on this computer. Its work moves here as it is (carry_from_pro.rs),
 /// and the app restarts. Start fresh restarts into the usual first launch.
-export function CarryFromPro({ mac }: { mac: boolean }) {
+/// From "Bring it back here" (`onCancel`) the same dialog, where Cancel goes
+/// back to the notice: nothing here starts fresh.
+export function CarryFromPro({ mac, onCancel }: { mac: boolean; onCancel?: () => void }) {
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const carryOn = () => {
@@ -115,7 +118,7 @@ export function CarryFromPro({ mac }: { mac: boolean }) {
           </div></div>
           {error && <p className="im-fine is-error" role="alert">{error}</p>}
           <div className="im-foot">
-            <button type="button" className="set-row-action" disabled={moving} onClick={fresh}>Start fresh</button>
+            <button type="button" className="set-row-action" disabled={moving} onClick={onCancel ?? fresh}>{onCancel ? "Cancel" : "Start fresh"}</button>
             <button type="button" className="set-row-button is-primary" disabled={moving} onClick={carryOn}>{moving ? "Moving…" : "Carry on"}</button>
           </div>
         </div>
@@ -127,21 +130,39 @@ export function CarryFromPro({ mac }: { mac: boolean }) {
 /// The open app once its data moved, or Smart Jelly Pro once its data moved
 /// to the open app (board 344): it says where, and nothing else runs
 /// (carry_on.rs `run_moved_notice`). The plan is never cancelled for them.
+/// "Bring it back here" (board 344 follow-up, owner approved 2026-12-03)
+/// starts the move back: in Smart Jelly Pro a restart into itself, then
+/// sign-in and board 343's dialog; in the open build board 344's dialog.
 export function MovedAway() {
   const to = OPEN_BUILD ? "Smart Jelly Pro" : "Smart Jelly";
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [back, setBack] = useState(false);
+  const bringBack = () => {
+    setBusy(true);
+    setError(null);
+    // Smart Jelly Pro restarts when it worked, and this never answers.
+    api.movedBringBack()
+      .then(() => { if (OPEN_BUILD) setBack(true); })
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusy(false));
+  };
+  if (back) return <CarryFromPro mac={!isWindows} onCancel={() => setBack(false)} />;
   return (
     <div className="app-shell signature-shell">
       <div className="cg-modal-backdrop">
-        <div className="cg-modal im-modal is-small" role="dialog" aria-modal="true" aria-labelledby="mv-title">
+        <div className="cg-modal im-modal" role="dialog" aria-modal="true" aria-labelledby="mv-title">
           <Head id="mv-title" title={`Your work moved to ${to}`} />
           <div className="im-step"><div className="im-body">
             {OPEN_BUILD
               ? <p className="im-text">Everything from here is in Smart Jelly Pro now, and it keeps going there.</p>
               : <p className="im-text">Everything from here is in Smart Jelly now. Your account and plan are as they were. Cancel your plan in Settings › Account &amp; plan if you want to.</p>}
           </div></div>
+          {error && <p className="im-fine is-error" role="alert">{error}</p>}
           <div className="im-foot">
-            <button type="button" className="set-row-action" onClick={() => void api.movedQuit().catch(() => {})}>Quit</button>
-            <button type="button" className="set-row-button is-primary" autoFocus onClick={() => void api.movedOpenPro().catch(() => {})}>Open {to}</button>
+            <button type="button" className="set-row-action" disabled={busy} onClick={() => void api.movedQuit().catch(() => {})}>Quit</button>
+            <button type="button" className="set-row-button" disabled={busy} onClick={bringBack}>Bring it back here</button>
+            <button type="button" className="set-row-button is-primary" disabled={busy} autoFocus onClick={() => void api.movedOpenPro().catch(() => {})}>Open {to}</button>
           </div>
         </div>
       </div>

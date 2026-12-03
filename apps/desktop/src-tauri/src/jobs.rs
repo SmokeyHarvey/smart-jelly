@@ -971,6 +971,15 @@ mod tests {
                 if path.file_name().and_then(|n| n.to_str()) == Some("coding_setup.rs") && code.contains("\"curl -fsSL https://claude.ai/install.sh | bash\"") {
                     continue;
                 }
+                // The same for Gemini's and Grok's own apps (Antigravity
+                // CLI, Grok Build), from their makers' install guides
+                // (owner, 2026-12-03: plans people can connect). Shown to
+                // copy, never fetched or run by the app.
+                if path.file_name().and_then(|n| n.to_str()) == Some("coding_setup.rs")
+                    && (code.contains("\"curl -fsSL https://antigravity.google/cli/install.sh | bash\"") || code.contains("\"curl -fsSL https://x.ai/cli/install.sh | bash\""))
+                {
+                    continue;
+                }
                 // Speech to text. The ONLY destination that receives audio
                 // rather than text, and the only one that can carry other
                 // people's voices off this machine.

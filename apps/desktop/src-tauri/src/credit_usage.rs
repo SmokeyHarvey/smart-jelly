@@ -8,7 +8,7 @@ use tauri::Manager;
 
 use crate::storage::Storage;
 
-const SAVE_FAILED: &str = "Smart Jelly could not save to your Downloads folder. Check that it may use Downloads in System Settings, Privacy & Security, Files and Folders, then try again.";
+const SAVE_FAILED: &str = crate::app_paths::SAVE_TO_DOWNLOADS_FAILED;
 const NOT_READ: &str = "Your usage could not be read just now. Try again in a moment.";
 
 fn days_of(days: u32) -> u32 {
@@ -79,7 +79,7 @@ pub fn credit_usage_last(storage: tauri::State<'_, Storage>, days: u32) -> Optio
 pub async fn credit_usage_csv(days: u32, tz: i32) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let text = fetch(days, tz, true)?;
-        let dir = dirs::home_dir().map(|h| h.join("Downloads").join("Smart Jelly").join("Usage")).ok_or(SAVE_FAILED)?;
+        let dir = crate::app_paths::downloads_dir().map(|d| d.join("Smart Jelly").join("Usage")).ok_or(SAVE_FAILED)?;
         let name = format!("Smart Jelly usage, last {} days, {}.csv", days_of(days), chrono::Local::now().format("%-d %b %Y"));
         let path = crate::agent_context::write_new(&dir, &name, &text).map_err(|e| {
             println!("[usage] csv: {e}");

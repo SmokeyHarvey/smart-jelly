@@ -1,0 +1,31 @@
+name: Feature request
+description: Ask for something Smart Jelly does not do yet.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the idea. For an open-ended idea you want to talk through first, start a Discussion in Ideas.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: Describe the job, not the button. What gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How would you like Smart Jelly to handle it?
+    validations:
+      required: true
+  - type: textarea
+    id: other-ways
+    attributes:
+      label: What you do now instead
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots, sketches or examples.

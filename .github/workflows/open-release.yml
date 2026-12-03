@@ -1,14 +1,25 @@
 # Builds the open version of the app for macOS and Windows and puts it in
 # a GitHub Release of this repository. Copies installed from that release
 # update themselves from this repository's releases, never from anyone
-# else's servers. Runs only when asked:
+# else's servers. Runs when a version tag is pushed, or when asked:
 #
+#   git tag v1.2.3 && git push origin v1.2.3
 #   gh workflow run open-release.yml -f version=1.2.3
 #   gh workflow run open-release.yml -f version=1.2.3 -f publish=true
 #
-# Without publish=true the release is left as a draft to look over and
-# publish by hand. Installed copies see a release only once it is
-# published and marked latest.
+# The version comes from the tag (v1.2.3 is 1.2.3) or the version input,
+# and is written into the build's settings; tauri.conf.json's version is
+# the Pro app's and is not used here. A tag never publishes: its release
+# is left as a draft to look over and publish by hand. Without
+# publish=true a manual run does the same. Installed copies see a release
+# only once it is published and marked latest.
+#
+# A version with a suffix, like v0.0.0-test, makes a pre-release. It is
+# never marked latest, so installed copies never update to it. Owner,
+# 2026-12-03: GitHub Releases carry the open app, desktop installers only;
+# the website's Download buttons keep serving Smart Jelly Pro.
+#
+# Which secrets and variables to add, and how: docs/launch/release-secrets.md
 #
 # Settings come from this repository (Settings > Secrets and variables >
 # Actions), never from this file:
@@ -32,10 +43,12 @@
 #     secrets   AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET
 name: open-release
 on:
+  push:
+    tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
       version:
-        description: Version to release, like 1.2.3
+        description: Version to release, like 1.2.3 (1.2.3-test makes a pre-release)
         required: true
         type: string
       publish:
@@ -47,27 +60,54 @@ permissions:
 concurrency:
   group: open-release
   cancel-in-progress: false
+env:
+  # The official repository, before and after the move to SmartJellyAi
+  # (docs/launch/transfer.md). Anywhere else is a fork and must use its
+  # own name and identifier.
+  OFFICIAL_REPOSITORIES: SmartJellyAi/smart-jelly SmokeyHarvey/smart-jelly
 jobs:
   # Everything that can be wrong before hours of building is said here.
   prepare:
     runs-on: ubuntu-latest
     outputs:
       feed: ${{ steps.check.outputs.feed }}
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
     env:
       GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ inputs.version }}
+      INPUT_VERSION: ${{ inputs.version }}
       UPDATER_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
       HAS_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
       APP_NAME: ${{ vars.APP_NAME }}
       APP_IDENTIFIER: ${{ vars.APP_IDENTIFIER }}
     steps:
+      # Only the Pro app's settings, to tell its updater key apart.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            apps/desktop/src-tauri/tauri.conf.json
+            apps/desktop/src-tauri/tauri.staging.conf.json
+          sparse-checkout-cone-mode: false
       - name: Check the settings and the version
         id: check
         run: |
           stop() { echo "::error::$1"; exit 1; }
           [ "$HAS_PRIVATE_KEY" = "true" ] || stop "The updater key is missing. Add the private key as the secret TAURI_SIGNING_PRIVATE_KEY (Settings > Secrets and variables > Actions)."
           [ -n "$UPDATER_PUBKEY" ] || stop "The updater public key is missing. Add it as the variable UPDATER_PUBKEY (Settings > Secrets and variables > Actions)."
-          if [ "$GITHUB_REPOSITORY" != "SmokeyHarvey/smart-jelly" ]; then
+          # The open app has its own updater key pair, never the Pro one
+          # (owner, 2026-12-03), so neither app can update the other.
+          for conf in apps/desktop/src-tauri/tauri.conf.json apps/desktop/src-tauri/tauri.staging.conf.json; do
+            [ -f "$conf" ] || continue
+            if [ "$(jq -r '.plugins.updater.pubkey // empty' "$conf")" = "$UPDATER_PUBKEY" ]; then
+              stop "UPDATER_PUBKEY is the Smart Jelly Pro updater key. Make a new key pair for the open app (docs/launch/release-secrets.md)."
+            fi
+          done
+          official=0
+          here_lower="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          for repo in $OFFICIAL_REPOSITORIES; do
+            [ "$here_lower" = "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" ] && official=1
+          done
+          if [ "$official" = 0 ]; then
             if [ -z "$APP_NAME" ] || [ -z "$APP_IDENTIFIER" ]; then
               stop "A fork must use its own app name and identifier. Set the variables APP_NAME (like My Notes) and APP_IDENTIFIER (like com.example.mynotes). The Smart Jelly name and logo are not covered by the licence, and the same identifier would install over Smart Jelly and share its permissions."
             fi
@@ -75,20 +115,46 @@ jobs:
             case "$name_lower" in *"smart jelly"*|*smartjelly*) stop "APP_NAME must be your own name, not Smart Jelly." ;; esac
             case "$APP_IDENTIFIER" in ai.smartjelly.*) stop "APP_IDENTIFIER must be your own, not one starting with ai.smartjelly." ;; esac
           fi
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "The version must look like 1.2.3."
+          # The version is the tag's, or the input's. It goes into the
+          # build's own settings below, not tauri.conf.json, whose version
+          # belongs to the Pro app.
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            [ "$GITHUB_REF_TYPE" = tag ] || stop "Only a version tag starts a release."
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$INPUT_VERSION"
+          fi
+          semver='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          [[ "$VERSION" =~ $semver ]] || stop "The version must look like 1.2.3, or 1.2.3-test for a pre-release. Tags look like v1.2.3."
+          prerelease=false
+          case "$VERSION" in *-*) prerelease=true ;; esac
           # Installed copies only move to a newer version, so an older or
-          # equal one would never reach anyone.
-          latest="$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' \
-            | sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | sort -V | tail -n 1)"
-          if [ -n "$latest" ]; then
-            newest="$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -n 1)"
-            if [ "$latest" = "$VERSION" ] || [ "$newest" != "$VERSION" ]; then
-              stop "Version $VERSION is not newer than the latest release, $latest. Choose a higher version."
+          # equal one would never reach anyone. A pre-release never reaches
+          # installed copies, so it may be any number.
+          if [ "$prerelease" = false ]; then
+            latest="$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' \
+              | sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | sort -V | tail -n 1)"
+            if [ -n "$latest" ]; then
+              newest="$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -n 1)"
+              if [ "$latest" = "$VERSION" ] || [ "$newest" != "$VERSION" ]; then
+                stop "Version $VERSION is not newer than the latest release, $latest. Choose a higher version."
+              fi
             fi
           fi
-          if gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' | grep -qx "v$VERSION"; then
-            stop "A draft release for v$VERSION already exists. Delete it or choose another version."
+          if gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' | grep -qxF "v$VERSION"; then
+            stop "A release for v$VERSION already exists, as a draft or published. Delete it or choose another version."
           fi
+          # On a manual run an existing tag must be the commit being built,
+          # or the release would name one commit and carry another's build.
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            if tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/v$VERSION" --jq .sha 2>/dev/null)" \
+              && [ "$tagged" != "$GITHUB_SHA" ]; then
+              stop "The tag v$VERSION already points at another commit ($tagged). Run this from that tag, or choose another version."
+            fi
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "Release v$VERSION (pre-release: $prerelease)."
           if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = "true" ]; then
             echo "::warning::This repository is private. Installed copies cannot download updates from a private repository; make it public before publishing."
           fi
@@ -101,7 +167,7 @@ jobs:
       signing: ${{ steps.build.outputs.signing }}
     env:
       JELLY_ENV: open
-      VERSION: ${{ inputs.version }}
+      VERSION: ${{ needs.prepare.outputs.version }}
       JELLY_UPDATE_FEED: ${{ needs.prepare.outputs.feed }}
       JELLY_UPDATE_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -215,7 +281,7 @@ jobs:
       signing: ${{ steps.overlay.outputs.signing }}
     env:
       JELLY_ENV: open
-      VERSION: ${{ inputs.version }}
+      VERSION: ${{ needs.prepare.outputs.version }}
       JELLY_UPDATE_FEED: ${{ needs.prepare.outputs.feed }}
       JELLY_UPDATE_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -326,8 +392,8 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ inputs.version }}
-      PUBLISH: ${{ inputs.publish }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
       APP_NAME: ${{ vars.APP_NAME }}
       MAC_SIGNING: ${{ needs.mac.outputs.signing }}
       WINDOWS_SIGNING: ${{ needs.windows.outputs.signing }}
@@ -369,7 +435,11 @@ jobs:
             echo "$name $VERSION"
             echo
             echo "macOS (Apple silicon): download the .dmg. Windows: download the -setup.exe."
-            echo "Installed copies update themselves from this repository's releases."
+            if [ "$PRERELEASE" = true ]; then
+              echo "This is a pre-release for testing. Installed copies do not update to it."
+            else
+              echo "Installed copies update themselves from this repository's releases."
+            fi
             if [ "$MAC_SIGNING" = adhoc ]; then
               echo
               echo "**macOS:** this build is not signed with an Apple Developer ID. The first time, open it from System Settings > Privacy & Security > Open Anyway. macOS will ask for its permissions again after each update."
@@ -387,7 +457,14 @@ jobs:
         run: |
           stop() { echo "::error::$1"; exit 1; }
           cd dist
-          gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+          # Always a draft: a person publishes it (owner, 2026-12-03). The
+          # notes above come first, then the merged pull requests grouped
+          # by .github/release.yml. A pre-release is never marked latest,
+          # so the update feed installed copies read never points at it.
+          flags=(--draft --target "$GITHUB_SHA" --generate-notes)
+          [ "$GITHUB_EVENT_NAME" = push ] && flags+=(--verify-tag)
+          [ "$PRERELEASE" = true ] && flags+=(--prerelease --latest=false)
+          gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" "${flags[@]}" \
             --title "${APP_NAME:-Smart Jelly} $VERSION" --notes-file "$RUNNER_TEMP/notes.md" ./*
           uploaded="$(gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
           for url in $(jq -r '.platforms[].url' latest.json); do
@@ -395,8 +472,14 @@ jobs:
           done
           grep -qx "latest.json" <<<"$uploaded" || stop "The release is missing latest.json."
           echo "Drafted v$VERSION."
+      # Only a manual run with publish=true gets here; a tag never does.
       - name: Publish
-        if: inputs.publish
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
         run: |
-          gh release edit "v$VERSION" -R "$GITHUB_REPOSITORY" --draft=false --latest
-          echo "Published v$VERSION. Installed copies pick it up on their next check."
+          if [ "$PRERELEASE" = true ]; then
+            gh release edit "v$VERSION" -R "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+            echo "Published pre-release v$VERSION. Installed copies do not update to it."
+          else
+            gh release edit "v$VERSION" -R "$GITHUB_REPOSITORY" --draft=false --latest
+            echo "Published v$VERSION. Installed copies pick it up on their next check."
+          fi

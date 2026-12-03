@@ -242,7 +242,7 @@ pub struct Exported {
 pub fn export_memory(app: AppHandle) -> Result<Option<Exported>, String> {
     let md = memory_markdown(&app.state::<Storage>());
     let file = format!("Smart Jelly memory {}.md", chrono::Local::now().format("%Y-%m-%d"));
-    let downloads = dirs::home_dir().ok_or("Jelly could not find your home folder.")?.join("Downloads");
+    let downloads = crate::app_paths::downloads_dir().ok_or("Jelly could not find your Downloads folder.")?;
     let (tx, rx) = std::sync::mpsc::channel();
     let (name, start) = (file.clone(), downloads.clone());
     let picked = if app.run_on_main_thread(move || drop(tx.send(save_panel(&name, &start)))).is_ok() {

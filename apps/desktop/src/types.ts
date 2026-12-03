@@ -1821,7 +1821,7 @@ export type AccountMode = {
   mode: "cloud" | "own_ai" | "none";
   signed_in_as: string | null;
   can_think: boolean;
-  thinks_with: "key" | "claude" | "chatgpt" | null;
+  thinks_with: "key" | "claude" | "chatgpt" | "gemini" | "grok" | null;
   /// A build that starts with no account, on the person's own AI.
   open_build: boolean;
   /// No account, decided once for every screen (own_ai.rs `no_account`):
@@ -1834,7 +1834,7 @@ export type OwnAiSwitched = { ok: boolean; note: string | null };
 export type OwnAiChoice = { value: string; label: string; note: string | null };
 /// An AI plan Jelly can think with (own_engine.rs), through that company's
 /// own app already on this computer. Only the ones this build can serve.
-export type AiAccountId = "claude" | "chatgpt";
+export type AiAccountId = "claude" | "chatgpt" | "gemini" | "grok";
 /// One limit of a plan, as the app itself reported it. A figure it did
 /// not report is null. Times are in ms.
 export type AiUsageWindow = {

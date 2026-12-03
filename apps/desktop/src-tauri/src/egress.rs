@@ -51,6 +51,8 @@ pub fn destination(provider: &str, hosted: bool) -> String {
         // The person's own AI app on this computer (`own_engine.rs`).
         "own_claude" => return "Claude Code, your own app".to_string(),
         "own_codex" => return "Codex, your own app".to_string(),
+        "own_gemini" => return "Antigravity, your own app for Gemini".to_string(),
+        "own_grok" => return "Grok Build, your own app for Grok".to_string(),
         "openai" => "OpenAI",
         "deepgram" => "Deepgram",
         other => other,

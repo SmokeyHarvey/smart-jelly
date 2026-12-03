@@ -79,7 +79,7 @@ export function ThinkingSource() {
       />
       <SettingRow
         label="Your own AI"
-        desc={`A Claude or ChatGPT plan signed in on this ${OS.computer}, or your own key. Uses no credits. Your phone, other devices and cloud agents still use your plan.`}
+        desc={`A Claude, ChatGPT, Gemini or Grok plan signed in on this ${OS.computer}, or your own key. Uses no credits. Your phone, other devices and cloud agents still use your plan.`}
         control={own ? <StatusPill tone={thinking.kind === "none" ? "neutral" : "good"}>{thinking.kind === "none" ? "Add your AI below" : "In use"}</StatusPill> : <StatusPill tone="neutral">Pick one below</StatusPill>}
       />
       <SettingRow

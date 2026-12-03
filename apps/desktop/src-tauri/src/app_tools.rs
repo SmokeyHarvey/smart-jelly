@@ -295,7 +295,7 @@ const FEATURES: &str = "SMART JELLY, feature by feature (what it does for the us
 - Google: mail, calendar, contacts and Drive, read live and acted on with their yes. mail, calendar, documents, draft_email, create_calendar_event, create_document.\n\
 - Connectors: other services' own tools, added by the user. connected_apps.\n\
 - How you work: their habits and preferences, learned over time. how_they_work.\n\
-- Import memory: what other AI apps, meeting notes exports and dictation history know, brought in from Settings.";
+- Import memory: what ChatGPT, Claude, Grok and other AI apps, Supermemory, Granola and Wispr Flow know, brought in from Settings.";
 
 #[cfg(test)]
 mod tests {

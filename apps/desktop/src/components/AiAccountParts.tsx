@@ -57,10 +57,14 @@ export function AiAccountChoices({ id, menu = false }: { id: AiAccountId; menu?:
   const model = o && o.models.some((m) => m.value === o.model) ? o.model : o?.models[0]?.value ?? "";
   const efforts = o?.efforts ?? [];
   const label = menu ? "acct-sub-label" : "aa-label";
+  // A choice the account's own app does not offer is not shown: one model
+  // is no choice, and no efforts is no effort setting.
+  const pickModel = !o || o.models.length > 1;
+  const pickEffort = !o || efforts.length > 0;
   return (
     <>
-      <div className={label}>Model</div>
-      <div className="set-rows aa-rows">
+      {pickModel && <div className={label}>Model</div>}
+      {pickModel && <div className="set-rows aa-rows">
         {o?.models.map((m) => (
           <div key={m.value} className="set-row">
             <div className="set-row-text"><strong>{m.label}</strong>{m.note && <p>{m.note}</p>}</div>
@@ -69,9 +73,9 @@ export function AiAccountChoices({ id, menu = false }: { id: AiAccountId; menu?:
             </div>
           </div>
         ))}
-      </div>
-      {!menu && <div className={label}>Effort</div>}
-      <div className="set-rows aa-rows">
+      </div>}
+      {pickEffort && !menu && <div className={label}>Effort</div>}
+      {pickEffort && <div className="set-rows aa-rows">
         <div className="set-row">
           <div className="set-row-text"><strong>How hard Jelly thinks</strong><p>Higher is more careful and slower, and uses more of your plan.</p></div>
           <div className="set-row-control">
@@ -81,7 +85,7 @@ export function AiAccountChoices({ id, menu = false }: { id: AiAccountId; menu?:
             </select>
           </div>
         </div>
-      </div>
+      </div>}
       {said && <div className="set-note is-error">{said}</div>}
     </>
   );

@@ -31,6 +31,8 @@ pub enum ThinksWith {
     Key,
     Claude,
     Codex,
+    Gemini,
+    Grok,
 }
 
 impl ThinksWith {
@@ -41,6 +43,8 @@ impl ThinksWith {
             ThinksWith::Key => "key",
             ThinksWith::Claude => "claude",
             ThinksWith::Codex => "chatgpt",
+            ThinksWith::Gemini => "gemini",
+            ThinksWith::Grok => "grok",
         }
     }
 
@@ -51,6 +55,8 @@ impl ThinksWith {
         match word {
             "claude" => ThinksWith::Claude,
             "chatgpt" | "codex" => ThinksWith::Codex,
+            "gemini" => ThinksWith::Gemini,
+            "grok" => ThinksWith::Grok,
             _ => ThinksWith::Key,
         }
     }
@@ -60,6 +66,8 @@ impl ThinksWith {
             ThinksWith::Key => 0,
             ThinksWith::Claude => 1,
             ThinksWith::Codex => 2,
+            ThinksWith::Gemini => 3,
+            ThinksWith::Grok => 4,
         }
     }
 }
@@ -200,6 +208,8 @@ pub fn thinks_with() -> Option<ThinksWith> {
     is_on().then(|| match WITH.load(Ordering::SeqCst) {
         1 => ThinksWith::Claude,
         2 => ThinksWith::Codex,
+        3 => ThinksWith::Gemini,
+        4 => ThinksWith::Grok,
         _ => ThinksWith::Key,
     })
 }
@@ -232,7 +242,8 @@ pub struct AccountMode {
     /// AI app on this computer.
     pub can_think: bool,
     /// What thinks while their own AI is chosen, signed in or not: "key",
-    /// "claude" or "chatgpt". None is our servers (or nothing yet).
+    /// "claude", "chatgpt", "gemini" or "grok". None is our servers (or
+    /// nothing yet).
     pub thinks_with: Option<&'static str>,
     /// A build that starts with no account (`open_build`).
     pub open_build: bool,
@@ -362,9 +373,11 @@ mod tests {
         std::fs::write(&path, "something-newer\n").unwrap();
         assert_eq!(read(&path), Some(ThinksWith::Key));
         // An AI app on this computer is its own word.
-        for with in [ThinksWith::Claude, ThinksWith::Codex] {
+        for with in [ThinksWith::Claude, ThinksWith::Gemini, ThinksWith::Grok, ThinksWith::Codex] {
             write(&path, with).unwrap();
             assert_eq!(read(&path), Some(with));
+            assert_eq!(ThinksWith::parse(with.as_str()), with);
+            assert_eq!(with.code() as usize, [ThinksWith::Key, ThinksWith::Claude, ThinksWith::Codex, ThinksWith::Gemini, ThinksWith::Grok].iter().position(|w| *w == with).unwrap(), "{with:?}");
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "chatgpt", "the account's id is what is kept");
         // What an earlier copy wrote still reads.
@@ -388,6 +401,8 @@ mod tests {
         assert_eq!((m.mode, m.thinks_with), ("own_ai", Some("claude")));
         // The account's name for it, never its tool's.
         assert_eq!(mode_of(false, Some(ThinksWith::Codex), None, true).thinks_with, Some("chatgpt"));
+        assert_eq!(mode_of(false, Some(ThinksWith::Gemini), None, true).thinks_with, Some("gemini"));
+        assert_eq!(mode_of(false, Some(ThinksWith::Grok), Some("a@b.co".into()), true).thinks_with, Some("grok"));
     }
 
     #[test]

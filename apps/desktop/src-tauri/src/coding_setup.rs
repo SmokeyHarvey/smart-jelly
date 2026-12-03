@@ -112,8 +112,39 @@ pub fn read_sign_in(tool: &str, ok: bool, text: &str) -> SignIn {
             let key_only = ok && !chatgpt && text.to_lowercase().contains("api key");
             SignIn { signed_in: Some(ok), plan: chatgpt.then(|| "ChatGPT".to_string()), who: None, key_only }
         }
+        "agy" => {
+            // Antigravity has no status command (its CLI reference, read
+            // 2026-12-03). `agy models` lists the models the signed-in
+            // account may use, and asks none of them: it answering with a
+            // list is the sign-in. NOT RUN against a real Antigravity.
+            let low = text.to_lowercase();
+            let refused = ["authentication required", "not signed in", "sign in", "log in", "login"].iter().any(|w| low.contains(w));
+            SignIn { signed_in: Some(ok && !text.trim().is_empty() && !refused), plan: None, who: None, key_only: false }
+        }
         _ => SignIn::default(),
     }
+}
+
+/// Where Grok Build keeps its sign-in: `$GROK_HOME`, else `~/.grok` (its
+/// authentication guide).
+fn grok_auth_file() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(f) = TEST_GROK_AUTH.with(|t| t.borrow().clone()) {
+        return Some(f);
+    }
+    let home = std::env::var_os("GROK_HOME").map(std::path::PathBuf::from).or_else(|| dirs::home_dir().map(|h| h.join(".grok")))?;
+    Some(home.join("auth.json"))
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_GROK_AUTH: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A test's own place for Grok Build's sign-in, on its thread.
+#[cfg(test)]
+pub(crate) fn test_grok_auth(file: Option<std::path::PathBuf>) {
+    TEST_GROK_AUTH.with(|t| *t.borrow_mut() = file);
 }
 
 /// Asks the tool itself, now. No model is asked and nothing is spent.
@@ -121,6 +152,16 @@ pub fn ask_sign_in(tool: &str, bin: &Path, path: &str) -> SignIn {
     let args: &[&str] = match tool {
         "claude" => &["auth", "status", "--text"],
         "codex" => &["login", "status"],
+        "agy" => &["models"],
+        // Grok Build has no status command, and a command that needs a
+        // sign-in may open one in the browser by itself. Its guide says a
+        // sign-in is kept in one file, removed on `grok logout`: whether
+        // the file is there is the answer. It is never opened. A key set
+        // up in its settings is not seen here, and is not their plan.
+        "grok" => {
+            let there = grok_auth_file().is_some_and(|f| f.is_file());
+            return SignIn { signed_in: Some(there), plan: None, who: None, key_only: false };
+        }
         _ => return SignIn::default(),
     };
     match run_limited(bin, args, path) {
@@ -152,6 +193,9 @@ pub fn commands_for(tool: &str) -> (Option<&'static str>, Option<&'static str>) 
     match tool {
         "claude" => (Some("curl -fsSL https://claude.ai/install.sh | bash"), Some("claude auth login")),
         "codex" => (Some("brew install --cask codex"), Some("codex login")),
+        // Antigravity signs in the first time it opens.
+        "agy" => (Some("curl -fsSL https://antigravity.google/cli/install.sh | bash"), Some("agy")),
+        "grok" => (Some("curl -fsSL https://x.ai/cli/install.sh | bash"), Some("grok login")),
         _ => (None, None),
     }
 }
@@ -207,6 +251,27 @@ mod tests {
         let k = read_sign_in("codex", true, "Logged in using an API key");
         assert!(k.signed_in == Some(true) && k.key_only && k.plan.is_none());
         assert_eq!(read_sign_in("codex", false, "Not logged in").signed_in, Some(false));
+        // Antigravity: a list of models is signed in; anything else is not.
+        assert_eq!(read_sign_in("agy", true, "Gemini 4 Neon\nGemini 4 Hydrogen\n").signed_in, Some(true));
+        assert_eq!(read_sign_in("agy", false, "error: authentication required").signed_in, Some(false));
+        assert_eq!(read_sign_in("agy", true, "Please sign in first").signed_in, Some(false));
+        assert_eq!(read_sign_in("agy", true, "").signed_in, Some(false));
+    }
+
+    #[test]
+    fn grok_builds_sign_in_is_its_file_being_there_never_its_contents() {
+        let dir = std::env::temp_dir().join(format!("jelly-grok-auth-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("auth.json");
+        test_grok_auth(Some(file.clone()));
+        // No program is started for it.
+        let none = std::path::Path::new("/nonexistent/grok");
+        assert_eq!(ask_sign_in("grok", none, "").signed_in, Some(false));
+        // Unreadable contents still count: it is never opened.
+        std::fs::write(&file, [0xFF, 0xFE]).unwrap();
+        assert_eq!(ask_sign_in("grok", none, ""), SignIn { signed_in: Some(true), plan: None, who: None, key_only: false });
+        test_grok_auth(None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -224,6 +289,8 @@ mod tests {
     fn install_and_sign_in_commands_are_the_official_ones() {
         assert_eq!(commands_for("claude").1, Some("claude auth login"));
         assert!(commands_for("codex").0.unwrap().contains("codex"));
+        assert_eq!(commands_for("agy"), (Some("curl -fsSL https://antigravity.google/cli/install.sh | bash"), Some("agy")));
+        assert_eq!(commands_for("grok").1, Some("grok login"));
         assert_eq!(commands_for("other"), (None, None));
     }
 }

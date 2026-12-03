@@ -1,0 +1,69 @@
+name: Bug report
+description: Something in Smart Jelly does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us. Please leave out anything private: names, mail, passwords or keys.
+        A security problem goes to SECURITY.md, not here.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you see?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Which app
+      options:
+        - Smart Jelly from this repository's releases
+        - A copy I built myself
+        - Smart Jelly Pro from the website
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Settings shows it.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Computer
+      options:
+        - Mac
+        - Windows
+    validations:
+      required: true
+  - type: input
+    id: system-version
+    attributes:
+      label: System version
+      placeholder: "macOS 15.2, or Windows 11 24H2"
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots, a short video, or log lines. Check them for private details first.
