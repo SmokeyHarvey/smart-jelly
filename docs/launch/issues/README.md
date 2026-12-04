@@ -2,7 +2,7 @@
 
 Twenty small issues for new contributors. Each file in this folder is one issue: why it matters, the files to change, what to do, how to know it is done, and how to test it. None needs an account, a key, a paid service or our servers.
 
-Fifteen go up now. Five wait for week 4: they are the least urgent, or build on an issue in the first batch.
+All twenty are posted (issues #1 to #20). The five marked week 4 went up with the rest at launch.
 
 `commands.sh` creates the labels and the issues with `gh`. Review it before you run it. `bodies/` holds each issue's text as it will be posted, without the title, labels and batch lines.
 

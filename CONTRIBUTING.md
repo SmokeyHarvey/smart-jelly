@@ -122,6 +122,8 @@ cd apps/desktop && npm test
 cd apps/desktop/src-tauri && cargo test --lib
 ```
 
+GitHub runs the same three on every pull request (`.github/workflows/checks.yml`).
+
 - Rust tests use `Storage::in_memory_for_tests()`, never the person's real
   data folder.
 - A test that needs a sleep or a timeout to pass is wrong. Wait for the
