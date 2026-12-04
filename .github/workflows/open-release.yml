@@ -163,7 +163,7 @@ jobs:
 
   mac:
     needs: prepare
-    runs-on: macos-14
+    runs-on: macos-15
     outputs:
       signing: ${{ steps.build.outputs.signing }}
     env:
