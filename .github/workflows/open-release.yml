@@ -61,10 +61,10 @@ concurrency:
   group: open-release
   cancel-in-progress: false
 env:
-  # The official repository, before and after the move to SmartJellyAi
-  # (docs/launch/transfer.md). Anywhere else is a fork and must use its
-  # own name and identifier.
-  OFFICIAL_REPOSITORIES: SmartJellyAi/smart-jelly SmokeyHarvey/smart-jelly
+  # The official repository; it stays on SmokeyHarvey (owner, 2026-12-04:
+  # "keep it in smokeyharvey only"). Anywhere else is a fork and must use
+  # its own name and identifier.
+  OFFICIAL_REPOSITORIES: SmokeyHarvey/smart-jelly
 jobs:
   # Everything that can be wrong before hours of building is said here.
   prepare:

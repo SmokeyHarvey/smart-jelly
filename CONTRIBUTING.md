@@ -36,15 +36,15 @@ Rust, Node 22.18 or later (`npm test` runs the TypeScript tests with plain
 ## Pick something to work on
 
 - Issues labelled
-  [good first issue](https://github.com/SmartJellyAi/smart-jelly/labels/good%20first%20issue)
+  [good first issue](https://github.com/SmokeyHarvey/smart-jelly/labels/good%20first%20issue)
   are small and well described. They are the best place to start.
 - Issues labelled
-  [help wanted](https://github.com/SmartJellyAi/smart-jelly/labels/help%20wanted)
+  [help wanted](https://github.com/SmokeyHarvey/smart-jelly/labels/help%20wanted)
   are larger and open to anyone.
 - Say in the issue that you are taking it, so two people do not do the same
   work.
 - For anything larger than a small fix, open an issue or a
-  [Discussion](https://github.com/SmartJellyAi/smart-jelly/discussions) first,
+  [Discussion](https://github.com/SmokeyHarvey/smart-jelly/discussions) first,
   so we can agree on the approach before you spend time on it.
 
 ## Branch names

@@ -23,28 +23,28 @@ Smart Jelly reads the mail, chats, documents and web pages you choose to
 share. It finds what you owe people and links each to-do to the person who
 asked.
 
-![Smart Jelly finds a to-do in an email and links it to the person who asked](https://raw.githubusercontent.com/SmartJellyAi/smart-jelly/main/docs/assets/release/v1.0-todos.gif)
+![Smart Jelly finds a to-do in an email and links it to the person who asked](https://raw.githubusercontent.com/SmokeyHarvey/smart-jelly/main/docs/assets/release/v1.0-todos.gif)
 
 ### Agents do the work, after your OK
 
 An agent picks up a to-do and does the work. Nothing is sent, posted or
 pushed until you say OK.
 
-![An agent drafts a reply and waits for your OK](https://raw.githubusercontent.com/SmartJellyAi/smart-jelly/main/docs/assets/release/v1.0-agents.gif)
+![An agent drafts a reply and waits for your OK](https://raw.githubusercontent.com/SmokeyHarvey/smart-jelly/main/docs/assets/release/v1.0-agents.gif)
 
 ### Your memory in your other AI apps
 
 Ask Jelly answers questions about your own work. Your other AI apps can use
 the same memory over MCP, at the sharing level you choose.
 
-![Ask Jelly answers a question from what it remembers](https://raw.githubusercontent.com/SmartJellyAi/smart-jelly/main/docs/assets/release/v1.0-memory.gif)
+![Ask Jelly answers a question from what it remembers](https://raw.githubusercontent.com/SmokeyHarvey/smart-jelly/main/docs/assets/release/v1.0-memory.gif)
 
 ## Download
 
 | Device | Download |
 | --- | --- |
-| Mac with Apple silicon (macOS 14.2 or later) | [SmartJelly_1.0.0_aarch64.dmg](https://github.com/SmartJellyAi/smart-jelly/releases/download/v1.0.0/SmartJelly_1.0.0_aarch64.dmg) |
-| Windows (64-bit) | [SmartJellyOpen_1.0.0_x64-setup.exe](https://github.com/SmartJellyAi/smart-jelly/releases/download/v1.0.0/SmartJellyOpen_1.0.0_x64-setup.exe) |
+| Mac with Apple silicon (macOS 14.2 or later) | [SmartJelly_1.0.0_aarch64.dmg](https://github.com/SmokeyHarvey/smart-jelly/releases/download/v1.0.0/SmartJelly_1.0.0_aarch64.dmg) |
+| Windows (64-bit) | [SmartJellyOpen_1.0.0_x64-setup.exe](https://github.com/SmokeyHarvey/smart-jelly/releases/download/v1.0.0/SmartJellyOpen_1.0.0_x64-setup.exe) |
 | iPhone | Coming soon |
 | Android | Coming soon |
 
@@ -58,5 +58,5 @@ https://smartjelly.ai.
 
 ## Star the repo
 
-If Smart Jelly helps you, [star the repo](https://github.com/SmartJellyAi/smart-jelly).
+If Smart Jelly helps you, [star the repo](https://github.com/SmokeyHarvey/smart-jelly).
 It helps other people find it, and you hear about new releases.

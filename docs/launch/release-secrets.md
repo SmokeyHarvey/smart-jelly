@@ -18,7 +18,7 @@ it, and how to try the whole thing once with a test tag.
   draft **pre-release**. It is never marked latest, so installed copies never
   update to it.
 - **Running it by hand** still works:
-  `gh workflow run open-release.yml --repo SmartJellyAi/smart-jelly -f version=1.2.3`.
+  `gh workflow run open-release.yml --repo SmokeyHarvey/smart-jelly -f version=1.2.3`.
   Add `-f publish=true` to publish at the end instead of leaving a draft.
 
 The version comes from the tag (`v1.2.3` is `1.2.3`) and is written into the
@@ -35,9 +35,7 @@ the merged pull requests grouped by label (see `.github/release.yml`).
 ## Settings
 
 Add them under **Settings > Secrets and variables > Actions** on GitHub, or
-with the commands below. Use `SmokeyHarvey/smart-jelly` in place of
-`SmartJellyAi/smart-jelly` until the repository has moved; secrets and
-variables move with it.
+with the commands below.
 
 A **secret** can never be read back. A **variable** can be read by anyone
 with access to the repository settings, so only public keys and names go
@@ -69,9 +67,9 @@ and `~/.tauri/smart-jelly-open.key.pub` (public). Back up both. If the
 private key is lost, no installed copy can ever be updated again.
 
 ```sh
-gh secret set TAURI_SIGNING_PRIVATE_KEY --repo SmartJellyAi/smart-jelly < ~/.tauri/smart-jelly-open.key
-gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo SmartJellyAi/smart-jelly
-gh variable set UPDATER_PUBKEY --repo SmartJellyAi/smart-jelly < ~/.tauri/smart-jelly-open.key.pub
+gh secret set TAURI_SIGNING_PRIVATE_KEY --repo SmokeyHarvey/smart-jelly < ~/.tauri/smart-jelly-open.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --repo SmokeyHarvey/smart-jelly
+gh variable set UPDATER_PUBKEY --repo SmokeyHarvey/smart-jelly < ~/.tauri/smart-jelly-open.key.pub
 ```
 
 The second command asks for the password. Skip it if you left the password
@@ -119,12 +117,12 @@ This workflow notarizes with the API key. It does not read an Apple ID with
 an app-specific password.
 
 ```sh
-base64 -i ~/Desktop/DeveloperID.p12 | gh secret set APPLE_CERTIFICATE --repo SmartJellyAi/smart-jelly
-gh secret set APPLE_CERTIFICATE_PASSWORD --repo SmartJellyAi/smart-jelly
-gh secret set APPLE_SIGNING_IDENTITY --repo SmartJellyAi/smart-jelly --body "Developer ID Application: Company Name (TEAMID1234)"
-gh secret set APPLE_API_ISSUER --repo SmartJellyAi/smart-jelly --body "<Issuer ID>"
-gh secret set APPLE_API_KEY --repo SmartJellyAi/smart-jelly --body "<Key ID>"
-gh secret set APPLE_API_KEY_P8 --repo SmartJellyAi/smart-jelly < ~/Downloads/AuthKey_<Key ID>.p8
+base64 -i ~/Desktop/DeveloperID.p12 | gh secret set APPLE_CERTIFICATE --repo SmokeyHarvey/smart-jelly
+gh secret set APPLE_CERTIFICATE_PASSWORD --repo SmokeyHarvey/smart-jelly
+gh secret set APPLE_SIGNING_IDENTITY --repo SmokeyHarvey/smart-jelly --body "Developer ID Application: Company Name (TEAMID1234)"
+gh secret set APPLE_API_ISSUER --repo SmokeyHarvey/smart-jelly --body "<Issuer ID>"
+gh secret set APPLE_API_KEY --repo SmokeyHarvey/smart-jelly --body "<Key ID>"
+gh secret set APPLE_API_KEY_P8 --repo SmokeyHarvey/smart-jelly < ~/Downloads/AuthKey_<Key ID>.p8
 ```
 
 Delete the exported `.p12` from your Desktop afterwards.
@@ -156,19 +154,19 @@ Where each value comes from:
    secrets > New client secret** and copy its value at once.
 
 ```sh
-gh variable set AZURE_SIGNING_ENDPOINT --repo SmartJellyAi/smart-jelly --body "https://eus.codesigning.azure.net"
-gh variable set AZURE_SIGNING_ACCOUNT --repo SmartJellyAi/smart-jelly --body "<account name>"
-gh variable set AZURE_SIGNING_PROFILE --repo SmartJellyAi/smart-jelly --body "<profile name>"
-gh secret set AZURE_TENANT_ID --repo SmartJellyAi/smart-jelly --body "<tenant id>"
-gh secret set AZURE_CLIENT_ID --repo SmartJellyAi/smart-jelly --body "<client id>"
-gh secret set AZURE_CLIENT_SECRET --repo SmartJellyAi/smart-jelly
+gh variable set AZURE_SIGNING_ENDPOINT --repo SmokeyHarvey/smart-jelly --body "https://eus.codesigning.azure.net"
+gh variable set AZURE_SIGNING_ACCOUNT --repo SmokeyHarvey/smart-jelly --body "<account name>"
+gh variable set AZURE_SIGNING_PROFILE --repo SmokeyHarvey/smart-jelly --body "<profile name>"
+gh secret set AZURE_TENANT_ID --repo SmokeyHarvey/smart-jelly --body "<tenant id>"
+gh secret set AZURE_CLIENT_ID --repo SmokeyHarvey/smart-jelly --body "<client id>"
+gh secret set AZURE_CLIENT_SECRET --repo SmokeyHarvey/smart-jelly
 ```
 
 ### Check what is set
 
 ```sh
-gh secret list --repo SmartJellyAi/smart-jelly
-gh variable list --repo SmartJellyAi/smart-jelly
+gh secret list --repo SmokeyHarvey/smart-jelly
+gh variable list --repo SmokeyHarvey/smart-jelly
 ```
 
 `APP_NAME` and `APP_IDENTIFIER` are only for forks, which must use their own
@@ -183,7 +181,7 @@ request labelled `skip-changelog` is left out. That label does not exist yet;
 add it when you first need it:
 
 ```sh
-gh label create skip-changelog --repo SmartJellyAi/smart-jelly --color cfd3d7 --description "Left out of the release notes"
+gh label create skip-changelog --repo SmokeyHarvey/smart-jelly --color cfd3d7 --description "Left out of the release notes"
 ```
 
 ## Test run
@@ -199,19 +197,19 @@ git tag v0.0.0-test
 git push origin v0.0.0-test
 
 # Watch the run it started.
-gh run list --repo SmartJellyAi/smart-jelly --workflow open-release.yml --limit 1
-gh run watch --repo SmartJellyAi/smart-jelly "$(gh run list --repo SmartJellyAi/smart-jelly --workflow open-release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+gh run list --repo SmokeyHarvey/smart-jelly --workflow open-release.yml --limit 1
+gh run watch --repo SmokeyHarvey/smart-jelly "$(gh run list --repo SmokeyHarvey/smart-jelly --workflow open-release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
 
 # Check the draft: a draft pre-release with the .dmg, the -setup.exe,
 # the update packages and their .sig files, and latest.json.
-gh release view v0.0.0-test --repo SmartJellyAi/smart-jelly
-gh release view v0.0.0-test --repo SmartJellyAi/smart-jelly --json isDraft,isPrerelease,assets --jq '{isDraft, isPrerelease, assets: [.assets[].name]}'
+gh release view v0.0.0-test --repo SmokeyHarvey/smart-jelly
+gh release view v0.0.0-test --repo SmokeyHarvey/smart-jelly --json isDraft,isPrerelease,assets --jq '{isDraft, isPrerelease, assets: [.assets[].name]}'
 
 # Optional: download the installers and try them.
-gh release download v0.0.0-test --repo SmartJellyAi/smart-jelly --dir ~/Downloads/smart-jelly-test
+gh release download v0.0.0-test --repo SmokeyHarvey/smart-jelly --dir ~/Downloads/smart-jelly-test
 
 # Clean up: deletes the draft and the tag on GitHub, then the local tag.
-gh release delete v0.0.0-test --repo SmartJellyAi/smart-jelly --yes --cleanup-tag
+gh release delete v0.0.0-test --repo SmokeyHarvey/smart-jelly --yes --cleanup-tag
 git tag -d v0.0.0-test
 ```
 
@@ -223,7 +221,7 @@ git push origin --delete v0.0.0-test
 git tag -d v0.0.0-test
 ```
 
-To stop a run that is still going: `gh run cancel <run id> --repo SmartJellyAi/smart-jelly`.
+To stop a run that is still going: `gh run cancel <run id> --repo SmokeyHarvey/smart-jelly`.
 
 ## GitHub Actions minutes
 

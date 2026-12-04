@@ -5,11 +5,11 @@
 <p align="center"><b>Free, open-source personal AI agent for Mac and Windows.</b></p>
 
 <p align="center">
-  <a href="https://github.com/SmartJellyAi/smart-jelly/releases/latest"><img src="https://img.shields.io/github/v/release/SmartJellyAi/smart-jelly?label=release&color=346FEE" alt="Latest release"></a>
+  <a href="https://github.com/SmokeyHarvey/smart-jelly/releases/latest"><img src="https://img.shields.io/github/v/release/SmokeyHarvey/smart-jelly?label=release&color=346FEE" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-346FEE" alt="License: AGPL-3.0"></a>
-  <a href="https://github.com/SmartJellyAi/smart-jelly/stargazers"><img src="https://img.shields.io/github/stars/SmartJellyAi/smart-jelly?color=346FEE" alt="GitHub stars"></a>
-  <a href="https://github.com/SmartJellyAi/smart-jelly/discussions"><img src="https://img.shields.io/github/discussions/SmartJellyAi/smart-jelly?color=346FEE" alt="GitHub Discussions"></a>
-  <a href="https://github.com/SmartJellyAi/smart-jelly/releases"><img src="https://img.shields.io/github/downloads/SmartJellyAi/smart-jelly/total?color=346FEE" alt="Downloads"></a>
+  <a href="https://github.com/SmokeyHarvey/smart-jelly/stargazers"><img src="https://img.shields.io/github/stars/SmokeyHarvey/smart-jelly?color=346FEE" alt="GitHub stars"></a>
+  <a href="https://github.com/SmokeyHarvey/smart-jelly/discussions"><img src="https://img.shields.io/github/discussions/SmokeyHarvey/smart-jelly?color=346FEE" alt="GitHub Discussions"></a>
+  <a href="https://github.com/SmokeyHarvey/smart-jelly/releases"><img src="https://img.shields.io/github/downloads/SmokeyHarvey/smart-jelly/total?color=346FEE" alt="Downloads"></a>
 </p>
 
 <p align="center"><img src="docs/assets/hero.gif" width="720" alt="Smart Jelly finds a to-do in an email, links it to the person who asked, and does it after you say OK"></p>
@@ -21,13 +21,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SmartJellyAi/smart-jelly/releases/latest"><img src="https://img.shields.io/badge/Download-Mac-346FEE?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac"></a>
-  <a href="https://github.com/SmartJellyAi/smart-jelly/releases/latest"><img src="https://img.shields.io/badge/Download-Windows-346FEE?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0wIDBoMTF2MTFIMHpNMTMgMGgxMXYxMUgxM3pNMCAxM2gxMXYxMUgwek0xMyAxM2gxMXYxMUgxM3oiLz48L3N2Zz4=" alt="Download for Windows"></a>
+  <a href="https://github.com/SmokeyHarvey/smart-jelly/releases/latest"><img src="https://img.shields.io/badge/Download-Mac-346FEE?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac"></a>
+  <a href="https://github.com/SmokeyHarvey/smart-jelly/releases/latest"><img src="https://img.shields.io/badge/Download-Windows-346FEE?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0wIDBoMTF2MTFIMHpNMTMgMGgxMXYxMUgxM3pNMCAxM2gxMXYxMUgwek0xMyAxM2gxMXYxMUgxM3oiLz48L3N2Zz4=" alt="Download for Windows"></a>
   <img src="https://img.shields.io/badge/iPhone-coming%20soon-8D97BD?style=for-the-badge&logo=apple&logoColor=white" alt="iPhone: coming soon">
   <img src="https://img.shields.io/badge/Android-coming%20soon-8D97BD?style=for-the-badge&logo=android&logoColor=white" alt="Android: coming soon">
 </p>
 
-<p align="center"><a href="https://github.com/SmartJellyAi/smart-jelly"><b>Star this repo</b></a> to follow new releases and help other people find Smart Jelly.</p>
+<p align="center"><a href="https://github.com/SmokeyHarvey/smart-jelly"><b>Star this repo</b></a> to follow new releases and help other people find Smart Jelly.</p>
 
 ## Features
 
@@ -51,7 +51,7 @@ with plain `node`, which only works on a Node that strips types by itself:
 22.18 or later.
 
 ```sh
-git clone https://github.com/SmartJellyAi/smart-jelly.git
+git clone https://github.com/SmokeyHarvey/smart-jelly.git
 cd smart-jelly/apps/desktop
 npm install
 JELLY_FLAVOR=open scripts/dev-app.sh
@@ -225,9 +225,9 @@ a security problem, see [SECURITY.md](SECURITY.md).
 ## Community
 
 - Ask a question or share an idea in
-  [Discussions](https://github.com/SmartJellyAi/smart-jelly/discussions).
+  [Discussions](https://github.com/SmokeyHarvey/smart-jelly/discussions).
 - Report a bug or ask for a feature in
-  [Issues](https://github.com/SmartJellyAi/smart-jelly/issues).
+  [Issues](https://github.com/SmokeyHarvey/smart-jelly/issues).
 - Website: [smartjelly.ai](https://smartjelly.ai)
 - Contact: Nishant Chinchole, nishant@smartjelly.ai
 
@@ -241,9 +241,9 @@ The Smart Jelly name and logo are not covered by the licence.
 
 ## Star history
 
-<a href="https://star-history.com/#SmartJellyAi/smart-jelly&amp;Date">
+<a href="https://star-history.com/#SmokeyHarvey/smart-jelly&amp;Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=SmartJellyAi/smart-jelly&amp;type=Date&amp;theme=dark">
-    <img alt="Star history chart" src="https://api.star-history.com/svg?repos=SmartJellyAi/smart-jelly&amp;type=Date">
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=SmokeyHarvey/smart-jelly&amp;type=Date&amp;theme=dark">
+    <img alt="Star history chart" src="https://api.star-history.com/svg?repos=SmokeyHarvey/smart-jelly&amp;type=Date">
   </picture>
 </a>

@@ -26,12 +26,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           path-to-signatures: signatures/version1/cla.json
-          path-to-document: https://github.com/SmartJellyAi/smart-jelly/blob/main/CLA.md
+          path-to-document: https://github.com/SmokeyHarvey/smart-jelly/blob/main/CLA.md
           branch: cla-signatures
           allowlist: SmokeyHarvey,dependabot[bot],github-actions[bot]
           custom-notsigned-prcomment: >-
             Thank you for your pull request. Before we can merge it, please read the
-            [Contributor Licence Agreement](https://github.com/SmartJellyAi/smart-jelly/blob/main/CLA.md)
+            [Contributor Licence Agreement](https://github.com/SmokeyHarvey/smart-jelly/blob/main/CLA.md)
             and agree to it by posting the comment below. You only do this once.
           custom-pr-sign-comment: I have read the CLA Document and I hereby sign the CLA
           custom-allsigned-prcomment: Everyone in this pull request has agreed to the Contributor Licence Agreement. Thank you.

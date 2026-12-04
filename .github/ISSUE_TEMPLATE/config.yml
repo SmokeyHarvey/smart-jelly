@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: Ask a question
-    url: https://github.com/SmartJellyAi/smart-jelly/discussions/categories/q-a
+    url: https://github.com/SmokeyHarvey/smart-jelly/discussions/categories/q-a
     about: Questions about using or building Smart Jelly go to Discussions.
   - name: Share an idea
-    url: https://github.com/SmartJellyAi/smart-jelly/discussions/categories/ideas
+    url: https://github.com/SmokeyHarvey/smart-jelly/discussions/categories/ideas
     about: Talk an idea through with others before it becomes a feature request.
   - name: Report a security problem
-    url: https://github.com/SmartJellyAi/smart-jelly/security/advisories/new
+    url: https://github.com/SmokeyHarvey/smart-jelly/security/advisories/new
     about: Report it privately. Do not open a public issue.

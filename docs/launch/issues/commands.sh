@@ -3,9 +3,6 @@
 # nothing here has been run. Run from the repository root:
 #
 #   sh docs/launch/issues/commands.sh
-#
-# After the move to the SmartJellyAi organisation, run it with
-#   REPO=SmartJellyAi/smart-jelly sh docs/launch/issues/commands.sh
 # Bodies come from docs/launch/issues/bodies/ (each issue file without its
 # title, Labels and Batch lines).
 set -eu
