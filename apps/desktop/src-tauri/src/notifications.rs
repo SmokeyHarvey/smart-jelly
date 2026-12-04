@@ -674,7 +674,7 @@ mod tests {
             // return immediately) -- keep watching past it, and stop only
             // once something that isn't Jellysync's own noise shows up, or
             // the window runs out.
-            if banners.iter().any(|b| !b.posting_app.starts_with("Smart Jelly") && !b.posting_app.starts_with("Jellysync")) {
+            if banners.iter().any(|b| !crate::capture::is_smart_jelly(&b.posting_app)) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(500));

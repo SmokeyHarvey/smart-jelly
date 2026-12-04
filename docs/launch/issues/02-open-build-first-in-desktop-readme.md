@@ -5,7 +5,7 @@ Batch: now
 
 ## Why it matters
 
-The root README tells people to run `JELLY_FLAVOR=open scripts/dev-app.sh`, the build that needs no account. But `apps/desktop/README.md`, the page you land on inside the app folder, only shows `npm run tauri dev` and `npm run tauri:staging`, and says `scripts/dev-app.sh` "builds the staging app". Someone who follows it builds the company's test build, which expects a Smart Jelly Pro account.
+The root README tells people to run `JELLY_FLAVOR=open scripts/dev-app.sh`, the build that needs no account. But `apps/desktop/README.md`, the page you land on inside the app folder, only shows `npm run tauri dev` and `npm run tauri:staging`, and says `scripts/dev-app.sh` "builds the staging app". Someone who follows it builds the company's test build, which expects a Smart Jelly account.
 
 The script says the same. Its first comment line is "Launch the staging dev binary". And for the open build it prints a note about `google-client.staging.env`, a staging file the open build never reads, which makes people think something is missing.
 

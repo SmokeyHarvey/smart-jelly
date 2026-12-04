@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Smart Jelly",
+  "productName": "Open Smart Jelly",
   "identifier": "ai.smartjelly.desktop.open",
   "build": {
     "beforeDevCommand": "npm run dev -- --port 1421 --strictPort",
@@ -9,7 +9,7 @@
   "app": {
     "windows": [
       {
-        "title": "Smart Jelly",
+        "title": "Open Smart Jelly",
         "width": 1200,
         "height": 800,
         "minWidth": 900,
@@ -20,7 +20,7 @@
       }
     ],
     "trayIcon": {
-      "tooltip": "Smart Jelly"
+      "tooltip": "Open Smart Jelly"
     }
   },
   "plugins": {

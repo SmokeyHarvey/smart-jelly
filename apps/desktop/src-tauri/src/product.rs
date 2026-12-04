@@ -16,15 +16,11 @@
 //! is the in-app source of truth for what ships; a feature that is not
 //! there does not go here.
 
-/// The app's own name, where it names itself (window, menus, buttons): the
-/// hosted app is "Smart Jelly Pro" and the open build "Smart Jelly" (owner,
-/// 2026-12-02). The company, its servers and its logo stay "Smart Jelly".
+/// The app's own name, where it names itself (menus, buttons). The hosted
+/// app is "Smart Jelly" and the open build "Open Smart Jelly"; both menus
+/// say "Smart Jelly", so the open build never reads "Open Open Smart Jelly".
 pub fn app_name() -> &'static str {
-    if crate::own_ai::open_build() {
-        "Smart Jelly"
-    } else {
-        "Smart Jelly Pro"
-    }
+    "Smart Jelly"
 }
 
 /// What Smart Jelly is and does, for Jelly to explain in its own words.

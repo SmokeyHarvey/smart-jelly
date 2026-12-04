@@ -35,9 +35,9 @@ body:
     attributes:
       label: Which app
       options:
-        - Smart Jelly from this repository's releases
+        - Open Smart Jelly from this repository's releases
         - A copy I built myself
-        - Smart Jelly Pro from the website
+        - Smart Jelly from the website
     validations:
       required: true
   - type: input

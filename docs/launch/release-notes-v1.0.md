@@ -9,10 +9,10 @@ are linked by their full address on main. They show once the repository is
 public. This comment does not show on GitHub.
 -->
 
-# Smart Jelly 1.0
+# Open Smart Jelly 1.0
 
-Smart Jelly is now open source. It is free, and it runs on your Claude,
-ChatGPT, Gemini or Grok plan, or your own API key. Your memory is encrypted on
+Smart Jelly is now open source. Open Smart Jelly is free, and it runs on
+your Claude, ChatGPT, Gemini or Grok plan, or your own API key. Your memory is encrypted on
 your device.
 
 ## Highlights
@@ -43,18 +43,18 @@ the same memory over MCP, at the sharing level you choose.
 
 | Device | Download |
 | --- | --- |
-| Mac with Apple silicon (macOS 14.2 or later) | [SmartJelly_1.0.0_aarch64.dmg](https://github.com/SmokeyHarvey/smart-jelly/releases/download/v1.0.0/SmartJelly_1.0.0_aarch64.dmg) |
-| Windows (64-bit) | [SmartJellyOpen_1.0.0_x64-setup.exe](https://github.com/SmokeyHarvey/smart-jelly/releases/download/v1.0.0/SmartJellyOpen_1.0.0_x64-setup.exe) |
+| Mac with Apple silicon (macOS 14.2 or later) | [OpenSmartJelly_1.0.0_aarch64.dmg](https://github.com/SmokeyHarvey/smart-jelly/releases/download/v1.0.0/OpenSmartJelly_1.0.0_aarch64.dmg) |
+| Windows (64-bit) | [OpenSmartJelly_1.0.0_x64-setup.exe](https://github.com/SmokeyHarvey/smart-jelly/releases/download/v1.0.0/OpenSmartJelly_1.0.0_x64-setup.exe) |
 | iPhone | Coming soon |
 | Android | Coming soon |
 
-Smart Jelly updates itself from this page's releases.
+Open Smart Jelly updates itself from this page's releases.
 
-## Smart Jelly Pro
+## Smart Jelly, hosted
 
-Smart Jelly Pro adds your phone in the browser, agents that keep working
-while your computer is off, and sync across your devices. Get it at
-https://smartjelly.ai.
+Smart Jelly, our hosted app, adds your phone in the browser, agents that
+keep working while your computer is off, and sync across your devices. Get
+it at https://smartjelly.ai.
 
 ## Star the repo
 

@@ -309,7 +309,7 @@ pub fn use_own_ai(app: tauri::AppHandle, storage: State<Storage>) -> Result<Acco
     Ok(mode_now(&storage))
 }
 
-/// "Smart Jelly Pro's servers", for a signed-in account: their own AI is
+/// "Smart Jelly's servers", for a signed-in account: their own AI is
 /// no longer chosen, and a saved key stays saved but unused, so our servers
 /// really are what thinks.
 #[tauri::command(async)]
@@ -433,7 +433,7 @@ mod tests {
         assert_eq!((m.mode, m.thinks_with), ("cloud", None), "our servers");
     }
 
-    /// "Smart Jelly Pro's servers": their AI is no longer chosen, and a
+    /// "Smart Jelly's servers": their AI is no longer chosen, and a
     /// saved key stays saved but unused, so our servers think.
     #[test]
     fn going_back_to_our_servers_leaves_nothing_of_theirs_thinking() {

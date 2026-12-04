@@ -671,7 +671,7 @@ export default function App() {
       )}
       {/* Asked once in the open build, after the pop-up above, never with it. */}
       <EmailUpdates blocked={firstTodos || !!readingSheet} />
-      {/* "Try Smart Jelly Pro", open build only: a day in, never over another dialog. */}
+      {/* "Try Smart Jelly", open build only: a day in, never over another dialog. */}
       <TryPro blocked={firstTodos || !!readingSheet} />
       {/* "What can Smart Jelly do?": only when asked. */}
       <FeatureTour onNavigate={(v) => { setActiveChat(null); setActiveView(v); }} />

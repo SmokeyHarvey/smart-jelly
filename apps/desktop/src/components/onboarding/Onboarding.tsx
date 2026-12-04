@@ -541,7 +541,7 @@ function Connect({ onDone, onOwnAi }: { onDone: () => void; onOwnAi: () => void 
       <img className="ob-swim" src="/jelly-icon.png" alt="" width={120} height={120} decoding="async" style={{ margin: 15, cursor: "default" }} />
       <h1 id="ob-title" className="ob-title is-hero">A memory for your work.</h1>
       <p className="ob-sub">{APP_NAME} remembers what you read, write and hear on this {OS.computer}, and hands it back when you need it. It stays here, encrypted.</p>
-      {/* Anything that uses Smart Jelly Pro's service waits for agreement to
+      {/* Anything that uses Smart Jelly's service waits for agreement to
           the Terms and the Privacy Policy; with no account there is no
           service to agree to. */}
       <label className="ob-agree">
@@ -564,7 +564,7 @@ function Connect({ onDone, onOwnAi }: { onDone: () => void; onOwnAi: () => void 
         </>
       )}
       {error && <p className="ob-error">{error}</p>}
-      <p className="ob-legal">Signing in is for Smart Jelly Pro's servers and your plan. Nothing you read or say is stored by us.</p>
+      <p className="ob-legal">Signing in is for Smart Jelly's servers and your plan. Nothing you read or say is stored by us.</p>
       {/* Each account has its own memory on this Mac (2026-11-10). */}
       <p className="ob-note is-tight">A different account signing in here gets its own memory and data; what is on this {OS.computer} stays with the account that made it.</p>
     </div>
@@ -1164,7 +1164,7 @@ function ConnectAi({ addingKey, onAddingKey, onDone, signedIn = false, onBack }:
     <div className="ob-page">
       <img className="ob-swim" src="/jelly-icon.png" alt="" width={44} height={44} decoding="async" style={{ cursor: "default" }} />
       <h1 id="ob-title" className="ob-title">Connect your AI</h1>
-      <p className="ob-sub">Jelly thinks with the AI you already pay for. Your plan is used as it is, and {signedIn ? "no Smart Jelly Pro credits are spent." : "nothing is paid to Smart Jelly."}</p>
+      <p className="ob-sub">Jelly thinks with the AI you already pay for. Your plan is used as it is, and {signedIn ? "no Smart Jelly credits are spent." : "nothing is paid to Smart Jelly."}</p>
       {/* The rows and an open set of steps can be taller than the window. */}
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <div className="ob-perms">
@@ -1218,7 +1218,7 @@ function ConnectAi({ addingKey, onAddingKey, onDone, signedIn = false, onBack }:
         ) : (
           <p className="ob-week-info"><InfoIcon />{using && keys?.voice === false
             ? "Talking to Jelly and meeting notes need a voice key. You can add it later in Settings, and everything else works without it."
-            : signedIn ? "Your phone, your other devices and cloud agents still use your Smart Jelly Pro plan." : `Your phone, your other devices and cloud agents need ${PRO_ACCOUNT}. ${PRO_LATER}`}</p>
+            : signedIn ? "Your phone, your other devices and cloud agents still use your Smart Jelly plan." : `Your phone, your other devices and cloud agents need ${PRO_ACCOUNT}. ${PRO_LATER}`}</p>
         )}
       </div>
       <div className="ob-foot">

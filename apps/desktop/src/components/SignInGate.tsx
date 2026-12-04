@@ -47,7 +47,7 @@ export function SignInGate({ onSignedIn }: { onSignedIn: () => void }) {
         <button type="button" className="ob-link" disabled={waiting} onClick={ownAi}>Use the AI you already have instead</button>
         {error && <p className="signin-gate-error">{error}</p>}
         <p className="signin-gate-fine">
-          Signing in is for Smart Jelly Pro's servers and your plan. Nothing you read or say is stored by us.
+          Signing in is for Smart Jelly's servers and your plan. Nothing you read or say is stored by us.
         </p>
       </div>
     </div>

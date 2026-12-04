@@ -1,7 +1,8 @@
 /**
- * The app's own name, where it names itself: the hosted app is "Smart
- * Jelly Pro" and the open build "Smart Jelly" (owner, 2026-12-02). The
- * company, its servers and its logo stay "Smart Jelly".
+ * The app's own name, where it names itself. The hosted app is "Smart
+ * Jelly" and the open build "Open Smart Jelly"; inside, both say "Smart
+ * Jelly", and the open build says "Open Smart Jelly" only where it sets
+ * itself apart from the hosted app.
  *
  * Fixed when the app is built, like the engine's own `JELLY_ENV`, so no
  * screen shows the wrong name while it asks. Any build other than
@@ -13,11 +14,10 @@ const env = typeof __JELLY_ENV__ === "string" ? __JELLY_ENV__ : "";
 
 export const OPEN_BUILD = env !== "" && env !== "production" && env !== "staging";
 
-export const APP_NAME = OPEN_BUILD ? "Smart Jelly" : "Smart Jelly Pro";
+export const APP_NAME = "Smart Jelly";
 
-/** What only the hosted service adds, said for this build: the open build
- * points to Smart Jelly Pro, the hosted app to its own account. */
-export const PRO_ACCOUNT = OPEN_BUILD ? "Smart Jelly Pro" : "a Smart Jelly Pro account";
+/** What only the hosted service adds needs an account in either build. */
+export const PRO_ACCOUNT = "a Smart Jelly account";
 
 /** The line after it. */
-export const PRO_LATER = OPEN_BUILD ? "You can switch any time." : "You can add one in Settings.";
+export const PRO_LATER = OPEN_BUILD ? "You can switch to Smart Jelly any time." : "You can add one in Settings.";

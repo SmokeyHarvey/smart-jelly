@@ -51,12 +51,12 @@ with two more config files:
 
 Tauri reads `tauri.conf.json`, then `tauri.windows.conf.json` by itself,
 then each `--config` in the order given; a later file wins. The last one
-names the installer "Smart Jelly Open". Windows keeps installed apps apart
-by that name, and Smart Jelly Pro's installer is "Smart Jelly", so the two
-install side by side and Smart Jelly Pro still updates in place. The name
-shows only in the Start menu, the install folder and Apps & features;
-inside, the app says "Smart Jelly". A later file replaces a list, such as
-the window list, whole, so that file repeats the Windows window settings.
+names the installer "Open Smart Jelly". Windows keeps installed apps apart
+by that name, and the hosted app's installer is "Smart Jelly", so the two
+install side by side and Smart Jelly still updates in place. The name
+shows in the Start menu, the install folder and Apps & features. A later
+file replaces a list, such as the window list, whole, so that file repeats
+the Windows window settings.
 
 A copy built this way does not update. To release one that updates itself
 from your own repository, use the `open-release` workflow; see "Updates for

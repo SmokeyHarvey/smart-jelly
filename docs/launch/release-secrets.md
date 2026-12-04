@@ -1,8 +1,9 @@
 # Release settings and a test run
 
-GitHub Releases of this repository carry the open-source app, Smart Jelly,
-for Mac and Windows. The website's Download buttons keep giving Smart Jelly
-Pro from our own server. Both are decided by the owner (2026-12-03).
+GitHub Releases of this repository carry the open-source app, Open Smart
+Jelly, for Mac and Windows. The website's Download buttons keep giving the
+hosted app, Smart Jelly, from our own server. Both are decided by the owner
+(2026-12-03).
 
 The release is built by `.github/workflows/open-release.yml`. This page lists
 the secrets and variables it reads, where each value comes from, how to add
@@ -12,7 +13,7 @@ it, and how to try the whole thing once with a test tag.
 
 - **Pushing a version tag** like `v1.2.3` builds the Mac (Apple silicon) and
   Windows installers and puts them in a **draft** release called
-  "Smart Jelly 1.2.3". A tag never publishes. You look the draft over and
+  "Open Smart Jelly 1.2.3". A tag never publishes. You look the draft over and
   click **Publish release** on GitHub.
 - **A tag with a suffix**, like `v0.0.0-test` or `v1.1.0-beta.1`, makes a
   draft **pre-release**. It is never marked latest, so installed copies never
@@ -22,8 +23,8 @@ it, and how to try the whole thing once with a test tag.
   Add `-f publish=true` to publish at the end instead of leaving a draft.
 
 The version comes from the tag (`v1.2.3` is `1.2.3`) and is written into the
-build's own settings. The version in `tauri.conf.json` is the Pro app's and
-is not used. Before anything is built, the workflow stops if the version is
+build's own settings. The version in `tauri.conf.json` is the hosted app's
+and is not used. Before anything is built, the workflow stops if the version is
 not newer than the latest published release, if a release with that tag
 already exists, or if a setting below is missing.
 
@@ -51,8 +52,9 @@ These three are needed for every build, test or real.
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | secret | Its password. Leave it out if the key has none |
 | `UPDATER_PUBKEY` | variable | The public key of the same pair |
 
-The open app needs its own updater key pair, never the Pro one. With the Pro
-key, an open release could update a Pro copy and the other way round. The
+The open app needs its own updater key pair, never the hosted app's. With
+the hosted app's key, an open release could update a hosted copy and the
+other way round. The
 workflow stops if `UPDATER_PUBKEY` is the key in `tauri.conf.json`.
 
 Make the pair once, on your Mac:
@@ -96,8 +98,9 @@ the build stops if a group is half set up.
 | `APPLE_API_KEY` | secret | That key's Key ID |
 | `APPLE_API_KEY_P8` | secret | The text of that key's `AuthKey_<Key ID>.p8` file |
 
-The same Apple Developer account and certificate as Pro are fine: they say
-which company made the app. Only the updater key must differ.
+The same Apple Developer account and certificate as the hosted app are
+fine: they say which company made the app. Only the updater key must
+differ.
 
 Where each value comes from:
 
@@ -108,9 +111,9 @@ Where each value comes from:
    name in quotes that starts with "Developer ID Application".
 3. **API key.** In App Store Connect open **Users and Access >
    Integrations > App Store Connect API > Team Keys**. Make a key with the
-   Developer role, or use the one the Pro release already notarizes with.
-   The Issuer ID is shown above the list and the Key ID beside the key. The
-   `.p8` file can be downloaded only once; if you no longer have it, make a
+   Developer role, or use the one the hosted app's release already
+   notarizes with. The Issuer ID is shown above the list and the Key ID
+   beside the key. The `.p8` file can be downloaded only once; if you no longer have it, make a
    new key.
 
 This workflow notarizes with the API key. It does not read an Apple ID with
@@ -130,7 +133,7 @@ Delete the exported `.p12` from your Desktop afterwards.
 ### (c) Signed Windows builds
 
 Add (a), then all six of these. They are the same names `windows.yml` uses
-for the Pro Windows build, so the values can be the same as Pro's.
+for the hosted app's Windows build, so the values can be the same.
 
 | Name | Kind | Value |
 | --- | --- | --- |
@@ -147,10 +150,10 @@ Where each value comes from:
    Signing account (it was called Trusted Signing before). The overview
    shows its address and name; **Certificate profiles** lists the profile.
 2. **Tenant and client.** In Microsoft Entra ID, open **App registrations**
-   and the app the Pro build uses. Its overview shows both IDs. That app
+   and the app the hosted build uses. Its overview shows both IDs. That app
    needs the "Certificate Profile Signer" role on the signing account.
 3. **Client secret.** Secrets cannot be read back from GitHub or Azure. Use
-   the value you saved for Pro, or make a new one under **Certificates &
+   the value you saved for the hosted build, or make a new one under **Certificates &
    secrets > New client secret** and copy its value at once.
 
 ```sh

@@ -129,7 +129,7 @@ jobs:
         working-directory: apps/desktop
         shell: pwsh
         run: |
-          $sign = @{ bundle = @{ windows = @{ signCommand = @{ cmd = 'artifact-signing-cli'; args = @('-e', $env:AZURE_SIGNING_ENDPOINT, '-a', $env:AZURE_SIGNING_ACCOUNT, '-c', $env:AZURE_SIGNING_PROFILE, '-d', 'Smart Jelly Pro', '%1') } } } }
+          $sign = @{ bundle = @{ windows = @{ signCommand = @{ cmd = 'artifact-signing-cli'; args = @('-e', $env:AZURE_SIGNING_ENDPOINT, '-a', $env:AZURE_SIGNING_ACCOUNT, '-c', $env:AZURE_SIGNING_PROFILE, '-d', 'Smart Jelly', '%1') } } } }
           $sign | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8NoBOM "$env:RUNNER_TEMP/signed.conf.json"
           npm ci
           npx tauri build --config "$env:RUNNER_TEMP/signed.conf.json"

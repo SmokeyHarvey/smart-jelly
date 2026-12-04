@@ -804,10 +804,11 @@ fn withhold(app: &tauri::AppHandle, storage: &Storage, app_name: &str, (kind, wh
     }
 }
 
-/// Any build of this app, by the name macOS shows for it.
+/// Any build of this app, by the name macOS shows for it. The open build
+/// is "Open Smart Jelly", so a prefix of "Smart Jelly" alone misses it.
 pub(crate) fn is_smart_jelly(app_name: &str) -> bool {
     let n = app_name.trim();
-    n.starts_with("Smart Jelly") || n.starts_with("Jellysync") || n.starts_with("Jelly AI")
+    n.starts_with("Smart Jelly") || n.starts_with("Open Smart Jelly") || n.starts_with("Jellysync") || n.starts_with("Jelly AI")
 }
 
 fn own_bundle_path() -> String {
@@ -4075,6 +4076,16 @@ fn run_loop(app: AppHandle, running: Arc<AtomicBool>, wait_source: WaitSource) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_build_of_this_app_is_its_own() {
+        for own in ["Smart Jelly", "Smart Jelly (Staging)", "Open Smart Jelly", "Jellysync AI"] {
+            assert!(super::is_smart_jelly(own), "{own}");
+        }
+        for other in ["Jelly Belly", "Notes", "Smart Notes"] {
+            assert!(!super::is_smart_jelly(other), "{other}");
+        }
+    }
+
     #[test]
     fn a_panel_heading_is_never_a_conversation_name() {
         assert_eq!(undoubled("MessagingMessaging"), "Messaging");

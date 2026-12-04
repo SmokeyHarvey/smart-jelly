@@ -296,8 +296,9 @@ export function Sidebar({
     <aside className="sidebar cg-sidebar">
       <div className="cg-brand">
         <img src="/jelly-icon.png" alt="" decoding="async" />
-        <span className="cg-brand-name">{APP_NAME}</span>
-        {/* The name tells the open build apart now; only staging needs a tag. */}
+        {/* The open build names itself in full, as its Dock icon does; only
+            staging needs a tag. */}
+        <span className="cg-brand-name">{OPEN_BUILD ? "Open Smart Jelly" : APP_NAME}</span>
         {buildEnv && !OPEN_BUILD && <span className="cg-env">{buildEnv}</span>}
       </div>
 

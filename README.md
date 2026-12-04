@@ -66,12 +66,12 @@ line again after every change.
 
 The open version starts with no sign-in and uses an AI you already have: a
 Claude or ChatGPT plan that is signed in on your computer, or your own API
-key. It is called "Smart Jelly" and keeps its own data folder, so it never
-mixes with Smart Jelly Pro, the hosted app.
+key. It is called "Open Smart Jelly" and keeps its own data folder, so it
+never mixes with Smart Jelly, the hosted app.
 
 The phone, agents that keep working while your computer is off, and sync
-between devices need Smart Jelly Pro, so the open version does not have
-them.
+between devices need the hosted Smart Jelly, so Open Smart Jelly does not
+have them.
 
 Signing your local build and connecting Google apps are covered in
 [CONTRIBUTING.md](CONTRIBUTING.md#set-up).
@@ -81,8 +81,8 @@ Signing your local build and connecting Google apps are covered in
 Follow [WINDOWS.md](WINDOWS.md), and build with `JELLY_ENV=open` set and
 `--config src-tauri/tauri.open.conf.json --config
 src-tauri/tauri.open.windows.conf.json` added to the `tauri` command. Its
-installer is called "Smart Jelly Open", so it installs beside Smart Jelly
-Pro instead of over it. Inside, the app still says "Smart Jelly".
+installer is called "Open Smart Jelly", so it installs beside Smart Jelly
+instead of over it.
 
 ### Checks
 
@@ -157,16 +157,16 @@ How the code fits together is in [CONTRIBUTING.md](CONTRIBUTING.md).
 flowchart LR
   apps["Apps you choose<br/>mail, chats, documents"]
   subgraph computer["Your computer"]
-    sj["Smart Jelly"]
+    sj["Open Smart Jelly"]
     mem[("Encrypted memory")]
   end
   ai["Your AI<br/>your plan or your own key"]
-  pro["Smart Jelly Pro<br/>phone, cloud agents, sync"]
+  pro["Smart Jelly, hosted<br/>phone, cloud agents, sync"]
 
   apps -->|with your permission| sj
   sj --> mem
   sj -->|when it needs to think| ai
-  sj -.->|Pro only| pro
+  sj -.->|with an account| pro
 ```
 
 ## Memory SDK

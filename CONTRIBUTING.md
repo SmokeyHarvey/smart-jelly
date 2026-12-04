@@ -54,7 +54,8 @@ JELLY_FLAVOR=open scripts/dev-app.sh --no-build
   its permissions again after every rebuild.
 - Connecting Google apps needs your own OAuth client. Without one the app
   builds and runs with Google left unconnected.
-- The open version keeps its own data folder, separate from Smart Jelly Pro.
+- Open Smart Jelly, the open version, keeps its own data folder, separate
+  from Smart Jelly, the hosted app.
 - The first build compiles every dependency and takes a while.
 
 More detail is in [apps/desktop/README.md](apps/desktop/README.md).
@@ -83,7 +84,7 @@ flowchart LR
   end
   ai["Their AI<br/>plan or own key"]
   others["Their other AI apps"]
-  pro["Smart Jelly Pro server"]
+  pro["Smart Jelly server"]
 
   apps -->|read with permission| engine
   ui <-->|Tauri commands| engine
@@ -92,7 +93,7 @@ flowchart LR
   engine -->|when it needs to think| ai
   others -->|MCP| relay
   relay -->|local socket| engine
-  engine -.->|Smart Jelly Pro only| pro
+  engine -.->|hosted app only| pro
 ```
 
 ## Repo map
@@ -111,7 +112,7 @@ flowchart LR
 | `apps/mobile/` | The phone app's native shell. |
 | `docs/` | Launch notes and images. |
 
-The server Smart Jelly Pro talks to is not in this repository.
+The server the hosted Smart Jelly talks to is not in this repository.
 
 ## Checks
 
@@ -147,7 +148,7 @@ cd apps/desktop/src-tauri && cargo test --lib
 
 Every instruction the app gives a model is written with
 `named_prompt!("file.NAME", "text")` in `prompts.rs`. The text here is the
-general version. Smart Jelly Pro may use its own wording for a named
+general version. The hosted Smart Jelly may use its own wording for a named
 prompt, which is why the name travels with the text. To add a prompt, give
 it a new name; to change one, keep its name.
 

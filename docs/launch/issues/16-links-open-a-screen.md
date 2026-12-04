@@ -5,7 +5,7 @@ Batch: now
 
 ## Why it matters
 
-The app already registers its own link scheme: `smartjelly://` for Smart Jelly Pro, `smartjelly-open://` for the open build and `smartjelly-staging://` for staging. But any link just brings the window forward on Today. With a small change, a link in a note, a calendar event, a shortcut or another app could open the exact screen you want, like Tasks or Settings, Ask Jelly. The app already knows how to switch screens from the engine; the link just never says which.
+The app already registers its own link scheme: `smartjelly://` for Smart Jelly, `smartjelly-open://` for Open Smart Jelly and `smartjelly-staging://` for staging. But any link just brings the window forward on Today. With a small change, a link in a note, a calendar event, a shortcut or another app could open the exact screen you want, like Tasks or Settings, Ask Jelly. The app already knows how to switch screens from the engine; the link just never says which.
 
 ## Files to change
 

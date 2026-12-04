@@ -1,4 +1,4 @@
-//! "Try Smart Jelly Pro" (board 342, owner 2026-12-02): the open build
+//! "Try Smart Jelly" (board 342, owner 2026-12-02): the open build
 //! suggests the hosted app once, at least a day after its first launch,
 //! and once more two weeks after that, then never again.
 //!

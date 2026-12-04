@@ -1,19 +1,19 @@
 //! "Carry on where you left off" the other way (board 344, owner
-//! 2026-12-03): Smart Jelly Pro's data becomes the open build's, in place.
+//! 2026-12-03): the hosted app's data becomes the open build's, in place.
 //! Board 343 in reverse (carry_on.rs), with its vault, lock check, journal
 //! and words.
 //!
 //! 1. The open build's first launch, before it makes a folder of its own
-//!    (`offer_now`, `run_offer`): when Smart Jelly Pro's active account
+//!    (`offer_now`, `run_offer`): when the hosted app's active account
 //!    has data here that has not moved, it offers to carry it on.
-//! 2. "Carry on" (`pro_carry_start`): Smart Jelly Pro must not hold its
+//! 2. "Carry on" (`pro_carry_start`): the hosted app must not hold its
 //!    database. The account's agents and their skills are read from its
 //!    server once, with its session, which is never copied. Its database
 //!    key and its other saved keys are copied to this build's names and
 //!    read back; never the account's data key or this computer's phone
 //!    key. Its folder is renamed into this build's `accounts/local` (one
 //!    volume: a rename, no copy; the first account's data, which sits in
-//!    Smart Jelly Pro's own folder, moves entry by entry). Smart Jelly Pro
+//!    the hosted app's own folder, moves entry by entry). The hosted app
 //!    gets a marker, this build starts in its no-account folder with the
 //!    person's AI choice, and the app restarts. A journal lists each change
 //!    before it is made, so a failure, or a crash, puts every one back.
@@ -37,7 +37,7 @@ use crate::agents::{AccountAgents, AgentTurn};
 use crate::carry_on::{Failure, RealVault, Sides, Vault, DB_FILE, DB_KEY_ITEM, DIDNT_WORK, OPEN_ENV};
 use crate::storage::Storage;
 
-/// In Smart Jelly Pro's folder once its data moved: it then only says
+/// In the hosted app's folder once its data moved: it then only says
 /// where it went.
 pub(crate) const MARKER: &str = "moved-to-open";
 /// In this build's folder while a move is under way.
@@ -51,14 +51,14 @@ const DECLINED: &str = "carry-from-pro-declined";
 /// means it is not a first launch.
 const OPEN_STARTED: &str = "open-started";
 pub(crate) const OWN_AI_FILE: &str = "own-ai";
-/// This build's link, which Smart Jelly Pro opens to hand over.
+/// This build's link, which the hosted app opens to hand over.
 pub(crate) const OPEN_SCHEME: &str = "smartjelly-open";
 
 /// Vault items kept once per build, named `<base>` in production and
 /// `<base>.<env>` elsewhere (calendly.rs, google_auth.rs, supermemory.rs).
 const PER_BUILD: [&str; 3] = ["calendly-tokens", "google_connector", "supermemory-tokens"];
 
-/// What Smart Jelly Pro's own folder holds for every account and for the
+/// What the hosted app's own folder holds for every account and for the
 /// app itself: never moved with the first account's data.
 const LEAVE: [&str; 18] = [
     "account",
@@ -83,12 +83,12 @@ const LEAVE: [&str; 18] = [
 
 // ---- words people read ------------------------------------------------------------------
 
-pub const QUIT_PRO_FIRST: &str = "Quit Smart Jelly Pro first, then press Carry on.";
-pub const QUIT_PRO_FIRST_BACK: &str = "Quit Smart Jelly Pro first, then press Bring it back here.";
+pub const QUIT_PRO_FIRST: &str = "Quit Smart Jelly first, then press Carry on.";
+pub const QUIT_PRO_FIRST_BACK: &str = "Quit Smart Jelly first, then press Bring it back here.";
 
 // ---- where things are ---------------------------------------------------------------
 
-/// Smart Jelly Pro's active account folder and its slug, when an account
+/// The hosted app's active account folder and its slug, when an account
 /// owns it and it has not moved. Its other accounts stay where they are.
 pub(crate) fn pro_data(pro_base: &Path) -> Option<(String, PathBuf)> {
     if pro_base.join(MARKER).exists() {
@@ -97,7 +97,7 @@ pub(crate) fn pro_data(pro_base: &Path) -> Option<(String, PathBuf)> {
     let s = std::fs::read_to_string(pro_base.join("account")).unwrap_or_default();
     let s = s.trim();
     let slug = if s.is_empty() || !s.chars().all(|c| c.is_ascii_alphanumeric()) { crate::accounts::FIRST } else { s };
-    // Smart Jelly Pro's own no-account folder is no account's.
+    // The hosted app's own no-account folder is no account's.
     if slug == crate::accounts::LOCAL {
         return None;
     }
@@ -124,15 +124,15 @@ fn offer_at(s: &Sides) -> bool {
     first_launch(&s.open_base) && pro_data(&s.pro_base).is_some()
 }
 
-/// At launch: the open build's first launch on a computer with Smart Jelly
-/// Pro's data. Reads files only; nothing asks the Keychain yet.
+/// At launch: the open build's first launch on a computer with the hosted
+/// app's data. Reads files only; nothing asks the Keychain yet.
 pub fn offer_now() -> bool {
     crate::own_ai::open_build() && offer_at(&Sides::from_open())
 }
 
-/// "Bring it back here" in the open build whose data went to Smart Jelly
-/// Pro (board 344 follow-up, owner approved 2026-12-03): this move again,
-/// when Smart Jelly Pro's active account has data here that has not moved.
+/// "Bring it back here" in the open build whose data went to the hosted
+/// app (board 344 follow-up, owner approved 2026-12-03): this move again,
+/// when the hosted app's active account has data here that has not moved.
 fn back_at(s: &Sides) -> bool {
     s.open_base.join(crate::carry_on::MARKER).exists() && pro_data(&s.pro_base).is_some()
 }
@@ -141,7 +141,7 @@ pub fn back_now() -> bool {
     crate::own_ai::open_build() && back_at(&Sides::from_open())
 }
 
-/// Before the dialog: the move may start, and Smart Jelly Pro is not
+/// Before the dialog: the move may start, and the hosted app is not
 /// running. Reads files only; nothing asks the Keychain yet.
 pub(crate) fn back_check_at(s: &Sides, held: &dyn Fn(&Path) -> bool) -> Result<(), Failure> {
     let Some((_, from)) = pro_data(&s.pro_base).filter(|_| back_at(s)) else { return Err(Failure::Failed("nothing to bring back".into())) };
@@ -162,12 +162,12 @@ pub(crate) fn back_check() -> Result<(), String> {
     }
 }
 
-/// Smart Jelly Pro's database key's name for an account's folder.
+/// The hosted app's database key's name for an account's folder.
 fn pro_key_item(slug: &str) -> String {
     if slug == crate::accounts::FIRST { DB_KEY_ITEM.to_string() } else { format!("{DB_KEY_ITEM}-{slug}") }
 }
 
-/// The name a Smart Jelly Pro item has here; None for what belongs to one
+/// The name a hosted app item has here; None for what belongs to one
 /// build only: database keys (the one in use is moved by name), the
 /// account's data key, this computer's phone key, and another build's copy
 /// of a per-build item.
@@ -188,7 +188,7 @@ fn open_name(pro_account: &str, pro_env: Option<&str>) -> Option<String> {
 
 // ---- before the move ------------------------------------------------------------------
 
-/// What is read from Smart Jelly Pro before anything moves. The session
+/// What is read from the hosted app before anything moves. The session
 /// and the data key are used once, to read the agents, and never kept.
 pub(crate) struct Prepared {
     slug: String,
@@ -198,7 +198,7 @@ pub(crate) struct Prepared {
     data_key: Option<[u8; 32]>,
 }
 
-/// One setting from Smart Jelly Pro's database, opened with its key.
+/// One setting from the hosted app's database, opened with its key.
 fn pro_setting(db: &Path, key: &[u8], name: &str) -> Option<String> {
     let conn = rusqlite::Connection::open(db).ok()?;
     let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
@@ -206,17 +206,17 @@ fn pro_setting(db: &Path, key: &[u8], name: &str) -> Option<String> {
     conn.query_row("SELECT value FROM settings WHERE key = ?1", [name], |r| r.get::<_, String>(0)).ok()
 }
 
-/// Proves the key opens Smart Jelly Pro's database, and reads what the
+/// Proves the key opens the hosted app's database, and reads what the
 /// move needs. Changes nothing.
 pub(crate) fn prepare(s: &Sides, v: &dyn Vault, held: &dyn Fn(&Path) -> bool) -> Result<Prepared, Failure> {
-    let Some((slug, from)) = pro_data(&s.pro_base) else { return Err(Failure::Failed("no Smart Jelly Pro data here".into())) };
+    let Some((slug, from)) = pro_data(&s.pro_base) else { return Err(Failure::Failed("no hosted app data here".into())) };
     if held(&from.join(DB_FILE)) {
         return Err(Failure::Running);
     }
     let key = match v.get(&s.pro_service, &pro_key_item(&slug)) {
         Ok(Some(k)) if k.len() == 32 => k,
-        Ok(_) => return Err(Failure::Failed("no database key for Smart Jelly Pro".into())),
-        Err(e) => return Err(Failure::Failed(format!("Smart Jelly Pro's key could not be read: {e}"))),
+        Ok(_) => return Err(Failure::Failed("no database key for the hosted app".into())),
+        Err(e) => return Err(Failure::Failed(format!("the hosted app's key could not be read: {e}"))),
     };
     let logins = crate::carry_on::opens_with(&from.join(DB_FILE), &key)?;
     let token = pro_setting(&from.join(DB_FILE), &key, crate::signin::SESSION_TOKEN_SETTING).unwrap_or_default();
@@ -230,7 +230,7 @@ pub(crate) fn prepare(s: &Sides, v: &dyn Vault, held: &dyn Fn(&Path) -> bool) ->
                 base64::engine::general_purpose::STANDARD.decode(String::from_utf8_lossy(&b).trim()).ok().and_then(|k| <[u8; 32]>::try_from(k.as_slice()).ok())
             }
             Ok(None) => None,
-            Err(e) => return Err(Failure::Failed(format!("Smart Jelly Pro's data key could not be read: {e}"))),
+            Err(e) => return Err(Failure::Failed(format!("the hosted app's data key could not be read: {e}"))),
         }
     };
     Ok(Prepared { slug, from, logins, token, data_key })
@@ -367,9 +367,9 @@ fn make_dir(s: &Sides, j: &mut Journal, dir: &Path) -> Result<(), String> {
 /// The move itself, after `prepare` and the agents were read. Nothing is
 /// changed on Err.
 pub(crate) fn move_out(s: &Sides, v: &dyn Vault, p: &Prepared, agents: &AccountAgents, held: &dyn Fn(&Path) -> bool) -> Result<(), Failure> {
-    // Smart Jelly Pro may have been opened while the agents were read.
+    // The hosted app may have been opened while the agents were read.
     if pro_data(&s.pro_base).map(|(slug, _)| slug) != Some(p.slug.clone()) {
-        return Err(Failure::Failed("Smart Jelly Pro's data changed meanwhile".into()));
+        return Err(Failure::Failed("the hosted app's data changed meanwhile".into()));
     }
     if held(&p.from.join(DB_FILE)) {
         return Err(Failure::Running);
@@ -391,7 +391,7 @@ pub(crate) fn move_out(s: &Sides, v: &dyn Vault, p: &Prepared, agents: &AccountA
             copies.push((s.logins_service.clone(), src, s.logins_service.clone(), dst));
         }
     }
-    // Smart Jelly Pro's choice of AI, if it had one; else this build's own.
+    // The hosted app's choice of AI, if it had one; else this build's own.
     let own_ai = std::fs::read_to_string(s.pro_base.join(OWN_AI_FILE)).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| "key".into());
 
     let _ = std::fs::create_dir_all(&s.open_base);
@@ -464,7 +464,7 @@ pub(crate) fn move_out(s: &Sides, v: &dyn Vault, p: &Prepared, agents: &AccountA
         change_file(s, j, s.open_base.join("account"), Some(local))?;
         change_file(s, j, s.open_base.join(OWN_AI_FILE), Some(&own_ai))?;
         change_file(s, j, s.open_base.join(OPEN_STARTED), Some("1"))?;
-        // Data that went to Smart Jelly Pro before is back (board 343).
+        // Data that went to the hosted app before is back (board 343).
         if s.open_base.join(crate::carry_on::MARKER).exists() {
             change_file(s, j, s.open_base.join(crate::carry_on::MARKER), None)?;
         }
@@ -546,7 +546,7 @@ fn settle_at(storage: &Storage, path: &Path, stamp: &str) {
     if c.stage != STAGE_MOVED {
         return;
     }
-    // No account here: the session stays with Smart Jelly Pro.
+    // No account here: the session stays with the hosted app.
     storage.set_string_setting(crate::signin::SESSION_TOKEN_SETTING, "");
     storage.set_string_setting(crate::signin::SESSION_EMAIL_SETTING, "");
     let agents = &c.from.agents;
@@ -658,7 +658,7 @@ pub async fn pro_carry_start(app: AppHandle) -> Result<(), String> {
         .await
         .map_err(|_| DIDNT_WORK.to_string())?
         .map_err(said)?;
-    println!("[carry-from-pro] Smart Jelly Pro's data is this build's now; restarting into it");
+    println!("[carry-from-pro] the hosted app's data is this build's now; restarting into it");
     app.restart();
 }
 
@@ -684,21 +684,21 @@ pub fn run_offer(context: tauri::Context<tauri::Wry>) {
         .expect("error while running the offer");
 }
 
-// ---- Smart Jelly Pro, once its data moved ------------------------------------------------
+// ---- The hosted app, once its data moved ------------------------------------------------
 
 pub(crate) fn pro_marker() -> Option<serde_json::Value> {
     let text = std::fs::read_to_string(crate::app_paths::base_dir().join(MARKER)).ok()?;
     Some(serde_json::from_str(&text).unwrap_or(serde_json::Value::Null))
 }
 
-/// Smart Jelly Pro whose data moved to the open build, or is moving there
+/// The hosted app whose data moved to the open build, or is moving there
 /// now: it only says so, and never makes or changes a data folder.
 pub fn pro_moved_away() -> bool {
     if crate::own_ai::open_build() {
         return false;
     }
     let moving = Sides::from_open().open_base.join(JOURNAL).exists();
-    // Staging is not the Smart Jelly Pro the open build moves from.
+    // Staging is not the hosted app the open build moves from.
     let production = crate::storage::build_env().is_none();
     production && (pro_marker().is_some() || moving)
 }
@@ -756,8 +756,8 @@ mod tests {
         }
     }
 
-    /// Smart Jelly Pro with a signed-in account: in its own folder, or (the
-    /// first account) in Smart Jelly Pro's folder itself.
+    /// The hosted app with a signed-in account: in its own folder, or (the
+    /// first account) in the hosted app's folder itself.
     fn pro_app(s: &Sides, v: &FakeVault, first: bool) -> PathBuf {
         let slug = if first { crate::accounts::FIRST } else { OTHER };
         let dir = if first { s.pro_base.clone() } else { s.pro_base.join("accounts").join(slug) };
@@ -836,7 +836,7 @@ mod tests {
         s.open_base.join("accounts").join(crate::accounts::LOCAL)
     }
 
-    /// Everything in Smart Jelly Pro's folder, by path, with its bytes.
+    /// Everything in the hosted app's folder, by path, with its bytes.
     fn files_under(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         let mut out = BTreeMap::new();
         let mut stack = vec![dir.to_path_buf()];
@@ -870,7 +870,7 @@ mod tests {
                 assert!(!rows.is_empty(), "{t} has something to carry");
             }
             drop(before);
-            assert!(offer_at(&s), "a first launch with Smart Jelly Pro's data");
+            assert!(offer_at(&s), "a first launch with the hosted app's data");
 
             carry(&s, &v).unwrap();
             let to = open_dir(&s);
@@ -878,7 +878,7 @@ mod tests {
             assert!(!from.join(DB_FILE).exists(), "a rename, not a copy");
             assert_eq!(std::fs::read(to.join("vectors.lance").join("index")).unwrap(), b"vectors", "the vector index comes along");
             assert!(!s.open_base.join(JOURNAL).exists());
-            // What every account shares stays with Smart Jelly Pro.
+            // What every account shares stays with the hosted app.
             assert_eq!(std::fs::read(s.pro_base.join("chime.wav")).unwrap(), b"chime");
             assert_eq!(std::fs::read(s.pro_base.join("accounts").join("someone").join("note")).unwrap(), b"theirs");
             assert!(s.pro_base.join("accounts.json").is_file() && s.pro_base.join("account").is_file());
@@ -895,7 +895,7 @@ mod tests {
             }
             assert_eq!(keys.get(&(LOGINS_SVC.into(), "local:l1".into())).unwrap(), b"secret");
             assert!(keys.contains_key(&(PRO_SVC.into(), pro_key_item(if first { "first" } else { OTHER }))), "nothing is deleted");
-            // This build starts with no account, on their AI; Smart Jelly Pro steps aside.
+            // This build starts with no account, on their AI; the hosted app steps aside.
             assert_eq!(std::fs::read_to_string(s.open_base.join("account")).unwrap(), "local");
             assert_eq!(std::fs::read_to_string(s.open_base.join(OWN_AI_FILE)).unwrap(), "claude");
             assert!(s.open_base.join(OPEN_STARTED).exists());
@@ -963,7 +963,7 @@ mod tests {
                 FAIL_AT.with(|f| f.set(None));
                 assert!(matches!(r, Err(Failure::Failed(_))), "{at}");
                 assert_eq!(v.all(), keys_before, "{first} {at}: no key added, lost or changed");
-                assert_eq!(files_under(&s.pro_base), pro_before, "{first} {at}: Smart Jelly Pro as it was");
+                assert_eq!(files_under(&s.pro_base), pro_before, "{first} {at}: the hosted app as it was");
                 assert_eq!(files_under(&s.open_base), open_before, "{first} {at}: this build as it was");
                 assert!(!open_dir(&s).exists(), "{first} {at}: no folder left behind");
                 let st = Storage::open_file_for_tests(&from.join(DB_FILE), &PRO_KEY);
@@ -1042,11 +1042,11 @@ mod tests {
     #[test]
     fn only_a_first_launch_with_an_accounts_unmoved_data_is_offered() {
         let s = sides();
-        assert!(!offer_at(&s), "no Smart Jelly Pro here");
+        assert!(!offer_at(&s), "no hosted app here");
         let v = FakeVault::default();
         pro_app(&s, &v, false);
         assert!(offer_at(&s));
-        // Not an account's folder: Smart Jelly Pro's own no-account one.
+        // Not an account's folder: the hosted app's own no-account one.
         std::fs::write(s.pro_base.join("account"), "local").unwrap();
         assert!(!offer_at(&s));
         std::fs::write(s.pro_base.join("account"), OTHER).unwrap();
@@ -1099,11 +1099,11 @@ mod tests {
         let mine = crate::local_agents::create(&open, "Researcher", "#346FEE", "Finds things.", true);
         drop(open);
 
-        // Back: board 343 finds it, and Smart Jelly Pro opens as itself again.
+        // Back: board 343 finds it, and the hosted app opens as itself again.
         assert!(s.pro_base.join(MARKER).exists());
         let who = crate::carry_on::Who { email: "me@example.com".into(), token: "tok2".into() };
         let slug = crate::carry_on::move_in(&s, &v, &who, &free).unwrap();
-        assert!(!s.pro_base.join(MARKER).exists(), "Smart Jelly Pro is itself again");
+        assert!(!s.pro_base.join(MARKER).exists(), "the hosted app is itself again");
         assert!(s.open_base.join(crate::carry_on::MARKER).exists(), "the open build steps aside");
         let pro_dir = s.pro_base.join("accounts").join(&slug);
         let back = Storage::open_file_for_tests(&pro_dir.join(DB_FILE), &PRO_KEY);
@@ -1118,7 +1118,7 @@ mod tests {
         let steps = crate::carry_on::agent_steps_for_tests(&local, default.as_deref(), Some("srv-jelly"), &server);
         assert_eq!(steps, vec![("srv-jelly".to_string(), "default"), ("srv-writer".to_string(), "keep"), (mine.id.clone(), "create")]);
 
-        // And there again: the open build's marker goes, Smart Jelly Pro's comes.
+        // And there again: the open build's marker goes, the hosted app's comes.
         assert_eq!(pro_data(&s.pro_base).map(|(s, _)| s), Some(slug.clone()));
         let p = prepare(&s, &v, &free).unwrap();
         move_in_open(&s, &v, &p).unwrap();
@@ -1131,26 +1131,26 @@ mod tests {
         cleanup(&s);
     }
 
-    /// "Bring it back here" in the open build whose data went to Smart Jelly
-    /// Pro: only then, only with Smart Jelly Pro quit, and it is this move.
+    /// "Bring it back here" in the open build whose data went to the hosted
+    /// app: only then, only with the hosted app quit, and it is this move.
     #[test]
     fn bring_it_back_here_runs_this_move_again_once_smart_jelly_pro_is_quit() {
         let _jobs = crate::coding::test_jobs_dir("carry-from-pro-bring-back");
         let s = sides();
         let v = FakeVault::default();
         pro_app(&s, &v, false);
-        // Nothing went to Smart Jelly Pro from here: nothing to bring back.
+        // Nothing went to the hosted app from here: nothing to bring back.
         assert!(!back_at(&s));
         assert!(matches!(back_check_at(&s, &free), Err(Failure::Failed(_))));
 
-        // There (this move), then back to Smart Jelly Pro (board 343).
+        // There (this move), then back to the hosted app (board 343).
         carry(&s, &v).unwrap();
         assert!(!back_at(&s), "the data is here");
         let who = crate::carry_on::Who { email: "me@example.com".into(), token: "tok2".into() };
         let slug = crate::carry_on::move_in(&s, &v, &who, &free).unwrap();
         assert!(back_at(&s), "the open app says where it went, and can bring it back");
 
-        // Smart Jelly Pro is running: refused, and nothing changes.
+        // The hosted app is running: refused, and nothing changes.
         assert_eq!(back_check_at(&s, &|_: &Path| true), Err(Failure::Running));
         assert!(s.open_base.join(crate::carry_on::MARKER).exists() && !s.pro_base.join(MARKER).exists());
         assert!(!open_dir(&s).exists());
@@ -1168,7 +1168,7 @@ mod tests {
     }
 
     /// The encrypted vector index moves with the data, from an account's
-    /// own folder and from Smart Jelly Pro's folder itself (the first
+    /// own folder and from the hosted app's folder itself (the first
     /// account, moved file by file), and opens with the key carried over.
     #[test]
     fn the_encrypted_vector_index_moves_and_still_searches() {

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Smart Jelly Pro",
+  "productName": "Smart Jelly",
   "mainBinaryName": "Smart Jelly",
   "version": "1.0.0",
   "identifier": "ai.smartjelly.desktop",
@@ -14,7 +14,7 @@
     "macOSPrivateApi": true,
     "windows": [
       {
-        "title": "Smart Jelly Pro",
+        "title": "Smart Jelly",
         "width": 1200,
         "height": 800,
         "minWidth": 900,
@@ -32,7 +32,7 @@
       "iconPath": "icons/menubar-template.png",
       "iconAsTemplate": true,
       "showMenuOnLeftClick": false,
-      "tooltip": "Smart Jelly Pro"
+      "tooltip": "Smart Jelly"
     }
   },
   "bundle": {

@@ -286,7 +286,7 @@ export function OwnKeysStep({ onBack, onDone, ownAi = false }: { onBack: () => v
   return (
     <div className="ob-page">
       <h1 id="ob-title" className="ob-title">Use your own keys</h1>
-      <p className="ob-sub">{ownAi ? "No account and no card." : "No plan and no card."} {onOs("Your keys stay in your Mac's Keychain", "Your keys stay in Windows Credential Manager on your PC")} and your requests go straight to OpenAI and Deepgram; you pay them for what you use. {ownAi ? `A few things need ${PRO_ACCOUNT}.` : "A few things need a Smart Jelly Pro plan."}</p>
+      <p className="ob-sub">{ownAi ? "No account and no card." : "No plan and no card."} {onOs("Your keys stay in your Mac's Keychain", "Your keys stay in Windows Credential Manager on your PC")} and your requests go straight to OpenAI and Deepgram; you pay them for what you use. {ownAi ? `A few things need ${PRO_ACCOUNT}.` : "A few things need a Smart Jelly plan."}</p>
       <div className="ob-plan-cols">
         <div className="ob-plan-col">
           <h3>Works with your keys</h3>
@@ -297,7 +297,7 @@ export function OwnKeysStep({ onBack, onDone, ownAi = false }: { onBack: () => v
           </ul>
         </div>
         <div className="ob-plan-col">
-          <h3>{ownAi ? `Needs ${PRO_ACCOUNT}` : "Needs a Smart Jelly Pro plan"}</h3>
+          <h3>{ownAi ? `Needs ${PRO_ACCOUNT}` : "Needs a Smart Jelly plan"}</h3>
           <ul className="ob-plan-list is-missing">
             {/* With no account agents work on this computer; only the ones
                 that keep going while it is off need an account. */}

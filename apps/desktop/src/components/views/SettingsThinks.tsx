@@ -70,12 +70,12 @@ export function SettingsThinks() {
       </SettingCard>
       <div id="set-part-ownkeys" className="settings-body"><OwnKeysCard /></div>
       {mode && !mode.signed_in_as && (
-        <SettingCard title={OPEN_BUILD ? "Smart Jelly Pro" : "Smart Jelly Pro account"}>
+        <SettingCard title={OPEN_BUILD ? "Smart Jelly" : "Smart Jelly account"}>
           <div className="aa-item">
             <div className="set-row aa-row">
               <img className="aa-icon" src="/jelly-icon.png" alt="" width={36} height={36} />
               <div className="set-row-text">
-                <strong>Smart Jelly Pro</strong>
+                <strong>Smart Jelly</strong>
                 <p><span className="aa-status">Not signed in · Adds your phone, your other devices and cloud agents</span></p>
               </div>
               <div className="set-row-control">

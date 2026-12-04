@@ -961,7 +961,7 @@ pub(crate) async fn agent_skills(id: String) -> Result<Option<Vec<AgentSkill>>, 
     Ok(Some(body.skills))
 }
 
-/// The agents a Smart Jelly Pro account keeps, as moved into the open build
+/// The agents a Smart Jelly account keeps, as moved into the open build
 /// (carry_from_pro.rs).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct AccountAgents {
@@ -973,7 +973,7 @@ pub(crate) struct AccountAgents {
 
 /// The account's agents and their skills, with the session and data key
 /// given rather than this copy's own: the move into the open build reads
-/// Smart Jelly Pro's account before this copy has any. `Ok(None)` when the
+/// the hosted app's account before this copy has any. `Ok(None)` when the
 /// session is no longer good.
 pub(crate) async fn account_agents(token: &str, key: Option<&[u8; 32]>) -> Result<Option<AccountAgents>, String> {
     let gone = |s: reqwest::StatusCode| s.as_u16() == 401 || s.as_u16() == 403;

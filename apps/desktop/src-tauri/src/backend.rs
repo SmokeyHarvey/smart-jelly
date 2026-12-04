@@ -468,7 +468,7 @@ pub fn voice_unavailable_reason() -> Option<&'static str> {
     } else if own_ai_only() && is_hosted() {
         // Signed in on their own AI: our servers are a choice, never a
         // fallback.
-        Some("Talking to Jelly, meeting notes and the live helper need a voice key while Jelly thinks with your own AI. Add one in Settings › How Jelly thinks, or switch to Smart Jelly Pro's servers there.")
+        Some("Talking to Jelly, meeting notes and the live helper need a voice key while Jelly thinks with your own AI. Add one in Settings › How Jelly thinks, or switch to Smart Jelly's servers there.")
     } else if using_own_keys() {
         Some("Talking to Jelly, meeting notes and the live helper need a Deepgram key while you use your own keys. Add one in Settings › How Jelly thinks, or switch to Smart Jelly's relay there.")
     } else {
@@ -695,7 +695,7 @@ mod own_ai_tests {
         assert!(agent_ws_url().is_none() && listen_ws_url("model=x").is_none());
         assert!(!voice_available());
         let why = voice_unavailable_reason().unwrap();
-        assert!(why.contains("Smart Jelly Pro's servers") && !why.contains('\u{2014}'), "{why}");
+        assert!(why.contains("Smart Jelly's servers") && !why.contains('\u{2014}'), "{why}");
         assert!(!crate::agent::available());
         // With a voice key it is theirs.
         set_own_deepgram_key(Some("dg-mine".into()));

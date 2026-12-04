@@ -15,7 +15,7 @@ const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement)
 
 function mount() {
   // A build whose data moved to the other shows only that (carry_on.rs).
-  // The open build's first launch with Smart Jelly Pro's data here offers
+  // The open build's first launch with the hosted app's data here offers
   // to carry it on first (carry_from_pro.rs, board 344).
   const moved = api.movedAway().catch(() => false);
   const offer = OPEN_BUILD ? api.proCarryCheck().catch(() => null) : Promise.resolve(null);

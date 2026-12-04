@@ -1,10 +1,10 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Smart Jelly Open",
+  "productName": "Open Smart Jelly",
   "app": {
     "windows": [
       {
-        "title": "Smart Jelly",
+        "title": "Open Smart Jelly",
         "width": 1200,
         "height": 800,
         "minWidth": 900,

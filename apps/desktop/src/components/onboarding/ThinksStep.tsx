@@ -14,7 +14,7 @@ export function ThinksStep({ preview, onOwnAi, onDone }: { preview: boolean; onO
       <div className="ob-plan-tiers">
         <div className="ob-plan-tier is-pick">
           <span className="ob-plan-tag">Recommended</span>
-          <h3>Smart Jelly Pro's servers</h3>
+          <h3>Smart Jelly's servers</h3>
           <div className="ob-plan-price">Included <small>with your plan</small></div>
           <p className="ob-plan-line">Nothing to set up. Every request passes through our servers and is never stored.</p>
           <ul className="ob-plan-list">

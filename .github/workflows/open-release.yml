@@ -1,7 +1,8 @@
-# Builds the open version of the app for macOS and Windows and puts it in
-# a GitHub Release of this repository. Copies installed from that release
-# update themselves from this repository's releases, never from anyone
-# else's servers. Runs when a version tag is pushed, or when asked:
+# Builds Open Smart Jelly, the open version of the app, for macOS and
+# Windows and puts it in a GitHub Release of this repository. Copies
+# installed from that release update themselves from this repository's
+# releases, never from anyone else's servers. Runs when a version tag is
+# pushed, or when asked:
 #
 #   git tag v1.2.3 && git push origin v1.2.3
 #   gh workflow run open-release.yml -f version=1.2.3
@@ -9,15 +10,15 @@
 #
 # The version comes from the tag (v1.2.3 is 1.2.3) or the version input,
 # and is written into the build's settings; tauri.conf.json's version is
-# the Pro app's and is not used here. A tag never publishes: its release
-# is left as a draft to look over and publish by hand. Without
-# publish=true a manual run does the same. Installed copies see a release
+# the hosted Smart Jelly app's and is not used here. A tag never
+# publishes: its release is left as a draft to look over and publish by
+# hand. Without publish=true a manual run does the same. Installed copies see a release
 # only once it is published and marked latest.
 #
 # A version with a suffix, like v0.0.0-test, makes a pre-release. It is
 # never marked latest, so installed copies never update to it. Owner,
 # 2026-12-03: GitHub Releases carry the open app, desktop installers only;
-# the website's Download buttons keep serving Smart Jelly Pro.
+# the website's Download buttons keep serving the hosted Smart Jelly.
 #
 # Which secrets and variables to add, and how: docs/launch/release-secrets.md
 #
@@ -81,7 +82,7 @@ jobs:
       APP_NAME: ${{ vars.APP_NAME }}
       APP_IDENTIFIER: ${{ vars.APP_IDENTIFIER }}
     steps:
-      # Only the Pro app's settings, to tell its updater key apart.
+      # Only the hosted app's settings, to tell its updater key apart.
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
@@ -94,12 +95,12 @@ jobs:
           stop() { echo "::error::$1"; exit 1; }
           [ "$HAS_PRIVATE_KEY" = "true" ] || stop "The updater key is missing. Add the private key as the secret TAURI_SIGNING_PRIVATE_KEY (Settings > Secrets and variables > Actions)."
           [ -n "$UPDATER_PUBKEY" ] || stop "The updater public key is missing. Add it as the variable UPDATER_PUBKEY (Settings > Secrets and variables > Actions)."
-          # The open app has its own updater key pair, never the Pro one
+          # The open app has its own updater key pair, never the hosted one
           # (owner, 2026-12-03), so neither app can update the other.
           for conf in apps/desktop/src-tauri/tauri.conf.json apps/desktop/src-tauri/tauri.staging.conf.json; do
             [ -f "$conf" ] || continue
             if [ "$(jq -r '.plugins.updater.pubkey // empty' "$conf")" = "$UPDATER_PUBKEY" ]; then
-              stop "UPDATER_PUBKEY is the Smart Jelly Pro updater key. Make a new key pair for the open app (docs/launch/release-secrets.md)."
+              stop "UPDATER_PUBKEY is the hosted Smart Jelly app's updater key. Make a new key pair for the open app (docs/launch/release-secrets.md)."
             fi
           done
           official=0
@@ -117,7 +118,7 @@ jobs:
           fi
           # The version is the tag's, or the input's. It goes into the
           # build's own settings below, not tauri.conf.json, whose version
-          # belongs to the Pro app.
+          # belongs to the hosted app.
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             [ "$GITHUB_REF_TYPE" = tag ] || stop "Only a version tag starts a release."
             VERSION="${GITHUB_REF_NAME#v}"
@@ -337,7 +338,7 @@ jobs:
             if (e.SIGNING === "signed") {
               c.bundle.windows = { signCommand: { cmd: "artifact-signing-cli", args: [
                 "-e", e.AZURE_SIGNING_ENDPOINT, "-a", e.AZURE_SIGNING_ACCOUNT, "-c", e.AZURE_SIGNING_PROFILE,
-                "-d", e.APP_NAME || "Smart Jelly", "%1"] } };
+                "-d", e.APP_NAME || "Open Smart Jelly", "%1"] } };
             }
             require("fs").writeFileSync(process.argv[1], JSON.stringify(c, null, 2));
           ' "$RUNNER_TEMP/release.conf.json"
@@ -411,7 +412,7 @@ jobs:
           [ -n "$mac" ] && [ -s "$mac.sig" ] || stop "The macOS update or its signature is missing."
           [ -n "$win" ] && [ -s "$win.sig" ] || stop "The Windows installer or its signature is missing."
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION"
-          name="${APP_NAME:-Smart Jelly}"
+          name="${APP_NAME:-Open Smart Jelly}"
           # The same shape apps/desktop/scripts/release-mac.sh writes.
           MAC_URL="$base/$mac" MAC_SIG="$(cat "$mac.sig")" WIN_URL="$base/$win" WIN_SIG="$(cat "$win.sig")" \
           NOTES="$name $VERSION" node -e '
@@ -465,7 +466,7 @@ jobs:
           [ "$GITHUB_EVENT_NAME" = push ] && flags+=(--verify-tag)
           [ "$PRERELEASE" = true ] && flags+=(--prerelease --latest=false)
           gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" "${flags[@]}" \
-            --title "${APP_NAME:-Smart Jelly} $VERSION" --notes-file "$RUNNER_TEMP/notes.md" ./*
+            --title "${APP_NAME:-Open Smart Jelly} $VERSION" --notes-file "$RUNNER_TEMP/notes.md" ./*
           uploaded="$(gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
           for url in $(jq -r '.platforms[].url' latest.json); do
             grep -qxF "$(basename "$url")" <<<"$uploaded" || stop "The release is missing $(basename "$url"), which the feed points at."

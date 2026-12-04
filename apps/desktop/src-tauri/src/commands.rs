@@ -3343,7 +3343,7 @@ const GIVEN_MAX_CHARS: usize = 150_000;
 /// Whose window a capture is: Smart Jelly's own never counts as "your
 /// screen".
 fn is_own_window(e: &Event) -> bool {
-    e.app_name.starts_with("Smart Jelly") || e.bundle_id.as_deref().is_some_and(|b| b.starts_with("ai.smartjelly"))
+    crate::capture::is_smart_jelly(&e.app_name) || e.bundle_id.as_deref().is_some_and(|b| b.starts_with("ai.smartjelly"))
 }
 
 /// The newest capture of another app in the last half hour: what "On my

@@ -2396,7 +2396,7 @@ pub fn run() {
     if carry_on::moved_away_here() {
         return carry_on::run_moved_notice(context);
     }
-    // The open build's first launch, with Smart Jelly Pro's data on this
+    // The open build's first launch, with the hosted app's data on this
     // computer: it offers to carry it on before it makes a folder of its
     // own (carry_from_pro.rs, board 344).
     if carry_from_pro::offer_now() {
@@ -2545,7 +2545,7 @@ pub fn run() {
             // showing "in progress" forever.
             storage.close_orphaned_meeting_notes();
             window_spots::load(&storage);
-            // The open build's first launch, for "Try Smart Jelly Pro" a day later.
+            // The open build's first launch, for "Try Smart Jelly" a day later.
             try_pro::note_first_launch(&storage);
             storage
         })

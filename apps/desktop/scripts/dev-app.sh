@@ -31,9 +31,8 @@ root="$(cd "$here/../.." && pwd)"
 # name, identifier, data folder, Keychain name and tool socket, and needs a
 # src-tauri/tauri.<name>.conf.json beside the staging one.
 flavor="${JELLY_FLAVOR:-staging}"
-# The bundle wears the flavor's own product name: "Smart Jelly Pro
-# (Staging)" for staging, "Smart Jelly" for the open build (owner,
-# 2026-12-02).
+# The bundle wears the flavor's own product name: "Smart Jelly
+# (Staging)" for staging, "Open Smart Jelly" for the open build.
 name="$(plutil -extract productName raw -o - "$here/src-tauri/tauri.$flavor.conf.json")"
 app="$root/target/debug/$name.app"
 exe="$app/Contents/MacOS/Smart Jelly"
@@ -75,7 +74,7 @@ fi
 # bundle, under the old executable name and the new. Another checkout's
 # staging build (another worktree, or the /Applications install) is left
 # alone; two staging builds must never run at once, so check with
-#   pgrep -fl 'Smart Jelly Pro \(Staging\)'
+#   pgrep -fl 'Smart Jelly \(Staging\)'
 # before launching and stop the other one first.
 pkill -f "^$root/target/debug/jellysync-desktop$" 2>/dev/null || true
 pkill -f "^$(printf '%s' "$app" | sed 's/[][\\.*^$()+?{}|]/\\&/g')/Contents/MacOS/Smart Jelly$" 2>/dev/null || true
@@ -95,7 +94,7 @@ rm -f "$app/Contents/MacOS/jellysync-desktop"
 # dead, so Cursor and Claude saw "Connection closed".
 rm -f "$exe"
 strip -o "$exe" "$bin" 2>/dev/null || cp "$bin" "$exe"
-sed -e "s/ai\.smartjelly\.desktop\.staging/ai.smartjelly.desktop.$flavor/" -e "s/Smart Jelly Pro (Staging)/$name/g" "$here/src-tauri/dev-bundle/Info.plist" > "$app/Contents/Info.plist"
+sed -e "s/ai\.smartjelly\.desktop\.staging/ai.smartjelly.desktop.$flavor/" -e "s/Smart Jelly (Staging)/$name/g" "$here/src-tauri/dev-bundle/Info.plist" > "$app/Contents/Info.plist"
 # The MCP relay other AI apps launch (Settings > Connections writes its
 # path into their settings), beside the app as in a release build. Built
 # here because `tauri build` builds only the app's own binary.

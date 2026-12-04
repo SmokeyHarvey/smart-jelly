@@ -9587,7 +9587,7 @@ impl Storage {
         // macOS's own shells: always on screen, never where a promise is made.
         const SYSTEM: &[&str] = &[
             "Finder", "System Settings", "System Preferences", "loginwindow", "Dock", "Spotlight", "Control Center",
-            "Notification Center", "ScreenSaverEngine", "Smart Jelly", "Smart Jelly Staging", "Smart Jelly Pro", "Smart Jelly Pro Staging", "Jelly", "Jellysync AI",
+            "Notification Center", "ScreenSaverEngine", "Jelly",
         ];
         let since = now - WINDOW_MS;
         let excluded = self.excluded_apps();
@@ -9606,6 +9606,7 @@ impl Storage {
         apps.retain(|a| {
             !Self::is_browser_app(&a.name)
                 && !SYSTEM.iter().any(|s| s.eq_ignore_ascii_case(&a.name))
+                && !crate::capture::is_smart_jelly(&a.name)
                 && !excluded.iter().any(|e| e.eq_ignore_ascii_case(&a.name))
         });
         apps.truncate(SHOWN);

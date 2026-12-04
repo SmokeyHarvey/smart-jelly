@@ -6,7 +6,7 @@ import { FREE_CREDITS } from "../lib/plan";
 import { AgentJelly, JELLY_TINTS } from "./AgentJelly";
 import { Icon } from "./Icon";
 
-/// "Try Smart Jelly Pro" (board 342, owner 2026-12-02), open build only.
+/// "Try Smart Jelly" (board 342, owner 2026-12-02), open build only.
 /// Asked on launch and when the window comes back to the front; it shows
 /// at least a day after the first launch, and once more two weeks after
 /// that (try_pro.rs). Never over another dialog and never while the
@@ -115,7 +115,7 @@ export function TryPro({ blocked }: { blocked: boolean }) {
           <span className="tp-tile is-d"><AgentJelly mark={TILES[3]} size={44} /></span>
         </div>
         <div className="tp-body">
-          <p className="tp-eyebrow">Smart Jelly Pro</p>
+          <p className="tp-eyebrow">Smart Jelly</p>
           <h2 id="tp-title" className="tp-title">Let Jelly keep working when you don't</h2>
           <ul className="tp-list">
             <li><Icon name="phone" size={17} />Approve and run your to-dos from your phone.</li>
@@ -127,7 +127,7 @@ export function TryPro({ blocked }: { blocked: boolean }) {
             <button type="button" className="aa-quiet" onClick={close}>Not now</button>
             <span className="tp-acts">
               <button type="button" className="set-row-button" onClick={() => open(PRICING_URL)}>See plans ↗</button>
-              <button type="button" className="set-row-button is-primary" onClick={() => open(INSTALL_URL)}>Get Smart Jelly Pro ↗</button>
+              <button type="button" className="set-row-button is-primary" onClick={() => open(INSTALL_URL)}>Get Smart Jelly ↗</button>
             </span>
           </div>
         </div>

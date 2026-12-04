@@ -20,9 +20,9 @@
     <key>CFBundleIdentifier</key>
     <string>ai.smartjelly.desktop.staging</string>
     <key>CFBundleName</key>
-    <string>Smart Jelly Pro (Staging)</string>
+    <string>Smart Jelly (Staging)</string>
     <key>CFBundleDisplayName</key>
-    <string>Smart Jelly Pro (Staging)</string>
+    <string>Smart Jelly (Staging)</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

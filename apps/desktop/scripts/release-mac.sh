@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Smart Jelly Pro DMG that the website hands out.
+# Builds the Smart Jelly DMG that the website hands out.
 #
 # Smart Jelly ships only as a download (never the Mac App Store), so a
 # release has to satisfy Gatekeeper on its own: signed with a
@@ -64,10 +64,10 @@ profile="$JELLY_NOTARY_PROFILE"
 updater_key="$JELLY_UPDATER_KEY"
 bucket="${JELLY_RELEASE_BUCKET:-}"
 feed_base="${JELLY_RELEASE_BASE%/}"
-# The app is "Smart Jelly Pro" (owner, 2026-12-02); the bundle and the
-# installer window take that name from tauri.conf.json. The executable
-# inside stays "Smart Jelly" (mainBinaryName), so a copy that updates in
-# place, still at /Applications/Smart Jelly.app, restarts into it.
+# The bundle and the installer window take the app's name from
+# tauri.conf.json. A copy that updates in place stays at
+# /Applications/Smart Jelly.app and its executable stays "Smart Jelly"
+# (mainBinaryName), so it restarts into the new version.
 product="$(plutil -extract productName raw -o - "$here/src-tauri/tauri.conf.json")"
 volume="$product"
 version="$(plutil -extract version raw -o - "$here/src-tauri/tauri.conf.json")"
@@ -142,8 +142,8 @@ xcrun stapler staple "$app"
 
 step "Packing and signing the update"
 # Published names carry no spaces, so they sit in a URL as they are. They
-# keep the SmartJelly_ prefix after the rename: the website's download
-# link and the update feed point at these names.
+# keep the SmartJelly_ prefix: the website's download link and the
+# update feed point at these names.
 update_name="SmartJelly_${version}_aarch64.app.tar.gz"
 dmg_name="SmartJelly_${version}_arm64.dmg"
 update="$out/$update_name"

@@ -126,7 +126,7 @@ fn window_list(option: CGWindowListOption) -> Vec<Win> {
 /// not Smart Jelly's own (Ask is asked from Smart Jelly, in front of it).
 pub fn window_behind() -> Option<Win> {
     let me = std::process::id() as i32;
-    windows().into_iter().find(|w| w.pid != me && w.width >= 320.0 && w.height >= 240.0 && !w.app.starts_with("Smart Jelly") && !w.app.is_empty() && w.app != "Window Server" && w.app != "Dock")
+    windows().into_iter().find(|w| w.pid != me && w.width >= 320.0 && w.height >= 240.0 && !crate::capture::is_smart_jelly(&w.app) && !w.app.is_empty() && w.app != "Window Server" && w.app != "Dock")
 }
 
 /// Why a window is not pictured, in the person's words, or None.
@@ -1033,11 +1033,11 @@ fn bring_front(app_hint: Option<&str>) -> Result<Win, NotTyped> {
         // TextEdit's window" with the document on another desktop).
         Some(name) => {
             #[cfg(not(windows))]
-            let named = |w: &Win| w.app.to_lowercase().contains(&name.to_lowercase()) && !w.app.starts_with("Smart Jelly");
+            let named = |w: &Win| w.app.to_lowercase().contains(&name.to_lowercase()) && !crate::capture::is_smart_jelly(&w.app);
             // A Windows program has two names, the one it shows ("Google
             // Chrome") and its file's ("chrome"); either may be asked for.
             #[cfg(windows)]
-            let named = |w: &Win| (w.app.to_lowercase().contains(&name.to_lowercase()) || win_input::exe_stem(w.pid).eq_ignore_ascii_case(name)) && !w.app.starts_with("Smart Jelly");
+            let named = |w: &Win| (w.app.to_lowercase().contains(&name.to_lowercase()) || win_input::exe_stem(w.pid).eq_ignore_ascii_case(name)) && !crate::capture::is_smart_jelly(&w.app);
             windows().into_iter().find(|w| named(w)).or_else(|| every_window().into_iter().find(|w| named(w) && w.width >= 200.0 && w.height >= 120.0))
         }
         None => window_behind(),

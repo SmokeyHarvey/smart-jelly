@@ -1,5 +1,5 @@
 //! "Carry on where you left off" (board 343, owner 2026-12-02): the open
-//! build's data becomes the signed-in Smart Jelly Pro account's, in place.
+//! build's data becomes the signed-in Smart Jelly account's, in place.
 //! Owner: "automatic memory sync & same to-do with their state (most
 //! important) & agents, dreams, meetings, etc all same as it was with open
 //! app". Nothing to choose and nothing lost.
@@ -45,8 +45,8 @@ pub(crate) const OPEN_ENV: &str = "open";
 
 // ---- words people read ------------------------------------------------------------------
 
-pub const QUIT_FIRST: &str = "Quit Smart Jelly first, then press Carry on.";
-pub const QUIT_FIRST_BACK: &str = "Quit Smart Jelly first, then press Bring it back here.";
+pub const QUIT_FIRST: &str = "Quit Open Smart Jelly first, then press Carry on.";
+pub const QUIT_FIRST_BACK: &str = "Quit Open Smart Jelly first, then press Bring it back here.";
 pub const DIDNT_WORK: &str = "That didn't work. Nothing was changed.";
 
 // ---- where things are ---------------------------------------------------------------
@@ -77,7 +77,7 @@ impl Sides {
     }
 
     /// The same, seen from the open build (carry_from_pro.rs, board 344):
-    /// Smart Jelly Pro is the production build.
+    /// The hosted app is the production build.
     pub(crate) fn from_open() -> Self {
         let pro_base = crate::app_paths::shared_dir();
         Sides {
@@ -228,7 +228,7 @@ struct Journal {
     /// The account files as they were, by name; None when absent.
     place_before: BTreeMap<String, Option<String>>,
     placed: bool,
-    /// Smart Jelly Pro's "moved to Smart Jelly" marker as it was, once
+    /// The hosted app's "moved to the open app" marker as it was, once
     /// taken away (board 344's move, coming back).
     #[serde(default)]
     pro_marker: Option<String>,
@@ -469,7 +469,7 @@ struct Carried {
     agents: BTreeMap<String, String>,
     #[serde(default)]
     agents_total: usize,
-    /// "You're on Smart Jelly Pro" was shown.
+    /// "You're on Smart Jelly" was shown.
     #[serde(default)]
     shown: bool,
 }
@@ -771,7 +771,7 @@ pub struct CarryOnSummary {
     pub pick_ai: bool,
 }
 
-/// "You're on Smart Jelly Pro" (or, in the open build, "You're on Smart
+/// "You're on Smart Jelly" (or, in the open build, "You're on Open Smart
 /// Jelly"), once, at the end of onboarding.
 #[tauri::command(async)]
 pub fn carry_on_summary(storage: State<Storage>) -> Option<CarryOnSummary> {
@@ -806,7 +806,7 @@ pub fn open_moved_away() -> bool {
     crate::own_ai::open_build() && moved_marker(&crate::app_paths::base_dir()).is_some()
 }
 
-/// Either build whose data moved to the other (Smart Jelly Pro's is board
+/// Either build whose data moved to the other (the hosted app's is board
 /// 344's): it only says so.
 pub fn moved_away_here() -> bool {
     open_moved_away() || crate::carry_from_pro::pro_moved_away()
@@ -817,8 +817,8 @@ pub fn moved_away() -> bool {
     moved_away_here()
 }
 
-/// Opens the app the data went to: Smart Jelly Pro from the open build, the
-/// open build from Smart Jelly Pro.
+/// Opens the app the data went to: the hosted app from the open build, the
+/// open build from the hosted app.
 #[tauri::command]
 pub fn moved_open_pro(app: AppHandle) {
     let (marker, fallback) = if crate::own_ai::open_build() {
@@ -843,25 +843,25 @@ pub fn moved_quit(app: AppHandle) {
 
 // ---- "Bring it back here" ------------------------------------------------------------------
 
-/// In Smart Jelly Pro's folder from "Bring it back here" until the next
+/// In the hosted app's folder from "Bring it back here" until the next
 /// sign-in: their choice of AI, put aside so the sign-in comes first.
 pub(crate) const BRING_BACK: &str = "bring-back.json";
 
-/// "Bring it back here" in Smart Jelly Pro whose data went to the open app
+/// "Bring it back here" in the hosted app whose data went to the open app
 /// (board 344 follow-up, owner approved 2026-12-03). The open app's data
-/// must be here and the open app not running. Smart Jelly Pro then opens as
+/// must be here and the open app not running. The hosted app then opens as
 /// itself again: the sign-in comes first, and after it onboarding offers
 /// this file's carry-on, the same journaled move. Nothing else changes.
 pub(crate) fn bring_back_at(s: &Sides, held: &dyn Fn(&Path) -> bool) -> Result<(), Failure> {
     let marker = s.pro_base.join(crate::carry_from_pro::MARKER);
     if !marker.exists() {
-        return Err(Failure::Failed("Smart Jelly Pro's data did not move".into()));
+        return Err(Failure::Failed("the hosted app's data did not move".into()));
     }
     let Some((_, from)) = open_data(&s.open_base) else { return Err(Failure::Failed("no open data here".into())) };
     if held(&from.join(DB_FILE)) {
         return Err(Failure::Running);
     }
-    // With an AI of its own and nobody signed in, Smart Jelly Pro would open
+    // With an AI of its own and nobody signed in, the hosted app would open
     // on Connect your AI, with no sign-in.
     let own_ai = s.pro_base.join(crate::carry_from_pro::OWN_AI_FILE);
     let aside = s.pro_base.join(BRING_BACK);
@@ -903,7 +903,7 @@ pub fn signed_in() {
     }
 }
 
-/// "Bring it back here" on the notice. Smart Jelly Pro restarts into
+/// "Bring it back here" on the notice. The hosted app restarts into
 /// itself, where the sign-in and then the carry-on follow. The open build
 /// answers Ok when board 344's move may start, and shows its dialog.
 #[tauri::command(async)]
@@ -913,7 +913,7 @@ pub fn moved_bring_back(app: AppHandle) -> Result<(), String> {
     }
     match bring_back_at(&Sides::real(), &held_elsewhere) {
         Ok(()) => {
-            println!("[carry-on] bringing the open app's data back: Smart Jelly Pro opens as itself");
+            println!("[carry-on] bringing the open app's data back: the hosted app opens as itself");
             app.restart();
         }
         Err(Failure::Running) => Err(QUIT_FIRST_BACK.into()),
@@ -924,7 +924,7 @@ pub fn moved_bring_back(app: AppHandle) -> Result<(), String> {
     }
 }
 
-/// The open app with its data gone to Smart Jelly Pro, or Smart Jelly Pro
+/// The open app with its data gone to the hosted app, or the hosted app
 /// with its data gone to the open app: one window that says so, and nothing
 /// that opens or makes a data folder. "Bring it back here" starts the move
 /// back, with its own checks and journal. It no longer opens at login.
@@ -1006,7 +1006,7 @@ mod tests {
             pro_env: None,
         };
         std::fs::create_dir_all(&s.pro_base).unwrap();
-        // Pro's own first folder and pointer, as after a first sign-in.
+        // The hosted app's own first folder and pointer, as after a first sign-in.
         std::fs::write(s.pro_base.join("account"), "first").unwrap();
         std::fs::write(s.pro_base.join("accounts.json"), r#"{"me@example.com":"first"}"#).unwrap();
         s
@@ -1246,7 +1246,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(s.pro_base.parent().unwrap());
     }
 
-    /// Smart Jelly Pro after board 344's move: its marker, and its AI choice.
+    /// The hosted app after board 344's move: its marker, and its AI choice.
     fn pro_moved(s: &Sides) {
         std::fs::write(s.pro_base.join(crate::carry_from_pro::MARKER), r#"{"scheme":"smartjelly-open"}"#).unwrap();
         std::fs::write(s.pro_base.join(crate::carry_from_pro::OWN_AI_FILE), "claude").unwrap();
@@ -1268,9 +1268,9 @@ mod tests {
         assert_eq!(bring_back_at(&s, &|_: &Path| true), Err(Failure::Running));
         assert!(marker.exists() && own_ai.exists() && !s.pro_base.join(BRING_BACK).exists());
 
-        // Smart Jelly Pro opens as itself, asking for the sign-in first.
+        // The hosted app opens as itself, asking for the sign-in first.
         bring_back_at(&s, &not_failing()).unwrap();
-        assert!(!marker.exists(), "Smart Jelly Pro opens as itself");
+        assert!(!marker.exists(), "the hosted app opens as itself");
         assert!(!own_ai.exists(), "no AI of its own until the sign-in, so the sign-in comes first");
         assert!(from.join(DB_FILE).is_file(), "the data moves only with the carry-on");
 

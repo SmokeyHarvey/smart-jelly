@@ -3353,7 +3353,7 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
 .wd-jelly, .us-jelly, .df-mt.is-jelly, .df-tl-big.is-jelly, .atc-logo { background: transparent; box-shadow: none; }
 .wd-jelly img, .us-jelly img, .df-mt.is-jelly img, .df-tl-big.is-jelly img, .atc-logo img { width: 100%; height: 100%; }
 
-/* "Try Smart Jelly Pro" (board 342): the small dialog with a picture band
+/* "Try Smart Jelly" (board 342): the small dialog with a picture band
    on soft blue, the logo in the middle and four agent tiles around it. */
 :root { --tp-band: #eaf1fe; --tp-band-line: #d9e5fc; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --tp-band: #17233b; --tp-band-line: #22324f; } }

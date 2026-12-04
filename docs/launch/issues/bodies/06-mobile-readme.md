@@ -20,7 +20,7 @@ Write a short page that says:
 1. What the folder is: the phone app's native shell, built with Tauri for iPhone and Android.
 2. Where its screens come from: `scripts/page.mjs` fetches the phone page at build time and bundles it, so the screens are not kept here.
 3. What each script does, one line each.
-4. That the phone app works with Smart Jelly Pro, so the open build has no phone app, and building it needs the hosted service's phone page.
+4. That the phone app works with the hosted Smart Jelly, so Open Smart Jelly has no phone app, and building it needs the hosted service's phone page.
 5. That builds run on GitHub's machines through the `mobile` workflow, so no Xcode or Android tools are needed on your own computer.
 
 Do not paste any server address into the README. Name things the way the root README does.

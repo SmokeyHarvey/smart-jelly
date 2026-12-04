@@ -4,7 +4,7 @@
     "windows": {
       "signCommand": {
         "cmd": "artifact-signing-cli",
-        "args": ["-e", "https://eus.codesigning.azure.net", "-a", "smartjelly", "-c", "smartjelly-public", "-d", "Smart Jelly Pro", "%1"]
+        "args": ["-e", "https://eus.codesigning.azure.net", "-a", "smartjelly", "-c", "smartjelly-public", "-d", "Smart Jelly", "%1"]
       }
     }
   }

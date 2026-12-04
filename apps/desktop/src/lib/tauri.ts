@@ -823,7 +823,7 @@ export const api = {
   // `pick_ai`: no AI is set up yet, so the button is "Pick your AI" (board 344).
   carryOnSummary: () => invoke<{ text: string; pick_ai: boolean } | null>("carry_on_summary"),
   carryOnSeen: () => invoke<void>("carry_on_seen"),
-  // The open build's first launch with Smart Jelly Pro's data here
+  // The open build's first launch with the hosted app's data here
   // (carry_from_pro.rs, board 344). Start restarts the app when it worked
   // and rejects with words to show; Fresh restarts into a new start.
   proCarryCheck: () => invoke<{ mac: boolean } | null>("pro_carry_check"),
@@ -833,10 +833,10 @@ export const api = {
   movedAway: () => invoke<boolean>("moved_away"),
   movedOpenPro: () => invoke<void>("moved_open_pro"),
   movedQuit: () => invoke<void>("moved_quit"),
-  // "Bring it back here": Smart Jelly Pro restarts into itself; the open
+  // "Bring it back here": the hosted app restarts into itself; the open
   // build answers when its move may start. Rejects with words to show.
   movedBringBack: () => invoke<void>("moved_bring_back"),
-  // "Try Smart Jelly Pro", open build only (try_pro.rs). Nothing is sent.
+  // "Try Smart Jelly", open build only (try_pro.rs). Nothing is sent.
   tryProDue: () => invoke<boolean>("try_pro_due"),
   tryProShown: () => invoke<void>("try_pro_shown"),
   // "Use the AI you already have instead". The app may restart into the
@@ -844,7 +844,7 @@ export const api = {
   turnOnOwnAi: () => invoke<AccountMode>("use_own_ai"),
   // Back from Connect your AI: the choice is undone, so sign-in works.
   leaveOwnAi: () => invoke<AccountMode>("leave_own_ai"),
-  // Signed in: "Smart Jelly Pro's servers" think again, not their own AI.
+  // Signed in: "Smart Jelly's servers" think again, not their own AI.
   useOurServers: () => invoke<AccountMode>("use_our_servers"),
   // The AI plans on this computer, each as its own app reports it.
   // `fresh` asks each app again ("Check again").

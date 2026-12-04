@@ -49,7 +49,7 @@ export const TIERS: Tier[] = [
   },
 ];
 
-/// How Jelly thinks, signed in: Smart Jelly Pro's servers on the plan's
+/// How Jelly thinks, signed in: Smart Jelly's servers on the plan's
 /// credits, or their own AI (an AI plan signed in on this computer, or
 /// their own key), picked in the cards below and spending no credits
 /// (owner, 2026-12-03). Local intelligence is named and marked as not here
@@ -73,7 +73,7 @@ export function ThinkingSource() {
   return (
     <SettingCard title="Choose one">
       <SettingRow
-        label="Smart Jelly Pro's servers"
+        label="Smart Jelly's servers"
         desc="The default. Uses your plan's credits. Every request passes through our servers and is never stored."
         control={servers ? <StatusPill tone="good">In use</StatusPill> : <button type="button" className="set-row-button" disabled={busy} onClick={pickServers}>{busy ? "Switching…" : "Use this"}</button>}
       />

@@ -55,7 +55,7 @@ export function AiPill() {
 /// over the app under the pill, as the account menu's own submenus are.
 function AiMenu({ thinking, anchor, box, onClose }: { thinking: AiThinking; anchor: RefObject<HTMLButtonElement | null>; box: RefObject<HTMLDivElement | null>; onClose: () => void }) {
   const { rows, use, checking, said } = useAiAccounts();
-  // Signed in: Smart Jelly Pro's servers, beside their own AI.
+  // Signed in: Smart Jelly's servers, beside their own AI.
   const signedIn = !!useAccountMode()?.signed_in_as;
   const [serversBusy, setServersBusy] = useState(false);
   const [serversSaid, setServersSaid] = useState<string | null>(null);
@@ -98,10 +98,10 @@ function AiMenu({ thinking, anchor, box, onClose }: { thinking: AiThinking; anch
 
       {signedIn && (
         <>
-          <div className="acct-sub-label">Smart Jelly Pro</div>
+          <div className="acct-sub-label">Smart Jelly</div>
           <button type="button" className="acct-item" role="menuitemradio" aria-checked={onServers} disabled={checking !== null || serversBusy} onClick={() => { if (!onServers) pickServers(); }}>
             <img className="aa-icon" src="/jelly-icon.png" alt="" width={36} height={36} />
-            <span className="acct-item-text">Smart Jelly Pro's servers<small>{serversBusy ? "Switching…" : "Uses your plan's credits"}</small></span>
+            <span className="acct-item-text">Smart Jelly's servers<small>{serversBusy ? "Switching…" : "Uses your plan's credits"}</small></span>
             {onServers && <Icon name="check" size={16} className="acct-sub-chev" />}
           </button>
           {serversSaid && <div className="set-note is-error">{serversSaid}</div>}
