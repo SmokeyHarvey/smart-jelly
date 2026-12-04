@@ -73,12 +73,8 @@ The phone, agents that keep working while your computer is off, and sync
 between devices need Smart Jelly Pro, so the open version does not have
 them.
 
-The script signs the app with a code-signing certificate named "Jellysync
-Local Dev" if your keychain has one, or with the one named in
-`JELLY_SIGN_IDENTITY`. Without either it signs the app ad hoc, and macOS
-asks for its permissions again after every rebuild. Connecting Google apps
-needs your own OAuth client; without one the app builds and runs with
-Google left unconnected. See [apps/desktop/README.md](apps/desktop/README.md).
+Signing your local build and connecting Google apps are covered in
+[CONTRIBUTING.md](CONTRIBUTING.md#set-up).
 
 ### On Windows
 
@@ -150,69 +146,35 @@ Signing is optional:
 
 The release notes say which of these applies.
 
-## Architecture
+## How it's built
 
-Smart Jelly is one desktop app built with [Tauri](https://tauri.app). The
-screens are React and TypeScript. The engine is Rust: it reads the apps you
-allow, finds to-dos and the people behind them in what it reads, keeps
-everything in an encrypted SQLite database (SQLCipher), with its search index
-encrypted beside it, and asks your AI when it needs to think. On your own plan
-it starts the official Claude, ChatGPT, Gemini or Grok command-line app on your
-computer for
-each request (`own_engine.rs`), and never handles that app's sign-in. Other
-AI apps reach the memory through `jellysync-mcp`, a small relay that speaks
-MCP and passes each request to the running app over a local socket.
+Smart Jelly is a desktop app for Mac and Windows, built with Tauri, Rust and
+React. It reads only the apps you allow, keeps what it learns in an encrypted
+memory on your computer, and asks your own AI plan when it needs to think.
+How the code fits together is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```mermaid
 flowchart LR
-  apps["Apps you choose<br/>mail, chats, documents, web pages"]
+  apps["Apps you choose<br/>mail, chats, documents"]
   subgraph computer["Your computer"]
-    ui["Screens<br/>React and TypeScript"]
-    engine["Engine<br/>Rust"]
-    db[("Encrypted memory<br/>SQLite with SQLCipher")]
-    index[("Search index<br/>encrypted, SQLCipher")]
-    relay["jellysync-mcp<br/>MCP relay"]
+    sj["Smart Jelly"]
+    mem[("Encrypted memory")]
   end
-  ai["Your AI<br/>Claude or ChatGPT plan, or your own key"]
-  others["Your other AI apps"]
-  pro["Smart Jelly Pro server<br/>phone, cloud agents, sync"]
+  ai["Your AI<br/>your plan or your own key"]
+  pro["Smart Jelly Pro<br/>phone, cloud agents, sync"]
 
-  apps -->|read with your permission| engine
-  ui <-->|Tauri commands| engine
-  engine --> db
-  engine --> index
-  engine -->|when it needs to think| ai
-  others -->|MCP| relay
-  relay -->|local socket| engine
-  engine -.->|Smart Jelly Pro only| pro
+  apps -->|with your permission| sj
+  sj --> mem
+  sj -->|when it needs to think| ai
+  sj -.->|Pro only| pro
 ```
-
-### What is in this repository
-
-| Folder | What it is |
-| --- | --- |
-| `apps/desktop` | The desktop app for macOS and Windows. Built with Tauri: Rust in `src-tauri`, React in `src`. |
-| `apps/mobile` | The phone app's native shell. |
-
-The server that Smart Jelly Pro, the hosted app, talks to is not in this
-repository.
-
-### How the app thinks
-
-Every instruction the app gives a model has a name and lives in the code,
-see `apps/desktop/src-tauri/src/prompts.rs`. The text in this repository is
-the general version of each one. Smart Jelly Pro may use its own wording
-for a named prompt, which is why the name travels with the text.
 
 ## Memory SDK
 
-Smart Jelly's memory already works with other AI apps on your computer. The
-app has a built-in local connection over MCP: an assistant you connect in
-Settings > Connections can search and read what Jelly remembers, at the
-sharing level you choose (see
-[mcp_tools.rs](apps/desktop/src-tauri/src/mcp_tools.rs)). The Memory SDK,
-for building that memory into your own apps, lives in its own repository,
-[smartjelly-memory](https://github.com/SmartJellyAi/smartjelly-memory).
+Smart Jelly's memory already works with other AI apps on your computer. An
+assistant you connect in Settings > Connections can search and read what
+Jelly remembers, at the sharing level you choose. The Memory SDK, for
+building that memory into your own apps, will have its own repository soon.
 
 ## Contributing
 
