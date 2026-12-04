@@ -161,6 +161,8 @@ export default function App() {
   /// stays until they bring something, say Not now or close it, so an
   /// app that quit with the pop-up open offers it again.
   const [firstTodos, setFirstTodos] = useState(() => {
+    // Open Smart Jelly only; the main app does not offer it.
+    if (!OPEN_BUILD) return false;
     try { return localStorage.getItem("first_todos_pending") === "1"; } catch { return false; }
   });
   const firstTodosSettled = () => { try { localStorage.removeItem("first_todos_pending"); } catch { /* fine */ } };
@@ -501,7 +503,7 @@ export default function App() {
           setActiveView("today");
           // "Find your first to-dos" follows onboarding, once; not when
           // their to-dos came over from the open app (CarryOn.tsx).
-          if (carried !== true) {
+          if (OPEN_BUILD && carried !== true) {
             try { localStorage.setItem("first_todos_pending", "1"); } catch { /* then it is offered this once */ }
             setFirstTodos(true);
           }

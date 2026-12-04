@@ -2539,6 +2539,8 @@ pub fn run() {
             // Data that just came over from the open build: sync and
             // onboarding start from it (carry_on.rs).
             carry_on::after_restart(&storage);
+            // Tells the open build this hosted app understands a move.
+            carry_from_pro::mark_ready();
             // A meeting the app was in before it restarted is over, by
             // definition -- the tap, the recogniser and the note id all
             // died with the process. Closing here stops a killed call

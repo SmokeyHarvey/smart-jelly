@@ -60,7 +60,8 @@ const PER_BUILD: [&str; 3] = ["calendly-tokens", "google_connector", "supermemor
 
 /// What the hosted app's own folder holds for every account and for the
 /// app itself: never moved with the first account's data.
-const LEAVE: [&str; 18] = [
+const LEAVE: [&str; 19] = [
+    READY,
     "account",
     "accounts.json",
     "account.handoff",
@@ -120,8 +121,25 @@ fn first_launch(open_base: &Path) -> bool {
     ![OPEN_STARTED, OWN_AI_FILE, "account", "accounts.json", DECLINED].iter().any(|f| open_base.join(f).exists())
 }
 
+/// Written by every hosted build that understands a move, at each launch.
+/// Hosted 1.0.0 does not: after a move it would open empty, as if new. So
+/// the open build offers to carry its data only once this file is there.
+pub const READY: &str = "moves-ready";
+
+/// At launch in a hosted build: says it understands a move, so the open
+/// build may offer one. Best effort; without it the offer just waits.
+pub fn mark_ready() {
+    if crate::own_ai::open_build() {
+        return;
+    }
+    let file = crate::app_paths::base_dir().join(READY);
+    if !file.exists() {
+        let _ = std::fs::write(file, "");
+    }
+}
+
 fn offer_at(s: &Sides) -> bool {
-    first_launch(&s.open_base) && pro_data(&s.pro_base).is_some()
+    first_launch(&s.open_base) && s.pro_base.join(READY).exists() && pro_data(&s.pro_base).is_some()
 }
 
 /// At launch: the open build's first launch on a computer with the hosted
@@ -765,6 +783,7 @@ mod tests {
         std::fs::write(s.pro_base.join("account"), slug).unwrap();
         std::fs::write(s.pro_base.join("accounts.json"), format!(r#"{{"me@example.com":"{slug}"}}"#)).unwrap();
         std::fs::write(s.pro_base.join(OWN_AI_FILE), "claude").unwrap();
+        std::fs::write(s.pro_base.join(READY), "").unwrap();
         // What every account and the app share: never moved.
         std::fs::write(s.pro_base.join("chime.wav"), b"chime").unwrap();
         std::fs::create_dir_all(s.pro_base.join("accounts").join("someone")).unwrap();
@@ -1045,6 +1064,11 @@ mod tests {
         assert!(!offer_at(&s), "no hosted app here");
         let v = FakeVault::default();
         pro_app(&s, &v, false);
+        assert!(offer_at(&s));
+        // A hosted build too old to understand a move (1.0.0) is never offered.
+        std::fs::remove_file(s.pro_base.join(READY)).unwrap();
+        assert!(!offer_at(&s), "hosted app without {READY}");
+        std::fs::write(s.pro_base.join(READY), "").unwrap();
         assert!(offer_at(&s));
         // Not an account's folder: the hosted app's own no-account one.
         std::fs::write(s.pro_base.join("account"), "local").unwrap();

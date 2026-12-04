@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { APP_NAME, PRO_ACCOUNT } from "../../lib/appName";
+import { APP_NAME, OPEN_BUILD, PRO_ACCOUNT } from "../../lib/appName";
 import { listen } from "@tauri-apps/api/event";
 import { api, type MyInvite, type UpdateState } from "../../lib/tauri";
 import { SettingCard, SettingRow, StatusPill, RowButton, Toggle } from "./SettingsRows";
@@ -105,7 +105,7 @@ export function SettingsAccount({ onOpenLogs }: { onOpenLogs: () => void }) {
               : <RowButton onClick={() => void api.checkForUpdates(false).catch(() => {})}>Check for updates</RowButton>
           }
         />
-        {update && update.enabled !== false && (
+        {OPEN_BUILD && update && update.enabled !== false && (
           <SettingRow
             label="Update automatically"
             desc={`When off, ${APP_NAME} still checks, and downloads only when you choose Update now.`}
