@@ -47,6 +47,12 @@ export interface PlanButton {
 
 const n = (v: number) => v.toLocaleString();
 
+/// Each plan's name, as people read it. The keys stay internal.
+const PLAN_TITLES: Record<string, string> = { free: "Free", plus: "Plus", pro: "Pro", max: "Max" };
+export function planTitle(key: string): string {
+  return PLAN_TITLES[key] ?? "Paid plan";
+}
+
 /// Each plan's credits also said in agent
 /// tasks, what every plan includes, and how checkout is paid. The numbers
 /// live here so they can be tuned in one place.
@@ -114,9 +120,10 @@ export function PlanPicker({
           return (
             <div key={p.key} className={`pt-plan pt-card${mine ? " is-mine" : ""}`}>
               <div className="pt-plan-head">
-                <span className="pt-price"><Price amount={amount} /></span>
+                <strong>{planTitle(p.key)}</strong>
                 {mine && <span className="pt-mine">Your plan</span>}
               </div>
+              <span className="pt-price"><Price amount={amount} /></span>
               <div className="pt-sub">{sub}</div>
               <ul className="pt-list">
                 <li><b>{n(p.credits)} credits</b> a month<small>About {aboutTasks(p.credits)} agent tasks</small></li>

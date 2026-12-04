@@ -5,7 +5,7 @@ import { api, type PlanStatus } from "../../lib/tauri";
 import { FREE_CREDITS, onPlan, planNow, refreshPlan } from "../../lib/plan";
 import { onPrices, pricesNow, priceOf } from "../../lib/prices";
 import type { PlanPrices } from "../../lib/tauri";
-import { PlanPicker, Price, paidPlans, type Cycle, type PaidPlan } from "../views/PlanPicker";
+import { PlanPicker, Price, paidPlans, planTitle, type Cycle, type PaidPlan } from "../views/PlanPicker";
 import { useFeatures } from "../../lib/features";
 import { OS, onOs } from "../../lib/os";
 
@@ -117,9 +117,9 @@ export function PlanStep({ onDone, keysAllowed, inGate = false, onboarding = fal
     // Whichever of the three plans they bought, by the month or the year.
     const key = plan?.credits?.plan ?? "plus";
     const yearly = b?.cycle === "annual";
-    // Plans are told apart by their credits; their keys are never shown.
+    // The plan's name and its credits; the key itself is never shown.
     const credits = plan?.credits?.plans?.find((p) => p.plan === key)?.credits ?? null;
-    const planName = credits === null ? "Paid plan" : `${credits.toLocaleString()} credits a month${yearly ? ", paid yearly" : ""}`;
+    const planName = `${planTitle(key)}${credits === null ? "" : `, ${credits.toLocaleString()} credits a month`}${yearly ? ", paid yearly" : ""}`;
     const each = priceOf(prices, key, yearly ? "annual" : "monthly");
     const next = each === null ? null : yearly ? each * 12 : each;
     // An unknown price is left out, never a made-up number.
