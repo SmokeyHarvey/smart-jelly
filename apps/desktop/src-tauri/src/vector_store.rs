@@ -368,10 +368,14 @@ fn load(conn: &Connection, dim: usize) -> rusqlite::Result<(Codes, Questions)> {
     Ok((events, questions))
 }
 
-/// Overwrites each file with zeros, flushes it, then deletes the folder.
-/// On APFS and SSDs an overwrite is not a guarantee the old blocks are
-/// gone (copy-on-write, wear levelling); it is what an app can do, and
-/// FileVault or BitLocker covers the rest.
+/// Overwrites every file with zeros, flushes the disk once, then deletes
+/// the folder. On APFS and SSDs an overwrite is not a guarantee the old
+/// blocks are gone (copy-on-write, wear levelling); it is what an app can
+/// do, and FileVault or BitLocker covers the rest.
+///
+/// One flush for the whole folder, not one per file: flushing each of a
+/// big index's files took 22 hours on a 12 GB, 420,000-file staging index
+/// (2026-12-05), with the disk busy the whole time.
 fn remove_securely(dir: &Path) -> std::io::Result<()> {
     use std::io::Write;
     fn files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -388,9 +392,9 @@ fn remove_securely(dir: &Path) -> std::io::Result<()> {
     let mut all = Vec::new();
     files(dir, &mut all);
     let zeros = vec![0u8; 1 << 20];
-    for path in all {
-        let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(&path) {
+    for path in &all {
+        let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(path) {
             let mut left = len;
             while left > 0 {
                 let n = left.min(zeros.len() as u64) as usize;
@@ -399,9 +403,17 @@ fn remove_securely(dir: &Path) -> std::io::Result<()> {
                 }
                 left -= n as u64;
             }
-            let _ = f.sync_all();
         }
-        let _ = std::fs::remove_file(&path);
+    }
+    // The zeros reach the disk before the files go, so a delete does not
+    // drop them unwritten. Windows has no whole-disk flush an app can call;
+    // there the zeros are written on the system's own schedule.
+    #[cfg(unix)]
+    unsafe {
+        libc::sync();
+    }
+    for path in &all {
+        let _ = std::fs::remove_file(path);
     }
     std::fs::remove_dir_all(dir).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
 }
@@ -1705,5 +1717,25 @@ mod tests {
         assert_eq!(moved.row_count().await, n);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&mig);
+    }
+
+    #[test]
+    fn an_old_index_of_many_files_is_removed_whole_and_quickly() {
+        // Shaped like a big LanceDB folder: thousands of small files in
+        // nested folders. Flushing each one took hours on a real index.
+        let dir = std::env::temp_dir().join(format!("sj-remove-{}", uuid::Uuid::new_v4()));
+        for d in 0..20 {
+            let sub = dir.join("hype_questions.lance").join("_versions").join(format!("d{d}"));
+            std::fs::create_dir_all(&sub).unwrap();
+            for f in 0..250 {
+                std::fs::write(sub.join(format!("{f}.manifest")), vec![7u8; 512]).unwrap();
+            }
+        }
+        let started = std::time::Instant::now();
+        remove_securely(&dir).unwrap();
+        assert!(!dir.exists(), "every file and folder is gone");
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "5,000 files took {:?}", started.elapsed());
+        // A folder already gone is not an error.
+        remove_securely(&dir).unwrap();
     }
 }
