@@ -230,6 +230,28 @@ jobs:
           npm ci
           npx tauri build --bundles app,dmg --config src-tauri/tauri.open.conf.json --config "$RUNNER_TEMP/release.conf.json"
           rm -f "$RUNNER_TEMP/AuthKey.p8"
+      # The disk image is notarized and stapled too, as the main app's is,
+      # so opening the download never warns. Apple's service can be briefly
+      # unavailable, so it is tried three times.
+      - name: Notarize the disk image
+        if: steps.build.outputs.signing == 'notarized'
+        run: |
+          dmg="$(ls target/release/bundle/dmg/*.dmg | head -n 1)"
+          printf '%s' "$P8" > "$RUNNER_TEMP/AuthKey.p8"
+          status=""
+          for i in 1 2 3; do
+            status="$(xcrun notarytool submit "$dmg" --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$KEY_ID" --issuer "$ISSUER" --wait --output-format json | jq -r .status || true)"
+            [ "$status" = Accepted ] && break
+            sleep 30
+          done
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+          [ "$status" = Accepted ] || { echo "::error::The disk image was not notarized ($status)."; exit 1; }
+          xcrun stapler staple "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+        env:
+          P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY }}
+          ISSUER: ${{ secrets.APPLE_API_ISSUER }}
       - name: Check the signatures
         run: |
           stop() { echo "::error::$1"; exit 1; }
