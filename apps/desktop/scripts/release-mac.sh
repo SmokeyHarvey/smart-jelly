@@ -28,7 +28,13 @@
 #   JELLY_RELEASE_IDENTITY  the full name of the Developer ID certificate,
 #                           as `security find-identity -v -p codesigning`
 #                           prints it
-#   JELLY_NOTARY_PROFILE    the keychain profile name given to notarytool
+#   JELLY_NOTARY_PROFILE    the keychain profile name given to notarytool,
+#                           or instead the App Store Connect API key itself:
+#   JELLY_NOTARY_KEY, JELLY_NOTARY_KEY_ID, JELLY_NOTARY_ISSUER
+#                           the .p8 file, its key id and the issuer id
+#                           (macOS hides a keychain profile while the
+#                           screen is locked, so an unattended build
+#                           uses the key)
 #   JELLY_UPDATER_KEY       the path of the updater signing key
 #   JELLY_RELEASE_BASE      the address installed copies download updates
 #                           from; the update lands at
@@ -51,7 +57,7 @@ need() {
   [ -n "${!1:-}" ] || { printf '\nrelease failed: set %s (%s)\n' "$1" "$2" >&2; exit 1; }
 }
 need JELLY_RELEASE_IDENTITY "the full name of your Developer ID Application certificate"
-need JELLY_NOTARY_PROFILE "the notarytool keychain profile name"
+[ -n "${JELLY_NOTARY_KEY:-}" ] || need JELLY_NOTARY_PROFILE "the notarytool keychain profile name, or JELLY_NOTARY_KEY"
 need JELLY_UPDATER_KEY "the path of the updater signing key"
 need JELLY_RELEASE_BASE "the address installed copies download updates from"
 if [ "$publish" = 1 ]; then
@@ -60,7 +66,13 @@ if [ "$publish" = 1 ]; then
   [ -d "$JELLY_WRANGLER_DIR" ] || { printf '\nrelease failed: JELLY_WRANGLER_DIR is not a folder: %s\n' "$JELLY_WRANGLER_DIR" >&2; exit 1; }
 fi
 identity="$JELLY_RELEASE_IDENTITY"
-profile="$JELLY_NOTARY_PROFILE"
+profile="${JELLY_NOTARY_PROFILE:-}"
+# How notarytool signs in: the API key when one is given, else the profile.
+if [ -n "${JELLY_NOTARY_KEY:-}" ]; then
+  notary_auth=(--key "$JELLY_NOTARY_KEY" --key-id "${JELLY_NOTARY_KEY_ID:?JELLY_NOTARY_KEY_ID is needed with JELLY_NOTARY_KEY}" --issuer "${JELLY_NOTARY_ISSUER:?JELLY_NOTARY_ISSUER is needed with JELLY_NOTARY_KEY}")
+else
+  notary_auth=(--keychain-profile "$profile")
+fi
 updater_key="$JELLY_UPDATER_KEY"
 bucket="${JELLY_RELEASE_BUCKET:-}"
 feed_base="${JELLY_RELEASE_BASE%/}"
@@ -82,13 +94,20 @@ fail() { printf '\nrelease failed: %s\n' "$*" >&2; exit 1; }
 # Submits a file to Apple and waits. On anything but "Accepted" it prints
 # Apple's own log, which names the exact binary and rule that failed.
 notarize() {
-  local file="$1" result status id
-  result="$(xcrun notarytool submit "$file" --keychain-profile "$profile" --wait --output-format json)"
-  status="$(printf '%s' "$result" | plutil -extract status raw -o - - 2>/dev/null || echo unknown)"
-  id="$(printf '%s' "$result" | plutil -extract id raw -o - - 2>/dev/null || echo '')"
+  local file="$1" result status id try
+  # An upload cut off by a flaky connection is tried again (2026-12-05: a
+  # timed-out upload failed a release build after the app was accepted).
+  for try in 1 2 3; do
+    result="$(xcrun notarytool submit "$file" "${notary_auth[@]}" --wait --output-format json || true)"
+    status="$(printf '%s' "$result" | plutil -extract status raw -o - - 2>/dev/null || echo unknown)"
+    id="$(printf '%s' "$result" | plutil -extract id raw -o - - 2>/dev/null || echo '')"
+    [ "$status" = "Accepted" ] || [ "$status" = "Invalid" ] || [ "$status" = "Rejected" ] && break
+    echo "notarization of $(basename "$file") did not finish ($status), trying again"
+    sleep 30
+  done
   echo "notarization of $(basename "$file"): $status (submission $id)"
   if [ "$status" != "Accepted" ]; then
-    [ -n "$id" ] && xcrun notarytool log "$id" --keychain-profile "$profile" || true
+    [ -n "$id" ] && xcrun notarytool log "$id" "${notary_auth[@]}" || true
     fail "Apple did not accept $(basename "$file")"
   fi
 }
@@ -96,8 +115,8 @@ notarize() {
 step "Checking the signing certificate and notarization credentials"
 security find-identity -v -p codesigning | grep -q "\"$identity\"" \
   || fail "no signing identity \"$identity\" in the keychain"
-xcrun notarytool history --keychain-profile "$profile" >/dev/null \
-  || fail "notarization profile \"$profile\" is missing or rejected by Apple"
+xcrun notarytool history "${notary_auth[@]}" >/dev/null \
+  || fail "Apple did not accept the notarization sign-in (profile or API key)"
 [ -r "$updater_key" ] || fail "no updater signing key at $updater_key"
 
 step "Building $product $version (release, signed with Developer ID)"
