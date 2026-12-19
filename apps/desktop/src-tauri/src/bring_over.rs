@@ -88,7 +88,7 @@ const BOOKMARKS: &[&str] = &[
     "google_status", "last_purge_ts", "last_task_extraction_run_ts", "last_task_extraction_watermark_ts", "library_refreshed_at", "line_pages_since",
     "line_synced_at", "memory_background_calls", "phone_notes_checked", "phone_push_seen", "portrait_reasoned_at", "procedures_learned_at",
     "profile_generated_at", "situation_pass", "sync_cursor", "sync_head", "sync_seeded", "sync_state_note", "tastes_generalised_at", "vocab_daily_day",
-    "watches_fetched_day", "watches_picked_day", "watches_sync_hour", "work_briefs_pass_at", "your_voice_last_tick", "dream_clips_seen", "dream_clips_used", "recordings_seen", "recordings_brought", "recordings_looked",
+    "watches_fetched_day", "watches_picked_day", "watches_sync_hour", "work_briefs_pass_at", "your_voice_last_tick", "dream_clips_seen", "dream_clips_used", "recordings_seen", "recordings_brought", "recordings_looked", "dream_clips_used_folders",
     "dream_clips_used_v2", "dream_video_loop_seen_v2",
     // Done once to its rows.
     "call_loops_named_v1", "clean_slate_version", "dismissed_page_titled_reply_loops", "dream_pickups_backfill_v1", "dream_video_rule_v2",

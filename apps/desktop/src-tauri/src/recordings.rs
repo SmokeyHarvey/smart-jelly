@@ -256,18 +256,6 @@ pub(crate) fn folder_name(s: &str) -> String {
     }
 }
 
-/// The judge's answer: the shoot's index and the folder's name, or None
-/// when nothing fits. Pure.
-pub(crate) fn picked(raw: &str, shoots: usize) -> Option<(usize, String)> {
-    let (a, b) = (raw.find('{')?, raw.rfind('}')?);
-    let v: Value = serde_json::from_str(&raw[a..=b]).ok()?;
-    let n = v.get("set").and_then(|n| n.as_u64().or_else(|| n.as_str().and_then(|s| s.trim().parse().ok())))? as usize;
-    if n == 0 || n > shoots {
-        return None;
-    }
-    Some((n - 1, folder_name(v.get("folder").and_then(|f| f.as_str()).unwrap_or(""))))
-}
-
 fn unique_folder(root: &Path, name: &str) -> PathBuf {
     let mut p = root.join(name);
     let mut n = 2;
@@ -295,41 +283,144 @@ pub(crate) fn copy_in(root: &Path, shoot: &Shoot, name: &str) -> Result<BroughtI
     Ok(BroughtIn { folder: dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| name.to_string()), files })
 }
 
-const PICK_SYSTEM: &str = "A person's open loop asks for a video. Below are sets of recordings found on their computer, none in their Clips folder yet. Say which set, if any, the loop is about. Answer JSON only: {\"set\": the set's number, or 0 when none fits, \"folder\": \"two to four plain words naming the video, for its folder, like Open Smart Jelly demo\", \"why\": \"one short line\"}. Names and times are the evidence: files recorded together around when the loop came up, or named like what it asks for, are its recordings. Pick 0 when nothing fits; never guess.";
+const PICK_SYSTEM: &str = "A person's open loop asks for a video. Below are the clips already in their Clips folder, by folder, and sets of recordings found elsewhere on their computer. Say which one set, if any, the loop is about: the clips of this video, not of another. Answer JSON only: {\"pick\": \"C2\" or \"R1\" as numbered below, or \"none\", \"folder\": \"two to four plain words naming the video, for its folder, like Open Smart Jelly demo\", \"why\": \"one short line\"}. Names, folder names and times are the evidence: files recorded together around when the loop came up, or named like what it asks for, are its recordings; a screen recording of a few seconds, or clips about something else, are not. Pick none when nothing fits; never guess.";
 
-/// A video loop with no uncut clips in Clips: the loop's recordings are
-/// found on this computer, the model says which, and they are copied into
-/// Clips under a folder of their own. None when nothing fits or nothing
-/// is there. Blocking: a copy of a few hundred megabytes takes seconds.
-pub(crate) fn for_loop(storage: &Storage, loop_text: &str, loop_at: i64) -> Option<BroughtIn> {
+/// A folder in Clips with clips not cut yet ("" is the loose clips at the
+/// top of Clips).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ClipsFolder {
+    pub folder: String,
+    pub names: Vec<String>,
+}
+
+/// Folders in Clips a loop was given: those clips are that video's.
+const USED_FOLDERS_KEY: &str = "dream_clips_used_folders";
+
+pub(crate) fn used_folders(storage: &Storage) -> Vec<String> {
+    serde_json::from_str(&storage.get_string_setting(USED_FOLDERS_KEY, "[]")).unwrap_or_default()
+}
+
+pub(crate) fn mark_folder_used(storage: &Storage, folder: &str) {
+    if folder.is_empty() {
+        return;
+    }
+    let mut all = used_folders(storage);
+    if !all.iter().any(|f| f == folder) {
+        all.push(folder.to_string());
+        let keep = &all[all.len().saturating_sub(200)..];
+        storage.set_string_setting(USED_FOLDERS_KEY, &serde_json::to_string(keep).unwrap_or_else(|_| "[]".into()));
+    }
+}
+
+/// The folders in Clips not given to a loop yet, and the loose clips at
+/// the top newer than the last cut, from the Clips listing (path from
+/// Clips, modified ms). Pure.
+pub(crate) fn uncut_folders(files: &[(String, i64)], used: i64, used_folders: &[String]) -> Vec<ClipsFolder> {
+    let mut out: Vec<ClipsFolder> = Vec::new();
+    for (rel, _) in files.iter().filter(|(rel, at)| if rel.contains('/') { !used_folders.iter().any(|f| rel.starts_with(&format!("{f}/"))) } else { *at > used }) {
+        let (folder, name) = rel.rsplit_once('/').map(|(f, n)| (f.to_string(), n.to_string())).unwrap_or_else(|| (String::new(), rel.clone()));
+        match out.iter_mut().find(|c| c.folder == folder) {
+            Some(c) => c.names.push(name),
+            None => out.push(ClipsFolder { folder, names: vec![name] }),
+        }
+    }
+    out
+}
+
+/// The folders as the judge reads them: "C1. ...". Pure.
+pub(crate) fn clips_lines(folders: &[ClipsFolder], facts: &dyn Fn(&ClipsFolder) -> String) -> String {
+    folders
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let names: Vec<&str> = c.names.iter().take(8).map(|n| n.as_str()).collect();
+            let what = if c.folder.is_empty() { "loose clips at the top of Clips".to_string() } else { format!("Clips folder \"{}\"", c.folder) };
+            format!("C{}. {what}: {} clip(s){}: {}{}", i + 1, c.names.len(), facts(c), names.join(", "), if c.names.len() > 8 { ", ..." } else { "" })
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The judge's pick: a Clips folder, a shoot outside, or nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Pick {
+    Clips(usize),
+    Shoot(usize, String),
+    None,
+}
+
+/// Reads the judge's answer against the numbered lists. Pure.
+pub(crate) fn pick_read(raw: &str, clips: usize, shoots: usize) -> Pick {
+    let Some((a, b)) = raw.find('{').zip(raw.rfind('}')) else { return Pick::None };
+    let Ok(v) = serde_json::from_str::<Value>(&raw[a..=b]) else { return Pick::None };
+    let pick = v.get("pick").and_then(|p| p.as_str()).unwrap_or("").trim().to_uppercase();
+    let n = |s: &str| s.trim().parse::<usize>().ok().filter(|n| *n > 0);
+    if let Some(i) = pick.strip_prefix('C').and_then(n).filter(|i| *i <= clips) {
+        return Pick::Clips(i - 1);
+    }
+    if let Some(i) = pick.strip_prefix('R').and_then(n).filter(|i| *i <= shoots) {
+        return Pick::Shoot(i - 1, folder_name(v.get("folder").and_then(|f| f.as_str()).unwrap_or("")));
+    }
+    Pick::None
+}
+
+/// The one set of clips a video loop is about: a folder already in Clips
+/// (its clips not cut yet), or a shoot found elsewhere on this computer,
+/// copied into Clips under a folder of its own. The model picks from the
+/// facts; code never does. None when nothing fits: the loop waits rather
+/// than being cut from clips about something else (owner, 2026-12-19:
+/// "jelly agent is trying to use any new clips irrelevant to the to-do").
+/// Blocking: a copy of a few hundred megabytes takes seconds.
+pub(crate) fn pick_for_loop(storage: &Storage, loop_text: &str, loop_at: i64, used: i64) -> Option<BroughtIn> {
     let _one = BRINGING.lock().unwrap_or_else(|e| e.into_inner());
+    let folders = uncut_folders(&crate::edits::clip_files(), used, &used_folders(storage));
     let shoots = shoots(unbrought(storage, recent()));
-    if shoots.is_empty() {
+    if folders.is_empty() && shoots.is_empty() {
         return None;
     }
-    let prompt = format!("THE LOOP (came up {}): {}\n\nNOW: {}\n\nRECORDINGS FOUND, NOT IN CLIPS:\n{}", when(loop_at), loop_text.trim(), when(crate::jobs::now_ms()), lines(&shoots));
+    let facts = |c: &ClipsFolder| crate::edits::set_facts(&c.folder, &c.names).map(|f| format!("{}, recorded {}", f.about.trim_start_matches(", "), f.recorded).replace(", recorded", if f.about.is_empty() { " recorded" } else { ", recorded" })).unwrap_or_default();
+    let mut lists = Vec::new();
+    if !folders.is_empty() {
+        lists.push(format!("IN CLIPS, NOT CUT YET:\n{}", clips_lines(&folders, &facts)));
+    }
+    if !shoots.is_empty() {
+        lists.push(format!("FOUND ELSEWHERE ON THIS COMPUTER, NOT IN CLIPS:\n{}", lines(&shoots).lines().map(|l| format!("R{l}")).collect::<Vec<_>>().join("\n")));
+    }
+    let prompt = format!("THE LOOP (came up {}): {}\n\nNOW: {}\n\n{}", when(loop_at), loop_text.trim(), when(crate::jobs::now_ms()), lists.join("\n\n"));
     let raw = match crate::openai::generate_json(PICK_SYSTEM, &prompt, "dream_judge") {
         Ok(raw) => raw,
         Err(e) => {
-            println!("[recordings] the recordings could not be judged: {}", e.0);
+            println!("[recordings] the clips could not be judged: {}", e.0);
             return None;
         }
     };
-    let Some((i, name)) = picked(&raw, shoots.len()) else {
-        println!("[recordings] none of {} shoot(s) is for \"{}\"", shoots.len(), loop_text.trim().chars().take(60).collect::<String>());
-        return None;
-    };
-    let shoot = &shoots[i];
-    match copy_in(&crate::edits::clips_dir(), shoot, &name) {
-        Ok(b) => {
-            mark_brought(storage, &shoot.files);
-            // The folder is this loop's, not news for the clips watcher.
-            crate::clips_watch::given(storage, &b.folder, None);
-            println!("[recordings] {} file(s) from {} copied into Clips/{} for \"{}\"", b.files, shoot.folder, b.folder, loop_text.trim().chars().take(60).collect::<String>());
-            Some(b)
+    let short: String = loop_text.trim().chars().take(60).collect();
+    match pick_read(&raw, folders.len(), shoots.len()) {
+        Pick::Clips(i) => {
+            let c = &folders[i];
+            mark_folder_used(storage, &c.folder);
+            println!("[recordings] Clips/{} is for \"{short}\"", if c.folder.is_empty() { "(loose clips)" } else { &c.folder });
+            Some(BroughtIn { folder: c.folder.clone(), files: c.names.len() })
         }
-        Err(e) => {
-            println!("[recordings] {e}");
+        Pick::Shoot(i, name) => {
+            let shoot = &shoots[i];
+            match copy_in(&crate::edits::clips_dir(), shoot, &name) {
+                Ok(b) => {
+                    mark_brought(storage, &shoot.files);
+                    mark_folder_used(storage, &b.folder);
+                    // The folder is this loop's, not news for the clips watcher.
+                    crate::clips_watch::given(storage, &b.folder, None);
+                    println!("[recordings] {} file(s) from {} copied into Clips/{} for \"{short}\"", b.files, shoot.folder, b.folder);
+                    Some(b)
+                }
+                Err(e) => {
+                    println!("[recordings] {e}");
+                    None
+                }
+            }
+        }
+        Pick::None => {
+            println!("[recordings] nothing in Clips or on this computer is for \"{short}\"");
             None
         }
     }
@@ -443,13 +534,39 @@ mod tests {
     }
 
     #[test]
-    fn the_judges_pick_is_read_and_its_folder_name_is_plain() {
-        assert_eq!(picked("{\"set\": 2, \"folder\": \"Open Smart Jelly: demo / v2!\", \"why\": \"x\"}", 3), Some((1, "Open Smart Jelly demo v2".into())));
-        assert_eq!(picked("Sure: {\"set\": \"1\", \"folder\": \"\"} ok", 1), Some((0, "Recordings".into())));
-        assert_eq!(picked("{\"set\": 0, \"folder\": \"Demo\"}", 3), None, "0 is none");
-        assert_eq!(picked("{\"set\": 4, \"folder\": \"Demo\"}", 3), None, "past the end");
-        assert_eq!(picked("no json", 3), None);
+    fn the_judges_pick_is_read_against_both_lists_and_its_folder_name_is_plain() {
+        assert_eq!(pick_read("{\"pick\": \"C2\", \"folder\": \"x\"}", 3, 1), Pick::Clips(1));
+        assert_eq!(pick_read("Sure: {\"pick\": \"r1\", \"folder\": \"Open Smart Jelly: demo / v2!\"} ok", 0, 2), Pick::Shoot(0, "Open Smart Jelly demo v2".into()));
+        assert_eq!(pick_read("{\"pick\": \"R1\", \"folder\": \"\"}", 0, 1), Pick::Shoot(0, "Recordings".into()));
+        assert_eq!(pick_read("{\"pick\": \"none\", \"folder\": \"Demo\"}", 3, 3), Pick::None);
+        assert_eq!(pick_read("{\"pick\": \"C4\"}", 3, 3), Pick::None, "past the end");
+        assert_eq!(pick_read("{\"pick\": \"R0\"}", 3, 3), Pick::None);
+        assert_eq!(pick_read("no json", 3, 3), Pick::None);
         assert_eq!(folder_name("  a  very  long  folder  name  with  many  words "), "a very long folder name");
+    }
+
+    #[test]
+    fn only_folders_with_clips_newer_than_the_last_cut_are_offered_to_the_judge() {
+        let files = vec![
+            ("Downloads 19 Dec 16.43/IMG_1209.mov".to_string(), 200),
+            ("Downloads 19 Dec 16.43/Demo.mp4".to_string(), 210),
+            ("Screenshots 19 Dec 18.44/Screen Recording.mov".to_string(), 300),
+            ("loose.mov".to_string(), 250),
+            ("Old shoot/a.mov".to_string(), 50),
+        ];
+        let f = uncut_folders(&files, 100, &[]);
+        assert_eq!(f.iter().map(|c| (c.folder.as_str(), c.names.len())).collect::<Vec<_>>(), vec![("Downloads 19 Dec 16.43", 2), ("Screenshots 19 Dec 18.44", 1), ("", 1), ("Old shoot", 1)]);
+        // A folder a loop was given is that video's; the loose clips go by time.
+        let f = uncut_folders(&files, 100, &["Downloads 19 Dec 16.43".to_string(), "Old shoot".to_string()]);
+        assert_eq!(f.iter().map(|c| c.folder.as_str()).collect::<Vec<_>>(), vec!["Screenshots 19 Dec 18.44", ""]);
+        let s = Storage::in_memory_for_tests();
+        mark_folder_used(&s, "Downloads 19 Dec 16.43");
+        mark_folder_used(&s, "Downloads 19 Dec 16.43");
+        mark_folder_used(&s, "");
+        assert_eq!(used_folders(&s), vec!["Downloads 19 Dec 16.43".to_string()]);
+        let f = uncut_folders(&files, 100, &[]);
+        let text = clips_lines(&f, &|_| String::new());
+        assert!(text.starts_with("C1. Clips folder \"Downloads 19 Dec 16.43\": 2 clip(s): IMG_1209.mov, Demo.mp4\nC2. Clips folder \"Screenshots 19 Dec 18.44\": 1 clip(s): Screen Recording.mov\nC3. loose clips at the top of Clips: 1 clip(s): loose.mov"), "{text}");
     }
 
     #[test]

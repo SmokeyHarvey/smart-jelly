@@ -1006,6 +1006,9 @@ pub(crate) fn at_limit(fits: Option<crate::agents::Agent>, chief: Option<&crate:
     }
 }
 
+/// A video loop with no clips of its own anywhere yet: it waits.
+const NO_CLIPS_FOR_IT: &str = "No clips for this video are here yet: nothing in Clips or on this computer is about it. It waits for them.";
+
 /// Why an agent Jelly picked by its brief has the task: the Dream page's Why line.
 pub(crate) const FITS_WHY: &str = "Its brief is for this kind of work and it is free now.";
 
@@ -1103,12 +1106,18 @@ fn hand_to_agent(app: &AppHandle, task: &crate::storage::Task, v: &Verdict, agen
         // No uncut clips in Clips: the loop's recordings are found on this
         // computer and copied in first (owner, 2026-12-19: Jelly finds the
         // relevant recordings itself; nobody tells it where they are).
+        // The one set of clips this loop is about, picked by the model
+        // from Clips and from recordings elsewhere; nothing fits, the loop
+        // waits (owner, 2026-12-19: an agent cut a loop from new clips
+        // that were about something else).
         let used: i64 = storage.get_string_setting(CLIPS_USED_KEY, "0").parse().unwrap_or(0);
-        let uncut = clips_in_folder().iter().any(|c| c.1 > used);
-        let brought = if uncut { None } else { crate::recordings::for_loop(&storage, &format!("{} {}", task.description, v.instruction.as_deref().unwrap_or("")), task.created_at) };
-        let from = match brought {
-            Some(b) => format!(" I found its recordings on this computer and copied them into my Clips folder, in the folder \"{}\" ({} file(s)). Edit it in Edits from that folder.", b.folder, b.files),
-            None => " Edit it in Edits from the clips in my Clips folder.".to_string(),
+        let Some(b) = crate::recordings::pick_for_loop(&storage, &format!("{} {}", task.description, v.instruction.as_deref().unwrap_or("")), task.created_at, used) else {
+            return Err(NO_CLIPS_FOR_IT.into());
+        };
+        let from = if b.folder.is_empty() {
+            " Edit it in Edits from the loose clips at the top of my Clips folder, and only those: the folders in Clips are for other videos, leave them alone.".to_string()
+        } else {
+            format!(" Edit it in Edits from the folder \"{}\" in my Clips folder ({} file(s)), and only from it: the other clips in Clips are for other videos, leave them alone.", b.folder, b.files)
         };
         format!("{from} Read the clips first: if they are not about this, cut nothing and tell me in one line that you found no clips for it. Make one cut per platform named, each in that platform's shape and length (reframe with autoReframe or setAspectRatio and setCrop where the clip's shape differs), show me the frames of every cut with a reply and a picture, then ask once with the choices: Yes, export all; one Change per platform. Export nothing before my yes.")
     } else {
