@@ -189,7 +189,10 @@ pub fn speak(text: &str) {
 /// reaches for when the cloud voice fails BEFORE anything has played.
 pub fn speak_system(text: &str) {
     let text = text.trim();
-    if text.is_empty() {
+    // With no account nothing of the computer's own speaks: Jelly's voice
+    // is the voice key's, or there is none (owner, 2026-12-12: "no need to
+    // use apple in built or any in built voice for windows").
+    if text.is_empty() || crate::own_ai::server_off() {
         return;
     }
     // Windows: the system's own voice, cutting off what it was saying.
@@ -206,6 +209,293 @@ pub fn speak_system(text: &str) {
         // the synthesiser defaults to.
         if let Some(voice) = preferred_voice() {
             utterance.setVoice(Some(&voice));
+        }
+        guard.0.speakUtterance(&utterance);
+    }
+}
+
+// ---- an answer said as it is written --------------------------------------
+//
+// Taking turns in the Mac's own voice, an answer used to be said only once
+// all of it was written, so every reply opened with seconds of silence.
+// Now each sentence is said the moment it is complete, queued behind the
+// one before it, and the rest when the answer is done (owner, 2026-12-11:
+// "the open app should be exactly same as main app just no server over
+// there").
+
+/// The shortest piece said on its own, so "Dr." or "1." is not a sentence.
+const AS_WRITTEN_MIN_CHARS: usize = 20;
+
+/// An answer being said a sentence at a time while it is written.
+#[derive(Debug)]
+pub(crate) struct AsWritten {
+    session: String,
+    /// What has been handed out to be said, exactly as written.
+    base: String,
+    /// The sentences said, in order.
+    said: Vec<String>,
+    /// Sentences never said early: an answer that is one of these may be
+    /// asked again (the refusal is retried after a lookup).
+    hold: Vec<String>,
+}
+
+/// A sentence's words, for telling the same sentence apart from punctuation
+/// tidied after it was written.
+fn words_of(s: &str) -> String {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Where the first sentence in `text` ends, after its stop: a stop followed
+/// by a space or a line, or a line break. `None` until one is complete.
+fn sentence_end(text: &str) -> Option<usize> {
+    let (mut letters, mut length, mut word_at) = (0usize, 0usize, 0usize);
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        letters += usize::from(c.is_alphabetic());
+        // Counted from the first character that is not a space.
+        length += usize::from(length > 0 || !c.is_whitespace());
+        if c.is_whitespace() {
+            word_at = i + c.len_utf8();
+        }
+        let next = chars.peek().map(|(_, n)| *n);
+        // A short capitalised word or one with stops in it ("Dr.", "e.g.")
+        // is shortened, not ended: said in one piece with what follows.
+        let shortened = c == '.' && {
+            let word = &text[word_at.min(i)..i];
+            word.chars().filter(|c| c.is_alphabetic()).count() <= 3 && (word.contains('.') || word.chars().next().is_some_and(char::is_uppercase))
+        };
+        let boundary = match c {
+            '\n' => letters >= 2,
+            '.' | '!' | '?' | '\u{2026}' => next.is_some_and(char::is_whitespace) && length >= AS_WRITTEN_MIN_CHARS && !shortened,
+            _ => false,
+        };
+        if boundary {
+            return Some(i + c.len_utf8());
+        }
+    }
+    None
+}
+
+impl AsWritten {
+    pub(crate) fn new(session: &str, hold: &[&str]) -> Self {
+        AsWritten { session: session.to_string(), base: String::new(), said: Vec::new(), hold: hold.iter().map(|h| words_of(h)).collect() }
+    }
+
+    /// The sentences of `so_far` (all of the answer so far) that are now
+    /// complete and not yet said.
+    pub(crate) fn take_ready(&mut self, so_far: &str) -> Vec<String> {
+        if !so_far.starts_with(self.base.as_str()) {
+            // Written again from the start (a second round): its own sentences.
+            self.base.clear();
+            self.said.clear();
+        }
+        let mut out = Vec::new();
+        while let Some(end) = sentence_end(&so_far[self.base.len()..]) {
+            let piece = &so_far[self.base.len()..self.base.len() + end];
+            let sentence = piece.trim();
+            if self.hold.iter().any(|h| *h == words_of(sentence)) {
+                break;
+            }
+            self.base.push_str(piece);
+            if !sentence.is_empty() {
+                self.said.push(sentence.to_string());
+                out.push(sentence.to_string());
+            }
+        }
+        out
+    }
+
+    /// What is left to say of the finished answer `text`. `None` when
+    /// nothing was said yet, or when `text` is not what was being said.
+    pub(crate) fn rest(&self, text: &str) -> Option<String> {
+        if self.said.is_empty() {
+            return None;
+        }
+        if let Some(rest) = text.strip_prefix(self.base.as_str()) {
+            return Some(rest.trim().to_string());
+        }
+        // Tidied after it was written (a dash made plain): matched sentence
+        // by sentence on the words.
+        let mut all = AsWritten::new("", &[]);
+        let mut sentences = all.take_ready(&format!("{text} \n"));
+        sentences.extend(Some(text[all.base.len().min(text.len())..].trim().to_string()).filter(|s| !s.is_empty()));
+        if sentences.len() < self.said.len() || self.said.iter().zip(&sentences).any(|(a, b)| words_of(a) != words_of(b)) {
+            return None;
+        }
+        Some(sentences[self.said.len()..].join(" "))
+    }
+}
+
+fn as_written() -> &'static Mutex<Option<(AsWritten, std::time::Instant)>> {
+    static CELL: std::sync::OnceLock<Mutex<Option<(AsWritten, std::time::Instant)>>> = std::sync::OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(None))
+}
+
+/// Whether answers are said as they are written here: on a Mac, in its own
+/// voice. Jelly's own voice (a voice key) is said in pieces of its own
+/// (`agent::speak_text`).
+pub fn says_as_written() -> bool {
+    cfg!(target_os = "macos") && !crate::agent::voice_reachable() && !crate::own_ai::server_off()
+}
+
+/// An answer for the conversation `session` is about to be written.
+/// `hold`: sentences never said before the answer is final.
+pub fn answer_begins(session: &str, hold: &[&str]) {
+    let next = says_as_written().then(|| (AsWritten::new(session, hold), std::time::Instant::now()));
+    *as_written().lock().unwrap_or_else(|e| e.into_inner()) = next;
+}
+
+/// The answer for `session` so far: each sentence now complete is said,
+/// after the ones before it.
+pub fn answer_so_far(session: &str, so_far: &str) {
+    let mut guard = as_written().lock().unwrap_or_else(|e| e.into_inner());
+    let Some((w, _)) = guard.as_mut().filter(|(w, _)| w.session == session) else { return };
+    let first = w.said.is_empty();
+    let ready = w.take_ready(so_far);
+    if ready.is_empty() {
+        return;
+    }
+    if first {
+        // What the microphone may hear of Jelly starts with this answer.
+        current_text().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+    // Said under the lock, so a `stop` (barge-in, the panel closing) waits
+    // for it and then silences it, never the other way round.
+    for sentence in &ready {
+        say_next(&speakable(sentence));
+    }
+    drop(guard);
+    if first {
+        // The overlay's pill says "Speaking" while the rest is written.
+        if let Some(app) = crate::agents::app() {
+            use tauri::Emitter;
+            let _ = app.emit("jelly-started-speaking", ());
+        }
+    }
+}
+
+/// What is left to say of the finished answer `text`, when some of it was
+/// said as it was written; `None` to say it whole, as usual.
+pub fn rest_of_answer(text: &str) -> Option<String> {
+    let (w, at) = as_written().lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    if at.elapsed() > std::time::Duration::from_secs(600) {
+        return None;
+    }
+    w.rest(text)
+}
+
+/// Says `text` after what is being said now, never cutting it off.
+pub fn speak_after(text: &str) {
+    let text = text.trim();
+    if !text.is_empty() {
+        say_next(text);
+    }
+}
+
+/// One more piece in the Mac's voice, queued behind what it is saying.
+fn say_next(text: &str) {
+    // No computer's voice with no account (owner, 2026-12-12).
+    if text.trim().is_empty() || crate::own_ai::server_off() {
+        return;
+    }
+    if conversation_active() {
+        set_conversation_active(true);
+    }
+    {
+        // What the microphone may hear of Jelly is all of it so far.
+        let mut own = current_text().lock().unwrap_or_else(|e| e.into_inner());
+        if !own.is_empty() {
+            own.push(' ');
+        }
+        own.push_str(text);
+    }
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let guard = synth().lock().unwrap_or_else(|e| e.into_inner());
+        let utterance = AVSpeechUtterance::speechUtteranceWithString(&NSString::from_str(text));
+        if let Some(voice) = preferred_voice() {
+            utterance.setVoice(Some(&voice));
+        }
+        guard.0.speakUtterance(&utterance);
+    }
+    #[cfg(windows)]
+    speak_system(text);
+}
+
+// ---- the voices that can be used --------------------------------------------
+
+/// The Mac's voices Jelly can speak with when its own voice is out of
+/// reach, `[id, "Name — Quality"]`, best first, in the language the Mac is
+/// set to or English. The picker shows these then, never voices that
+/// cannot be heard.
+#[cfg(target_os = "macos")]
+pub fn system_voice_choices() -> Vec<[String; 2]> {
+    use objc2_avf_audio::AVSpeechSynthesisVoiceQuality;
+    unsafe {
+        let current = AVSpeechSynthesisVoice::currentLanguageCode().to_string().to_lowercase();
+        let family = current.split('-').next().unwrap_or("en").to_string();
+        let mut out: Vec<(String, String, isize)> = Vec::new();
+        for voice in AVSpeechSynthesisVoice::speechVoices().iter() {
+            let lang = voice.language().to_string().to_lowercase();
+            if !(lang.starts_with(&family) || lang.starts_with("en")) {
+                continue;
+            }
+            let name = voice.name().to_string();
+            let q = voice.quality().0;
+            if q < AVSpeechSynthesisVoiceQuality::Enhanced.0 && !is_natural_voice(&name) {
+                continue;
+            }
+            let label = if q >= AVSpeechSynthesisVoiceQuality::Premium.0 {
+                "Premium"
+            } else if q >= AVSpeechSynthesisVoiceQuality::Enhanced.0 {
+                "Enhanced"
+            } else {
+                "Standard"
+            };
+            out.push((voice.identifier().to_string(), format!("{name} \u{2014} {label}"), q));
+        }
+        out.sort_by(|a, b| b.2.cmp(&a.2).then(a.1.cmp(&b.1)));
+        out.into_iter().map(|(id, label, _)| [id, label]).collect()
+    }
+}
+
+#[cfg(windows)]
+pub fn system_voice_choices() -> Vec<[String; 2]> {
+    let mut seen = std::collections::HashSet::new();
+    list_voices()
+        .into_iter()
+        .filter(|(name, _, _)| seen.insert(name.clone()))
+        .map(|(name, _, quality)| [name.clone(), format!("{name} \u{2014} {quality}")])
+        .collect()
+}
+
+/// The id of the Mac voice Jelly speaks with now: the one chosen, or the
+/// best one installed.
+#[cfg(target_os = "macos")]
+pub fn system_voice_now() -> Option<String> {
+    preferred_voice().map(|v| unsafe { v.identifier() }.to_string())
+}
+
+#[cfg(windows)]
+pub fn system_voice_now() -> Option<String> {
+    crate::persona::local_voice()
+}
+
+/// Says `text` in one given system voice, to hear it before picking it.
+pub fn preview_system(text: &str, voice: &str) {
+    stop();
+    #[cfg(windows)]
+    sapi::speak_as(text, Some(voice.to_string()));
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let guard = synth().lock().unwrap_or_else(|e| e.into_inner());
+        let utterance = AVSpeechUtterance::speechUtteranceWithString(&NSString::from_str(text));
+        if let Some(v) = AVSpeechSynthesisVoice::voiceWithIdentifier(&NSString::from_str(voice)) {
+            utterance.setVoice(Some(&v));
         }
         guard.0.speakUtterance(&utterance);
     }
@@ -257,6 +547,8 @@ pub fn chime() {
 /// is exactly the lag that makes an assistant feel like it is not
 /// listening.
 pub fn stop() {
+    // An answer still being written says nothing more.
+    *as_written().lock().unwrap_or_else(|e| e.into_inner()) = None;
     current_text().lock().unwrap().clear();
     crate::agent::stop_speaking();
     #[cfg(windows)]
@@ -397,7 +689,9 @@ fn preferred_voice() -> Option<Retained<AVSpeechSynthesisVoice>> {
         if let Some(chosen) = crate::persona::local_voice() {
             let want = chosen.trim().to_lowercase();
             for voice in AVSpeechSynthesisVoice::speechVoices().iter() {
-                if voice.name().to_string().to_lowercase() == want {
+                // By id from the voice picker (two voices can share a
+                // name, "Ava" and "Ava" Premium), by name from before.
+                if voice.identifier().to_string().to_lowercase() == want || voice.name().to_string().to_lowercase() == want {
                     println!("[voice_out] using chosen on-device voice {chosen:?}");
                     return Some(voice);
                 }
@@ -501,9 +795,14 @@ mod sapi {
     }
 
     pub fn speak(text: &str) {
+        speak_as(text, crate::persona::local_voice());
+    }
+
+    /// In a given voice, by name: the picker's play button.
+    pub fn speak_as(text: &str, voice: Option<String>) {
         let Some(tx) = sender(true) else { return };
         SPEAKING.store(true, Ordering::SeqCst);
-        if tx.send(Cmd::Speak(text.to_string(), crate::persona::local_voice())).is_err() {
+        if tx.send(Cmd::Speak(text.to_string(), voice)).is_err() {
             SPEAKING.store(false, Ordering::SeqCst);
         }
     }
@@ -796,6 +1095,63 @@ mod tests {
         // The explicit override, however short.
         assert!(matches!(classify_overheard("stop"), Overheard::User));
         current_text().lock().unwrap().clear();
+    }
+
+    /// An answer is said a sentence at a time as it is written, and only
+    /// the rest once it is done: never a sentence twice, never one cut in
+    /// half, never "Dr." or "3." on its own.
+    #[test]
+    fn an_answer_is_said_sentence_by_sentence_as_it_is_written() {
+        let mut w = AsWritten::new("s1", &[]);
+        assert!(w.take_ready("You have three open").is_empty(), "half a sentence waits");
+        assert!(w.take_ready("You have three open tasks today.").is_empty(), "the last stop may still be a decimal or more");
+        assert_eq!(w.take_ready("You have three open tasks today. The first"), vec!["You have three open tasks today."]);
+        assert!(w.take_ready("You have three open tasks today. The first").is_empty(), "never twice");
+        assert_eq!(
+            w.take_ready("You have three open tasks today. The first is the call with Dr. Rao at 3.5 hours past noon. Then"),
+            vec!["The first is the call with Dr. Rao at 3.5 hours past noon."]
+        );
+        let done = "You have three open tasks today. The first is the call with Dr. Rao at 3.5 hours past noon. Then lunch.";
+        assert_eq!(w.rest(done).as_deref(), Some("Then lunch."));
+        // Lines are sentences: a list is said item by item.
+        let mut list = AsWritten::new("s1", &[]);
+        assert_eq!(list.take_ready("Open:\n- reply to Mayur\n- send"), vec!["Open:", "- reply to Mayur"]);
+    }
+
+    #[test]
+    fn the_rest_of_an_answer_is_found_after_it_was_tidied() {
+        let mut w = AsWritten::new("s1", &[]);
+        w.take_ready("Your week is busy \u{2014} three meetings on Monday. Tuesday is free");
+        // The dash made plain after it was written: the same words.
+        assert_eq!(w.rest("Your week is busy, three meetings on Monday. Tuesday is free.").as_deref(), Some("Tuesday is free."));
+        // Something else entirely is said whole.
+        assert_eq!(w.rest("I could not look at your calendar just now."), None);
+        // Nothing said yet: said whole, as before.
+        assert_eq!(AsWritten::new("s1", &[]).rest("Anything at all."), None);
+    }
+
+    #[test]
+    fn a_held_sentence_and_a_restart_are_never_said_early() {
+        let refusal = "I don't have enough information from what I've observed to answer that.";
+        let mut w = AsWritten::new("s1", &[refusal]);
+        assert!(w.take_ready(&format!("{refusal} ")).is_empty(), "the refusal may be asked again");
+        // Asked again: written from the start, and said.
+        assert_eq!(w.take_ready("Mayur wrote on Monday about the deck. He"), vec!["Mayur wrote on Monday about the deck."]);
+        assert_eq!(w.rest("Mayur wrote on Monday about the deck. He wants it by Friday.").as_deref(), Some("He wants it by Friday."));
+        // A held refusal that is the final answer is said in full at the end.
+        let mut held = AsWritten::new("s1", &[refusal]);
+        held.take_ready(&format!("{refusal} "));
+        assert_eq!(held.rest(refusal), None, "nothing said yet: the whole answer");
+    }
+
+    /// The picker's labels split into a name and a quality on " — ".
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mac_voices_offered_can_be_found_again_by_their_id() {
+        for [id, label] in system_voice_choices() {
+            assert!(label.contains(" \u{2014} "), "{label}");
+            assert!(unsafe { AVSpeechSynthesisVoice::voiceWithIdentifier(&NSString::from_str(&id)) }.is_some(), "{id}");
+        }
     }
 
     /// A locale with no installed voice degrades to the system default

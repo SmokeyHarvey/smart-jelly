@@ -1194,7 +1194,7 @@ button.pp-belief-why:hover { color: var(--cg-text-2); }
 
 /* "Thinking", with Jelly squeezing in and out beside it. */
 .cg-thinking { display: inline-flex; align-items: center; gap: 8px; }
-.cg-thinking-jelly { width: 30px; height: 30px; margin: -6px 0 -6px -4px; flex: none; }
+.cg-thinking-jelly { width: 26px; height: 26px; margin: -3px 0; flex: none; display: grid; place-items: center; }
 
 /* Jelly's work in a side panel. The line in the chat: */
 .wp-chip { align-self: stretch; display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 0; border-radius: 16px; background: var(--cg-card); box-shadow: var(--cg-shadow-card); color: var(--cg-text); text-align: left; cursor: pointer; font: inherit; }
@@ -1231,7 +1231,7 @@ body.has-work-panel .content { padding-right: var(--wp-w); }
 .wp-note.is-done { color: var(--cg-text); font-weight: 600; }
 .wp-note.is-bad { color: var(--cg-overdue); }
 .wp-working { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; color: var(--cg-text-2); }
-.wp-jelly { width: 34px; height: 34px; flex: none; }
+.wp-jelly { width: 26px; height: 26px; flex: none; display: grid; place-items: center; }
 .wp-btn { height: 38px; padding: 0 15px; border: 1px solid var(--cg-line-strong); border-radius: 19px; background: var(--cg-card); color: var(--cg-text); font: inherit; font-size: 13.5px; cursor: pointer; }
 .wp-btn:hover { background: var(--cg-hover); }
 .wp-btn.is-primary { border-color: transparent; background: var(--cg-ember); color: #fff; font-weight: 600; box-shadow: var(--cg-ember-shadow); }

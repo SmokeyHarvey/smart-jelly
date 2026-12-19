@@ -1143,7 +1143,7 @@ export type ExportPolicyName = "minimal" | "standard" | "full";
 export type PendingAction = {
   id: string;
   session_id: string | null;
-  kind: "slides" | "deck_update" | "doc" | "sheet" | "event" | "event_move" | "event_cancel" | "email" | "message";
+  kind: "slides" | "deck_update" | "doc" | "sheet" | "event" | "event_move" | "event_cancel" | "email" | "message" | "connector" | "agent_message" | "send_message" | "make_agent" | "stop_agent";
   title: string;
   preview: string;
   created_at: number;
@@ -1156,6 +1156,29 @@ export type PendingAction = {
   /// Jelly got it ready without being asked (`initiative.rs`): "Not needed"
   /// stands for Cancel.
   unasked?: boolean;
+  /// The yes card's words (`actions.rs::card_for`).
+  card?: YesCardWords;
+  /// What was shown, sealed: the press sends it back (`approve_action`).
+  seal?: string;
+  /// Proposed in Talk: its card shows in the Talk panel.
+  talk?: boolean;
+};
+
+/// The yes card under an answer (board "Ask Jelly yes card", option A).
+export type YesCardWords = {
+  app: string;
+  /// A picture under public/brand/apps ("linear"); "jelly" is the app's own logo.
+  icon: string | null;
+  line: string;
+  fields: { label: string; value: string }[];
+  reach: string;
+  sends: boolean;
+  verb: string;
+  doing: string;
+  done: string;
+  not_done: string;
+  failed: string;
+  open: string | null;
 };
 
 /// One next step Jelly offers after an answer or the brief (`offers.rs`).
@@ -1333,7 +1356,9 @@ export interface AgentTurn {
 /// What an agent's turn can show besides its words.
 export type AgentCard =
   | { kind: "computer"; title: string; sub: string; status: "working" | "waiting" | "done" | "failed" }
-  | { kind: "question"; title: string; sub?: string }
+  /// `answered` with `answered_by: "page"`: the page showed what the agent
+  /// waited for, so the card folds without the person's answer.
+  | { kind: "question"; title: string; sub?: string; answered?: string; answered_by?: "page" }
   /// A service's connector offered in the chat.
   | { kind: "connector"; name: string; url: string; host: string }
   | { kind: "secure_form"; form_id: string; title: string; label: string; field: "phone" | "code" | "password" | "email" | "text"; site: string; state: "open" | "submitted" }
@@ -1671,6 +1696,9 @@ export type GoogleStatus = {
   last_sync: number | null;
   syncing: boolean;
   trouble: string | null;
+  /// No client is built in: the person adds their own Google desktop client.
+  own_client: boolean;
+  own_client_id: string;
 };
 
 /// An AI app that can be connected to the memory (`mcp_clients.rs`).
@@ -1892,6 +1920,14 @@ export type OwnKeys = {
   prefer_relay: boolean;
   voice_available: boolean;
   voice_off_reason: string | null;
+  /// The key pictures are made with, with no account.
+  image: (OwnKeyStatus & { service: string }) | null;
+  /// "Use my key for background work", and whether a key can do it.
+  background_on_key: boolean;
+  background_key_ready: boolean;
+  /// The voice AI key. Never named by its service (owner, 2026-12-12);
+  /// `takes_turns` when Talk on it is speak, pause, answer.
+  voice: (OwnKeyStatus & { takes_turns: boolean }) | null;
 };
 
 /// A known app found on this Mac, for the onboarding apps step.

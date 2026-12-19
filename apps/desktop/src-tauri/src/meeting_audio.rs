@@ -1056,9 +1056,9 @@ pub fn follow_meetings(
         return;
     }
     let audio = app.state::<MeetingAudio>();
-    // Notes need Deepgram. On the reader's own keys without a Deepgram key
-    // they are off, so nothing is offered.
-    if !audio.is_running() && !crate::backend::voice_available() {
+    // Notes need a way to hear: Deepgram, or with no account this Mac's
+    // own recogniser. Without one nothing is offered.
+    if !audio.is_running() && !crate::backend::meeting_notes_available() {
         return;
     }
     // By name first; failing that, by the microphone -- a call on a site

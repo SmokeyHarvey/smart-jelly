@@ -71,9 +71,7 @@ pub fn candidates(storage: &Storage) -> Candidates {
     c
 }
 
-const SYSTEM: &str = crate::named_prompt!("picker.system", r#"You choose what an assistant should know before doing one piece of work for a person. You get WORK and three numbered lists it has learned about them: W (how they work), S (skills) and B (their ongoing work). Pick only what bears on this work, and nothing from a list that has none.
-
-Respond with one JSON object and nothing else: {"W": [numbers], "S": [numbers], "B": [numbers]}, most relevant first, at most 12 W, 3 S and 3 B."#);
+const SYSTEM: &str = crate::named_prompt!("picker.system", "You choose what an assistant should know before doing one piece of work for a person. You get the WORK (what is being done right now) and three numbered lists from what the assistant has learned about this person: W (how they work: their preferences, steps, routines, style, and the mistakes not to repeat), S (skills: how a kind of job is done, learned by their agents or from their writing), B (their ongoing pieces of work).\n\nPick only what bears on THIS work: a way of working it must follow, a mistake it must not repeat, a skill for this kind of job, the ongoing work it belongs to or touches. Leave out everything about other topics, however true. A hunch may be picked when it clearly applies. When nothing in a list bears on it, pick none from it.\n\nRespond with one JSON object and nothing else: {\"W\": [numbers], \"S\": [numbers], \"B\": [numbers]}, most relevant first, at most 12 W, 3 S and 3 B.");
 
 fn clip(s: &str, n: usize) -> String {
     let s = s.trim();

@@ -32,7 +32,13 @@ export function ThinksStep({ preview, onOwnAi, onDone }: { preview: boolean; onO
           <ul className="ob-plan-list">
             <li><Tick />Answers and to-dos use no credits</li>
             <li><Tick />You choose the model</li>
-            <li><Tick />Your phone and cloud agents use your plan</li>
+          </ul>
+          {/* Its limits, said before it is picked (owner, 2026-12-11: "also
+              show limitations"). */}
+          <ul className="ob-plan-list is-missing">
+            <li><Cross />Talk, the voice assistant</li>
+            <li><Cross />Meeting notes and help in calls</li>
+            <li><Cross />Agents that keep working while your {OS.computer} is off</li>
           </ul>
           {/* A preview walks the screens without saving anything. */}
           <button type="button" className="ob-primary is-tier is-outline" onClick={() => (preview ? onDone() : onOwnAi())}>Connect your AI</button>
@@ -56,6 +62,10 @@ export function ThinksStep({ preview, onOwnAi, onDone }: { preview: boolean; onO
       </div>
     </div>
   );
+}
+
+function Cross() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>;
 }
 
 function Tick() {

@@ -35,7 +35,7 @@ pub struct NoteTodo {
     pub why: String,
 }
 
-const SYSTEM: &str = crate::named_prompt!("quick_note.system", r#"List the to-dos in a short note a person wrote to themselves: things the writer means to do, one per thing. For each give "title" (a short instruction starting with a verb, at most 8 words, in the note's language), "deadline" (the note's exact words for when, or null; never work out a date) and "why" (one short sentence). Return JSON: {"todos": [{"title": "...", "deadline": null, "why": "..."}]}, or {"todos": []} when there is none."#);
+const SYSTEM: &str = crate::named_prompt!("quick_note.system", "You read a short note a person wrote to themselves and list the to-dos in it: things they mean to do. A plan, a reminder or a promise to someone is a to-do. A fact, an idea to think about, or something another person will do is not, unless the note says the writer must act on it. For each to-do give:\n- \"title\": a short instruction starting with a verb, at most 8 words, in the note's own language and words (keep Hinglish as Hinglish).\n- \"deadline\": the exact words in the note that say when, copied as written, or null when the note does not say. Never work out or invent a date.\n- \"why\": one short sentence saying which words in the note make it a to-do.\nReturn JSON: {\"todos\": [{\"title\": \"...\", \"deadline\": null, \"why\": \"...\"}]}. Return {\"todos\": []} when the note holds no to-do. One to-do per thing to do; do not split one task into steps.");
 
 /// The model's answer, held to the note.
 pub fn parse_todos(raw: &str, note: &str) -> Vec<NoteTodo> {

@@ -252,13 +252,7 @@ pub fn evidence(storage: &Storage, now: i64) -> String {
 
 // ---- the choice -----------------------------------------------------------------
 
-pub const PICK_SYSTEM: &str = crate::named_prompt!("watches.pick_system", r#"You choose which numbers about a person's own work their assistant checks each morning, from evidence gathered on their Mac: SITES THEY OPENED IN THE LAST 14 DAYS, WHAT THEY POSTED THEMSELVES, WHERE THEIR WORKING TIME GOES and CHECKED NOW.
-
-Pick at most 5 numbers that are theirs, change daily and that they follow: how their published content, their product or business, or their income is doing. Never news, other people's content, mail or chat, banking, crypto, anything with passwords or keys, or a site they barely opened. Pick none when nothing fits.
-
-url is the full address of a page from the evidence where the numbers can be read signed in as them. key is a short snake_case id, kept if the number is already in CHECKED NOW. label says what is checked in 3 to 7 words, named after their project. source is instagram, x, stripe, product or site. read says what to read on the page. why is one short sentence to them from the evidence.
-
-Respond with JSON only: {"watches":[{"key":"...","label":"...","source":"...","url":"...","read":"...","why":"..."}]}"#);
+pub const PICK_SYSTEM: &str = crate::named_prompt!("watches.pick_system", "You decide which of a person's OWN work numbers their assistant, Smart Jelly, checks for them every morning before their brief, from what Smart Jelly already knows about their work: SITES THEY OPENED IN THE LAST 14 DAYS, WHAT THEY POSTED THEMSELVES, WHERE THEIR WORKING TIME GOES and CHECKED NOW. They never set this up themselves: you decide.\n\nPick only numbers about their own work that they would want each morning and that change day to day:\n- how the content they publish is doing, on a platform they post to themselves (views, likes, saves, replies of their latest posts or reels);\n- how their own product or business is doing (sign-ups, active users, installs, orders), from a dashboard or admin of theirs that they open;\n- money coming in (a payments or sales dashboard of theirs that they check).\nNever: news, other people's content, feeds they only read, email or chat, banking, crypto or anything about keys and passwords, or a site they opened only once or twice.\n\nEach pick needs a page an assistant can open signed in as them and read the numbers off, the way they would. Use the full address of the page itself, as \"Pages opened most\" gives it, never a site's bare address when they opened a page inside it (an admin or dashboard path). Pick at most 5, the ones the evidence supports best; pick none when nothing fits.\n\nName each number by the project it belongs to, as WHERE THEIR WORKING TIME GOES names it. A site, admin or dashboard seen under one of a project's other names (an old name, a repository, a server) is that project's: its label and why use the project's name (\"Paper Kite users and sign-ups\", never the old or internal name). When a number is already in CHECKED NOW, keep its key and give it the right label.\n\n\"why\" is ONE short sentence to them, from the evidence, with its numbers: \"You posted 5 reels in the last 14 days, seen in Instagram.\" \"label\" is what is checked, 3 to 7 words: \"Your Instagram reels: views and saves\". \"read\" tells the assistant exactly what to read on that page. \"source\" is one of instagram, x, stripe, product, site. \"key\" is a short stable id in snake_case (\"instagram_reels\").\n\nRespond with JSON only: {\"watches\":[{\"key\":\"...\",\"label\":\"...\",\"source\":\"...\",\"url\":\"<the page's full address>\",\"read\":\"...\",\"why\":\"...\"}]}");
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Picked {
@@ -386,7 +380,8 @@ pub fn tick(app: &tauri::AppHandle, storage: &Storage, now: i64) {
     if storage.get_string_setting(KEY_PICKED_DAY, "") == today {
         // Once an hour: a routine that could not be made yet is tried again.
         let hour = chrono::Local::now().format("%Y-%m-%d %H").to_string();
-        let missing = list(storage).iter().any(|w| w.enabled && w.routine_id.is_none() && w.no_routine.is_none());
+        // With no account a plan's words never stop a check: it is made here.
+        let missing = list(storage).iter().any(|w| w.enabled && w.routine_id.is_none() && (w.no_routine.is_none() || crate::own_ai::server_off()));
         if missing && storage.get_string_setting("watches_sync_hour", "") != hour {
             storage.set_string_setting("watches_sync_hour", &hour);
             let app = app.clone();
@@ -487,6 +482,10 @@ async fn ensure_agent(app: &tauri::AppHandle, storage: &Storage) -> Result<Strin
 /// reason on the watch instead.
 pub async fn sync_routines(app: &tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
+    // No account: the checks run on this computer (`sync_local`).
+    if crate::own_ai::server_off() {
+        return sync_local(app).await;
+    }
     let storage = app.state::<Storage>();
     let Some(token) = crate::backend::session_token() else {
         return Err("not signed in".into());
@@ -567,6 +566,108 @@ pub async fn sync_routines(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// What the checks on this computer need: the enabled checks with no
+/// routine here (`wants`) and the routines this Mac made that no enabled
+/// check uses any more (`stale`). A check whose routine is not one of
+/// `here` (made on the server before, or deleted in Details) is made
+/// again. No plan limits them: the person's own AI does the work. Pure.
+pub fn plan_local(watches: &mut [Watch], here: &[String], known: &[String]) -> (Vec<usize>, Vec<String>) {
+    for w in watches.iter_mut() {
+        if w.routine_id.as_ref().is_some_and(|r| !here.contains(r)) {
+            w.routine_id = None;
+        }
+        // A plan's words from a hosted session do not apply here.
+        if w.enabled {
+            w.no_routine = None;
+        }
+    }
+    let wants = watches.iter().enumerate().filter(|(_, w)| w.enabled && w.routine_id.is_none()).map(|(i, _)| i).collect();
+    let mut stale: Vec<String> = known.iter().chain(here.iter()).filter(|r| !watches.iter().any(|w| w.enabled && w.routine_id.as_deref() == Some(r.as_str()))).cloned().collect();
+    stale.sort();
+    stale.dedup();
+    (wants, stale)
+}
+
+/// No account (the open build): each check is a daily routine of a
+/// "Morning report" agent on this computer (local_agents.rs,
+/// local_routines.rs), done on the person's own AI with the agents'
+/// browser where it has one, and each run's NUMBERS line comes back to
+/// its check (`report_ran`). Owner, 2026-12-13: "if they choose openapp or
+/// own subscription then they should be able to do all the things they
+/// can do with main app."
+async fn sync_local(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    let storage = app.state::<Storage>();
+    let mut watches = list(&storage);
+    let known = known_routines(&storage);
+    let kept_agent = storage.get_string_setting(KEY_AGENT, "");
+    let here = |agent: &str| -> Vec<String> { crate::local_routines::of_agent(&storage, agent).into_iter().filter(|r| r.report).map(|r| r.id).collect() };
+    let (wants, stale) = plan_local(&mut watches, &here(&kept_agent), &known);
+    if wants.is_empty() && stale.is_empty() {
+        save(&storage, &watches);
+        return Ok(());
+    }
+    let agent = ensure_agent(app, &storage).await?;
+    // The agent may be new: what is here is read again under its id.
+    let (wants, stale) = if agent == kept_agent { (wants, stale) } else { plan_local(&mut watches, &here(&agent), &known) };
+    let at = check_time(storage.get_int_setting(crate::commands::BRIEFING_HOUR, 8));
+    let hm = at.split_once(':').and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?))).unwrap_or((7, 30));
+    let (now, now_local) = (crate::jobs::now_ms(), chrono::Local::now().naive_local());
+    for i in wants {
+        let w = &watches[i];
+        // The first run straight away, so the next brief has a number to
+        // compare with; then every morning half an hour before the brief.
+        match crate::local_routines::add_report(&storage, &agent, &w.label, &local_goal(w), hm, true, now, now_local) {
+            Ok(id) => {
+                println!("[watches] routine for {} at {at} on this computer", w.id);
+                watches[i].routine_id = Some(id);
+                watches[i].no_routine = None;
+            }
+            Err(e) => {
+                println!("[watches] no routine for {}: {e}", w.id);
+                watches[i].no_routine = Some(e);
+            }
+        }
+    }
+    for r in stale {
+        let _ = crate::local_routines::delete(&storage, &agent, &r);
+    }
+    remember_routines(&storage, &watches);
+    save(&storage, &watches);
+    let _ = tauri::Emitter::emit(app, "agents-changed", ());
+    Ok(())
+}
+
+/// The routine's work on this computer: the hosted goal in a chat's words,
+/// and the line a sign-in wall ends with, which the card offers to sign in on.
+pub fn local_goal(w: &Watch) -> String {
+    let host = page_host(&w.url);
+    format!(
+        "Morning check for the brief: open {} signed in as them and read {}. Only read: never post, like, reply, follow or change anything. Say in one short sentence what changed since yesterday if the page shows it, and make your LAST line exactly like `NUMBERS: views=12.4k; saves=210` (the numbers as the page shows them, with short names). If {host} asks them to sign in first, answer with only: {host} wants you to sign in before I can read it.",
+        w.url,
+        if w.read.is_empty() { w.label.to_lowercase() } else { w.read.clone() }
+    )
+}
+
+/// A morning check's run on this computer ended (local_routines.rs): its
+/// report goes onto its check, as `fetch_results` does with the server's.
+pub fn report_ran(app: &tauri::AppHandle, routine_id: &str, state: &str, text: &str, at: i64) {
+    use tauri::Manager;
+    if apply_report(&app.state::<Storage>(), routine_id, state, text, at) {
+        let _ = tauri::Emitter::emit(app, "watches-changed", ());
+    }
+}
+
+/// The same, on the kept list; whether a check had that routine.
+pub fn apply_report(storage: &Storage, routine_id: &str, state: &str, text: &str, at: i64) -> bool {
+    let mut watches = list(storage);
+    let Some(w) = watches.iter_mut().find(|w| w.routine_id.as_deref() == Some(routine_id)) else { return false };
+    apply_run(w, state, text, at);
+    println!("[watches] {} read on this computer: {}", w.id, if w.trouble.is_none() { "numbers" } else { "no numbers" });
+    save(storage, &watches);
+    true
+}
+
 /// Numbers an agent checks each morning on a plan: Basic none (no
 /// agents), Plus one, Pro three (of its 300 agent tasks a month).
 pub fn stats_cap(plan: &str) -> usize {
@@ -637,6 +738,12 @@ pub fn parse_numbers(text: &str) -> Vec<(String, String)> {
 pub async fn fetch_results(app: &tauri::AppHandle) -> Result<usize, String> {
     use tauri::Manager;
     let storage = app.state::<Storage>();
+    // No account: the runs kept on this computer (local_routines.rs).
+    if crate::own_ai::server_off() {
+        let agent = storage.get_string_setting(KEY_AGENT, "");
+        let runs = crate::local_routines::runs_view(&storage, &agent).runs;
+        return Ok(apply_local_runs(&storage, &runs, crate::jobs::now_ms()));
+    }
     let Some(token) = crate::backend::session_token() else {
         return Ok(0);
     };
@@ -678,6 +785,23 @@ pub async fn fetch_results(app: &tauri::AppHandle) -> Result<usize, String> {
     }
     save(&storage, &watches);
     Ok(n)
+}
+
+/// The runs of the last 26 hours kept on this computer, newest first, onto
+/// their checks. How many checks had one.
+pub fn apply_local_runs(storage: &Storage, runs: &[crate::agents::RoutineRunRow], now: i64) -> usize {
+    let mut watches = list(storage);
+    let mut n = 0;
+    for w in watches.iter_mut() {
+        let Some(rid) = w.routine_id.as_deref() else { continue };
+        let newest = runs.iter().filter_map(|r| Some((r, chrono::DateTime::parse_from_rfc3339(&r.at).ok()?.timestamp_millis()))).find(|(r, at)| r.routine_id == rid && now - at < 26 * 3_600_000);
+        if let Some((r, at)) = newest {
+            apply_run(w, &r.state, &r.text, at);
+            n += 1;
+        }
+    }
+    save(storage, &watches);
+    n
 }
 
 /// One row of the brief's Overnight block.
@@ -1118,6 +1242,47 @@ mod tests {
         assert_eq!(stats_cap(""), 0);
         assert_eq!(cap_line("plus", 1), "Plus checks one number each morning; switch another off to check this one.");
         assert!(cap_line("basic", 0).contains("Plus and Pro"));
+    }
+
+    fn watch(id: &str, enabled: bool, routine: Option<&str>) -> Watch {
+        Watch { id: id.into(), label: "Users and sign-ups".into(), source: "site".into(), url: "https://a.dev/admin".into(), read: "users and sign-ups".into(), why: "x".into(), enabled, created_at: 0, picked_at: 0, routine_id: routine.map(str::to_string), no_routine: Some("Checking this needs an agent, which comes with Plus and Pro.".into()), last: None, trouble: None, suggested: false, yours: false }
+    }
+
+    /// With no account every enabled check gets a routine on this computer,
+    /// with no plan's limit; one made on the server is made again here, and
+    /// one no check uses goes (owner, 2026-12-13).
+    #[test]
+    fn checks_on_this_computer_need_no_plan_and_no_server() {
+        let mut ws = vec![watch("users", true, Some("server-r1")), watch("reels", true, Some("local-r2")), watch("off", false, Some("local-r3")), watch("new", true, None)];
+        let (wants, stale) = plan_local(&mut ws, &["local-r2".into(), "local-r3".into()], &["server-r1".into(), "local-r2".into()]);
+        assert_eq!(wants, vec![0, 3], "the server's routine is made again here, and the new one");
+        assert!(ws[0].no_routine.is_none() && ws[1].no_routine.is_none() && ws[3].no_routine.is_none(), "no plan's words in the open app");
+        assert_eq!(ws[1].routine_id.as_deref(), Some("local-r2"), "a routine here is kept");
+        assert_eq!(stale, vec!["local-r3".to_string(), "server-r1".to_string()]);
+        let goal = local_goal(&ws[0]);
+        assert!(goal.contains("https://a.dev/admin") && goal.contains("NUMBERS: views=12.4k") && goal.contains("a.dev wants you to sign in before I can read it"));
+        assert!(!goal.contains('\u{2014}') && !goal.contains('\u{2013}'));
+    }
+
+    /// A run on this computer comes back to its check at once; the brief
+    /// and the card read it as they read the server's.
+    #[test]
+    fn a_run_on_this_computer_is_read_back_into_its_check() {
+        let st = Storage::in_memory_for_tests();
+        let now_local = chrono::Local::now().naive_local();
+        let now = crate::jobs::now_ms();
+        let rid = crate::local_routines::add_report(&st, "agent-1", "Users and sign-ups", "read the admin", (7, 30), true, now, now_local).unwrap();
+        save(&st, &[watch("users", true, Some(&rid))]);
+        assert!(apply_report(&st, &rid, "done", "Two more sign-ups than yesterday.\nNUMBERS: users=128; sign-ups=6", now));
+        let w = &list(&st)[0];
+        assert_eq!(w.last.as_ref().map(|r| r.numbers.len()), Some(2));
+        assert!(!overnight(&st, now).is_empty(), "the brief has the number");
+        assert!(!apply_report(&st, "another", "done", "NUMBERS: a=1", now), "a routine no check has");
+        // The runs kept here, read back the way fetch_results reads the server's.
+        let row = |at: i64, text: &str| crate::agents::RoutineRunRow { routine_id: rid.clone(), at: chrono::DateTime::from_timestamp_millis(at).unwrap().to_rfc3339(), state: "done".into(), text: text.into(), told: Some(true) };
+        assert_eq!(apply_local_runs(&st, &[row(now, "NUMBERS: users=130"), row(now - 3_600_000, "NUMBERS: users=1")], now), 1);
+        assert_eq!(list(&st)[0].last.as_ref().unwrap().numbers[0].1, "130", "the newest run");
+        assert_eq!(apply_local_runs(&st, &[row(now - 30 * 3_600_000, "NUMBERS: users=9")], now), 0, "older than a day is not this morning's");
     }
 
     #[test]

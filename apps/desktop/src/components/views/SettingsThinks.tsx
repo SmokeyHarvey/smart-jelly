@@ -76,11 +76,17 @@ export function SettingsThinks() {
               <img className="aa-icon" src="/jelly-icon.png" alt="" width={36} height={36} />
               <div className="set-row-text">
                 <strong>Smart Jelly</strong>
-                <p><span className="aa-status">Not signed in · Adds your phone, your other devices and cloud agents</span></p>
+                {/* The open build has no account to sign in to; it names
+                    what the hosted app adds (owner, 2026-12-13). */}
+                <p><span className="aa-status">{OPEN_BUILD
+                  ? "The app from our website. It adds your phone away from home, your other devices in sync, and agents that keep working while your computer is off."
+                  : "Not signed in · Adds your phone, your other devices and cloud agents"}</span></p>
               </div>
-              <div className="set-row-control">
-                <button type="button" className="set-row-button" disabled={signingIn} onClick={signIn}>{signingIn ? "Signing in…" : "Sign in"}</button>
-              </div>
+              {!OPEN_BUILD && (
+                <div className="set-row-control">
+                  <button type="button" className="set-row-button" disabled={signingIn} onClick={signIn}>{signingIn ? "Signing in…" : "Sign in"}</button>
+                </div>
+              )}
             </div>
           </div>
         </SettingCard>

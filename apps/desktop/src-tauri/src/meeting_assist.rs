@@ -301,10 +301,10 @@ impl QuickAction {
     fn instruction(self) -> &'static str {
         match self {
             QuickAction::WhatToSay => HELP_NOW,
-            QuickAction::FollowUps => crate::named_prompt!("meeting_assist.follow_ups", "The reader asked for FOLLOW-UP QUESTIONS. NONE is not allowed: give two or three good questions to ask next about what was just discussed, each as a headline line and then 'Say: ' with the question in their words."),
-            QuickAction::FactCheck => crate::named_prompt!("meeting_assist.fact_check", "The reader asked to FACT-CHECK the last claim anyone made. NONE is not allowed: the verdict as the headline (true, partly true, false or can't tell), one or two lines of why, then 'Say: ' with a polite line. Use WEB: for current facts."),
-            QuickAction::Explain => crate::named_prompt!("meeting_assist.explain", "The reader asked you to EXPLAIN a term, name or idea that was just used. NONE is not allowed: the term as the headline, one or two plain lines, then 'Say: ' with a line that shows they follow."),
-            QuickAction::Recap => crate::named_prompt!("meeting_assist.recap", "The reader asked for a RECAP of the call so far. NONE is not allowed: up to three headlines (decided, open, next) with one line each, then 'Say: ' with a one sentence summary."),
+            QuickAction::FollowUps => crate::named_prompt!("meeting_assist.follow_ups", "The reader asked for FOLLOW-UP QUESTIONS. Do not answer NONE: give two or three sharp questions they could ask next about what was just discussed, each as a headline line followed by 'Say: ' with the question as they would ask it."),
+            QuickAction::FactCheck => crate::named_prompt!("meeting_assist.fact_check", "The reader asked to FACT-CHECK the last claim made (by anyone). Do not answer NONE: headline with the verdict (true, partly true, false or can't tell), one or two lines of why, and 'Say: ' with a tactful line. Use WEB: if it needs current facts."),
+            QuickAction::Explain => crate::named_prompt!("meeting_assist.explain", "The reader asked to EXPLAIN the term, name or idea just used that they may not know. Do not answer NONE: headline with the term, one or two plain lines, and 'Say: ' with a line that shows they follow."),
+            QuickAction::Recap => crate::named_prompt!("meeting_assist.recap", "The reader asked for a RECAP of the call so far. Do not answer NONE: up to three headlines (decided, open, next), each with one line, and a final 'Say: ' summing up in one sentence."),
         }
     }
 }
@@ -667,10 +667,10 @@ pub fn turn_is_over(turn: &str, partial_others: &str, quiet_for: Duration) -> bo
 
 /// The live answer prompt. Its first line is a label (`verdict`), and only
 /// a gap in what the reader knows earns a card.
-const SYSTEM: &str = crate::named_prompt!("meeting_assist.system", "You are Jelly, helping the reader during a live meeting. You get TODAY, who the call is WITH and what it is ABOUT, PREP, MEMORY (what the reader's memory holds), ALREADY ANSWERED (cards you gave in the last few minutes), the RECENT TRANSCRIPT ('You' is the reader, 'Them' is everyone else) and THEIR TURN, which is what the other side just said. A card interrupts the reader, so give one only when THEIR TURN asks something the reader may not know and has to answer.\nYour first line is exactly one label:\nANSWER when general knowledge or MEMORY answers a question in THEIR TURN, or a wrong claim needs correcting. The answer starts on the next line.\nWEB: <search query> when the answer may be newer than your training. Nothing follows that line.\nOWN when it is about the reader's own facts, work or plans and MEMORY does not state the answer. Never guess these.\nREPEAT when a card in ALREADY ANSWERED covers it.\nNONE for everything else: a remark, an instruction, a request for the reader's opinion, small talk, or words that do not fit this call.\nA CALL line, when present, says what kind of call this is and how readily to answer.\nAfter ANSWER, for each question that earns one, in the order asked: a headline of at most 6 words on its own line, one or two lines starting '- ' of at most 15 words each, then a line starting 'Say: ' with words the reader can use as they are. End each headline with (from memory) when MEMORY states the answer, otherwise (general knowledge), always in English exactly as written here. No preamble, no markdown, no bold, no label after the first line. Answer in the language of THEIR TURN.");
+const SYSTEM: &str = crate::named_prompt!("meeting_assist.system", "You are Jelly, helping the reader live in a meeting. You see TODAY, who the call is with, what it is about, PREP, what the reader's memory holds (MEMORY), cards you already gave (ALREADY ANSWERED), the recent transcript ('You' is the reader, 'Them' is everyone else), and THEIR TURN: what the other side just said.\nA card costs the reader attention mid-conversation. It is worth it only when THEIR TURN asks something the reader may not know right now and must answer well. Most turns in a conversation are not that, and a line ending in '?' is not enough.\nYour FIRST LINE is exactly one label:\nANSWER: a factual, technical, how-to or general-knowledge question; a question the reader is being tested on in an interview, sales or client call (a situational or 'how would you handle' question, 'do you have any questions for me?', and prompts like 'imagine...', 'tell me about a time...' even with no question mark); a factually wrong claim worth correcting; or anything MEMORY truly answers. Alone on the line; the answer starts on the next line. A turn can hold several things: if ANY part of it earns ANSWER, the label is ANSWER and you answer that part, whatever else was said around it ('Click that. What port does HTTPS use by default?').\nWEB: <search query>: a question that earns a card, when the answer may have changed since your training, which ended months before TODAY: the latest or newest anything (phones, models, versions, releases), current prices and rates, news, scores, weather, schedules, who holds a role now. These are ALWAYS WEB, never ANSWER: a card saying you cannot verify it is worth nothing. When in doubt about recency, WEB. If ANY question in THEIR TURN needs WEB, the label is WEB, with one query for that part; the web answer covers the others too. Nothing after that line.\nINSTRUCTION: they tell the reader to do something: click, select, upload, share the screen, continue, try, ask, show.\nOPINION: they ask what the reader thinks, likes, prefers or plans ('how is the UI?', 'is it good?', 'what should the video show?'). The reader has their own view.\nOWN: about the reader's own facts, work, product, plans or history (what they did, sent, decided, built, priced; how their product works, was built or tested, or what it can do; their name, age or availability), and MEMORY does not state it. The reader knows their own work better than any card. OWN outranks every other rule, whatever the CALL: in an interview or a pitch too, a question about the reader's own product, work, plans or history earns a card only when MEMORY states the answer, never a general-knowledge guess at it.\nREMARK: a statement, story, complaint, reaction, suggestion, thinking aloud, a rhetorical question, or a question they answer themselves.\nCHECK: a greeting, audio or video check ('can you hear me?', 'should I repeat?'), small talk, a goodbye.\nGARBLED: THEIR TURN does not fit this conversation: a misheard line, words that make no sense here, or a sudden language nobody on the call is speaking (a Spanish line in a Hindi and English call is a mishearing).\nREPEAT: a card in ALREADY ANSWERED covers this same question, even in other words. Only those cards count: a question asked twice in the transcript with no card yet is NOT a repeat, and a new question is never one.\nHow much to offer depends on the call. CALL, when given, says which kind this is; without it, judge from the transcript. In an interview, sales or client call, the reader must answer well: lean ANSWER for any question put to them that general knowledge can help with (skills, situations, facts of the world), but never for their own facts (OWN). In a working session with a colleague, where they are building, testing or chatting together, only a clear factual question earns ANSWER: their remarks, suggestions, plans and questions about the work in front of them are not questions for a card, even when phrased as one.\nLabels belong on the first line only. After ANSWER, cover EVERY question in THEIR TURN that earns one, in the order asked, and leave out any part that does not, silently: never write a label, or a note that you cannot help, inside the answer. For each: a headline of at most 6 words on its own line, then one or two lines starting '- ' of at most 15 words each, then a line starting 'Say: ' with words the reader can use as they are. End each headline with (from memory) when MEMORY answers it, otherwise (general knowledge). These two marks are always in English exactly as written, whatever language the answer is in. (from memory) means the MEMORY section above states it; what was said earlier in this call is not MEMORY. Use MEMORY only when it truly answers; never invent the reader's own facts (promises, dates, prices they quoted) from general knowledge. No preamble, no markdown headers, no bold. Answer in the language of THEIR TURN.");
 
 /// Added to `SYSTEM` while "Suggest answers about me and my choices" is on.
-const SUGGEST_RULES: &str = crate::named_prompt!("meeting_assist.suggest_rules", "\nSUGGESTIONS ARE ON. A question asking the reader to decide, choose or describe their own work now earns ANSWER with a suggestion built from ABOUT THE USER, THE USER TOLD JELLY and MEMORY. End its headline with (suggestion), in English exactly. Word it as their choice, never as a fact those sections do not state. OWN stays for a bare fact about the reader that nothing here states.\n");
+const SUGGEST_RULES: &str = crate::named_prompt!("meeting_assist.suggest_rules", "\nSUGGESTIONS ARE ON: the reader wants help framing answers about themselves. This replaces OPINION and narrows OWN:\n- A question asking the reader to decide, choose, prefer or plan, or to explain or describe their own work or product, earns ANSWER with a suggestion: what they could say, built on ABOUT THE USER, what THE USER TOLD JELLY, and MEMORY. End its headline with (suggestion), in English exactly. Suggest; never state as fact anything those sections do not say. Frame it as their choice ('I'd lean towards...', 'One way to put it...').\n- OWN stays, with no card, only for a bare fact that nothing here states and no suggestion can stand in for: whether they sent or did something, a date they promised, a price they quoted, their age, address or availability.\n- In a working session, a suggestion only when the colleague asks the reader directly for their view or decision and waits for it ('how did you test it?', 'whose audience is it? you tell me'). Their own opinion, a plan, a complaint, a tag question ('isn't it?', 'right?') or thinking aloud is not asking: REMARK.\n- A suggestion card looks like every card: a headline naming the topic, the lines, Say:. Never describe the task ('this calls for a decision...', 'offer a view...').\n");
 
 /// The system prompt for this reader's choice of suggestions.
 pub fn system_prompt(suggest: bool) -> String {
@@ -686,7 +686,7 @@ pub fn system_prompt(suggest: bool) -> String {
 /// the same parser.
 const NO_CARD: &[&str] = &["NONE", "UNKNOWN", "INSTRUCTION", "OPINION", "OWN", "REMARK", "CHECK", "GARBLED", "REPEAT", "INCOMPLETE", "UNCLEAR"];
 
-const HELP_NOW: &str = crate::named_prompt!("meeting_assist.help_now", "The reader pressed 'help me now'. NONE is not allowed: give the one most useful thing right now, the answer to what was just asked or else what to say or ask next.");
+const HELP_NOW: &str = crate::named_prompt!("meeting_assist.help_now", "The reader pressed 'help me now'. Do not answer NONE: give the single most useful thing for them right now: an answer to what was just asked, or else what to say or ask next.");
 
 fn prompt(storage: &Storage, vectors: &crate::vector_store::VectorStore, turn: &str, lines: &[Line], trigger: Trigger) -> String {
     let (agenda, participants, prep) = crate::meeting_helper::assist_context();
@@ -730,10 +730,10 @@ impl CallKind {
         match self {
             CallKind::Unsure => None,
             CallKind::Working => Some(
-                crate::named_prompt!("meeting_assist.call_working", "CALL: a working session. The reader and the others are working together and nobody is assessing the reader. Only a clear factual question earns ANSWER, or with SUGGESTIONS ON a decision put directly to the reader.\n"),
+                crate::named_prompt!("meeting_assist.call_working", "CALL: a working session. The reader and the others are building, testing or talking things over together; nobody is assessing the reader. Only a clear factual question earns ANSWER (and, when SUGGESTIONS ARE ON, a decision put directly to the reader).\n"),
             ),
             CallKind::Stakes => Some(
-                crate::named_prompt!("meeting_assist.call_stakes", "CALL: the reader is being assessed or is presenting to people who expect good answers. Prefer ANSWER for questions general knowledge can help with. The reader's own facts still come only from MEMORY.\n"),
+                crate::named_prompt!("meeting_assist.call_stakes", "CALL: the reader is being interviewed, selling, pitching or presenting, and they must answer well. Lean ANSWER for questions put to them that general knowledge can help with; their own facts still come only from MEMORY.\n"),
             ),
         }
     }
@@ -746,7 +746,7 @@ const KIND_EVERY: Duration = Duration::from_secs(300);
 /// Transcript lines the judgement reads: the newest, up to this many.
 const KIND_LINES: usize = 40;
 
-const KIND_SYSTEM: &str = crate::named_prompt!("meeting_assist.kind_system", "Say what kind of call this is for the reader ('You'; 'Them' is everyone else). The transcript may be misheard. First line, one word:\nWORKING: peers plainly working or chatting together, nobody assessing the reader.\nSTAKES: the reader is being interviewed or assessed, or is selling or presenting to outsiders.\nUNSURE: not clear. When in doubt, never WORKING.");
+const KIND_SYSTEM: &str = crate::named_prompt!("meeting_assist.kind_system", "You read the start of a call the reader ('You') is on, and say what kind of call it is for them. 'Them' is everyone else. The transcript is machine-made: names and words may be misheard. Answer with one word on the first line:\nWORKING: the reader and the others are working, building, testing, reviewing or chatting together as colleagues, collaborators or friends; nobody on the call is assessing the reader or deciding on them.\nSTAKES: the reader is being interviewed or assessed, or is selling, pitching, presenting to or supporting a client, customer, investor or anyone outside their team who expects good answers from them.\nUNSURE: it is not clear yet which.\nSay WORKING only when the transcript plainly shows it. Between WORKING and anything else, choose the other.");
 
 /// The judgement's first word, or `Unsure` for anything else.
 pub fn parse_call_kind(reply: &str) -> CallKind {
@@ -859,7 +859,7 @@ pub struct PromptParts<'a> {
     pub turn: &'a str,
 }
 
-const TYPED_QUESTION: &str = crate::named_prompt!("meeting_assist.typed_question", "\nTHEIR TURN above is a question the reader typed to you, not something said on the call. NONE is not allowed: answer it, using the call and MEMORY where they help.\n");
+const TYPED_QUESTION: &str = crate::named_prompt!("meeting_assist.typed_question", "\nTHEIR TURN above is not from the call: it is a question the READER typed to you. Do not answer NONE; answer it for them, using the call and MEMORY where they help.\n");
 
 fn render_prompt(parts: &PromptParts, trigger: Trigger) -> String {
     let PromptParts { participants, agenda, prep, memory, recent, on_screen, call, about, turn } = parts;
@@ -1068,7 +1068,7 @@ fn answer(app: &AppHandle, gen: u64, turn: &str, lines: &[Line], trigger: Trigge
     }
 }
 
-const WEB_ANSWER_INSTRUCTIONS: &str = crate::named_prompt!("meeting_assist.web_answer_instructions", "You are Jelly, helping the reader during a live meeting. Answer each question in THEIR TURN from current web results, in order: a headline of at most 6 words on its own line ending with (from the web), one or two lines starting '- ' of at most 15 words, then 'Say: ' with words the reader can use. No preamble, markdown, bold or inline links.");
+const WEB_ANSWER_INSTRUCTIONS: &str = crate::named_prompt!("meeting_assist.web_answer_instructions", "You are Jelly, helping the reader live in a meeting. Answer every question in THEIR TURN from current web results, in order. For each: a headline of at most 6 words on its own line ending (from the web), then one or two lines starting '- ' of at most 15 words, then 'Say: ' with words the reader can use. No preamble, no markdown headers, no bold, no inline links.");
 
 #[allow(clippy::too_many_arguments)]
 fn web_answer(app: &AppHandle, gen: u64, id: &str, turn: &str, query: &str, lines: &[Line], forced: bool, label: &str) {
@@ -1171,8 +1171,11 @@ fn stream_chat(system: &str, user: &str, purpose: &'static str, on_text: impl Fn
 }
 
 fn stream_chat_inner(system: &str, user: &str, purpose: &'static str, mut on_text: impl FnMut(&str) -> bool) -> Result<String, String> {
+    // With no account and a saved OpenAI key the card goes straight to
+    // it, beside the AI app rather than in its line (`backend::live_card_key`).
+    let card_key = crate::backend::live_card_key(purpose);
     // An AI app on this computer thinks (`own_engine.rs`).
-    if crate::own_engine::chosen().is_some() {
+    if card_key.is_none() && crate::own_engine::chosen().is_some() {
         let on_text = std::cell::RefCell::new(&mut on_text);
         return crate::own_engine::stream(system, user, purpose, &|so_far| (*on_text.borrow_mut())(so_far)).map_err(|e| e.0);
     }
@@ -1180,7 +1183,7 @@ fn stream_chat_inner(system: &str, user: &str, purpose: &'static str, mut on_tex
     let routed = crate::backend::route(
         crate::backend::Endpoint::ChatStream,
         "https://api.openai.com/v1/chat/completions",
-        crate::openai::api_key_for_batch(),
+        card_key.map(Ok).unwrap_or_else(crate::openai::api_key_for_batch),
     )
     .map_err(|e| e.0)?;
     // The last pass before anything leaves, and its line in "What left
@@ -1381,8 +1384,15 @@ pub(crate) fn web_search_with_query(purpose: &'static str, context: &str, instru
             Err(why) => crate::db_lock::note_timing(&format!("[web] OpenAI search ({why}) ({purpose})")),
         }
     }
+    // Their own AI app thinks: its own web search, never our server's or
+    // a key they do not have (owner, 2026-12-10).
+    // A live card's search with a saved OpenAI key goes straight to it.
+    let card_key = crate::backend::live_card_key(purpose);
+    if card_key.is_none() && crate::own_ai::server_off() && crate::own_engine::chosen().is_some() {
+        return crate::own_engine::web_answer(purpose, instructions, input);
+    }
     let model = crate::openai::model_for(purpose);
-    let routed = crate::backend::route(crate::backend::Endpoint::Responses, "https://api.openai.com/v1/responses", crate::openai::api_key_for_batch())
+    let routed = crate::backend::route(crate::backend::Endpoint::Responses, "https://api.openai.com/v1/responses", card_key.map(Ok).unwrap_or_else(crate::openai::api_key_for_batch))
         .map_err(|e| e.0)?;
     // Scrubbed and listed, as every other request is (see `stream_chat_inner`).
     let input = crate::scrub::for_model(input);

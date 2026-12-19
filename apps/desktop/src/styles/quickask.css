@@ -49,4 +49,15 @@ body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica
 .qa-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .qa-sources { margin: 0; font-size: 12px; color: var(--qa-text-2); }
 .qa-thinking { display: inline-flex; align-items: center; gap: 6px; }
-.qa-thinking-jelly { width: 26px; height: 26px; margin: -5px 0 -5px -3px; flex: none; }
+.qa-thinking-jelly { width: 22px; height: 22px; flex: none; display: grid; place-items: center; }
+.qa-cards { display: flex; flex-direction: column; gap: 10px; }
+/* Jelly's logo with its working motion (AgentJelly.tsx), for the windows
+   that do not load techy.css: Talk, the notch, Ask Jelly. The same rules as
+   techy.css, which the main window keeps (owner, 2026-12-12: "remove the
+   old logo from everywhere & replace with new"). */
+.ag-jelly { flex: none; display: grid; place-items: center; overflow: hidden; }
+.ag-jelly img { object-fit: contain; transform-origin: 50% 60%; user-select: none; }
+.ag-jelly img.is-swim { animation: ag-swim 1.15s ease-in-out infinite; }
+@keyframes ag-swim { 0%, 100% { transform: translateY(0) scaleY(1) scaleX(1); } 35% { transform: translateY(-3px) scaleY(0.86) scaleX(1.08); } 70% { transform: translateY(1px) scaleY(1.06) scaleX(0.95); } }
+@media (prefers-reduced-motion: reduce) { .ag-jelly img.is-swim { animation: none; } }
+

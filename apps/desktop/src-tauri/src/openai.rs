@@ -100,6 +100,10 @@ pub fn set_cached_key(key: Option<String>) {
 /// which is a development act, and anyone who can do it can also run
 /// the code.
 fn resolved_key() -> Option<String> {
+    #[cfg(test)]
+    if let Some((_, k)) = TEST_CHAT.with(|t| t.borrow().clone()) {
+        return Some(k);
+    }
     if let Ok(k) = std::env::var("OPENAI_API_KEY") {
         let k = k.trim().to_string();
         if !k.is_empty() {
@@ -213,7 +217,48 @@ pub fn has_saved_api_key() -> bool {
     crate::backend::relay_thinks() || key_present() || crate::own_engine::usable()
 }
 
+/// Whether a meeting's audio can be sent in pieces to be written down.
+/// With no account an AI app is no transcriber: counting it sent every
+/// piece to fail for want of a key, and the note came out empty. Signed
+/// in, as it always was.
+pub fn can_transcribe_meetings() -> bool {
+    // With no account only the voice key hears a call: an OpenAI or
+    // ElevenLabs or Fish Audio one in pieces (`backend::meeting_piece_voice`); a Deepgram
+    // one streams or sends its own pieces (owner, 2026-12-12).
+    if crate::own_ai::server_off() {
+        return crate::backend::meeting_piece_voice().is_some();
+    }
+    has_saved_api_key()
+}
+
+/// The key a meeting's audio is written down with when signed in: the
+/// one in use.
+fn transcribe_key() -> Option<String> {
+    resolved_key()
+}
+
 const OPENAI_URL: &str = "https://api.openai.com/v1/chat/completions";
+
+#[cfg(test)]
+thread_local! {
+    /// A test's stand-in for the chat API, on its thread: (address, key).
+    static TEST_CHAT: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Points the tool loop (`generate_with_tools`) at a test's own server.
+#[cfg(test)]
+pub(crate) fn test_chat_at(at: Option<(String, String)>) {
+    TEST_CHAT.with(|t| *t.borrow_mut() = at);
+}
+
+/// Where the tool loop's rounds go with no account in between.
+fn chat_url() -> String {
+    #[cfg(test)]
+    if let Some((url, _)) = TEST_CHAT.with(|t| t.borrow().clone()) {
+        return url;
+    }
+    OPENAI_URL.to_string()
+}
 const EMBEDDINGS_URL: &str = "https://api.openai.com/v1/embeddings";
 /// Speech to text. The one destination that receives AUDIO rather than
 /// text, and the only one carrying other people's voices -- so it is
@@ -291,11 +336,17 @@ pub fn transcribe_audio_full(
     model: &str,
     context: Option<&str>,
 ) -> Result<String, DeliberationError> {
+    // No account: written down by the voice key's own service, never with
+    // the key that thinks (one voice service, owner 2026-11-26).
+    if crate::own_ai::server_off() {
+        let (service, key) = crate::backend::meeting_piece_voice().ok_or_else(|| DeliberationError(crate::backend::NOTES_NEED_A_KEY.to_string()))?;
+        return crate::voice_key::transcribe(service, &key, wav, language, Some(model), context);
+    }
     let model = model.to_string();
     let context = context.map(|c| c.to_string());
     // Deliberately not `?`: route() picks the proxy when signed in, and a
     // signed-in reader has no key of their own to offer.
-    let key = resolved_key().ok_or_else(|| {
+    let key = transcribe_key().ok_or_else(|| {
         DeliberationError("no OpenAI key: set one in Settings to use cloud transcription".into())
     });
     let seconds = wav.len() as f64 / (16_000.0 * 2.0);
@@ -563,6 +614,10 @@ fn model_for_full(purpose: &str) -> &'static str {
         // Whether Talk already explained what it handed to Look: one yes
         // or no, while the plan is written (2026-11-01).
         "look_answered" => NANO_MODEL,
+        // Jev's typed judgements asked of the person's own AI when the
+        // relay does not think for them (typesafe.rs, 2026-12-13): numbers
+        // only, and Ask Jelly waits on them.
+        "judge" => NANO_MODEL,
 
         // A few words naming what a stretch of activity was about. The
         // cheapest thing this file routes, and the most frequent: one per
@@ -947,6 +1002,37 @@ pub fn api_key_for_batch() -> Result<String, DeliberationError> {
     api_key()
 }
 
+/// No account and no key of their own: search by meaning runs on this
+/// Mac's own encoder (`embeddings.rs`), which needs neither. Every
+/// embedding failed with "not signed in" before, every minute (owner,
+/// 2026-12-10: yes to "search by meaning on the Mac's own model").
+pub(crate) fn device_embeds() -> bool {
+    cfg!(target_os = "macos") && !cfg!(test) && crate::own_ai::server_off() && resolved_key().is_none()
+}
+
+/// Whether anything here can make a vector now.
+pub fn can_embed() -> bool {
+    crate::backend::relay_thinks() || key_present() || device_embeds()
+}
+
+/// The texts through the Mac's encoder, in one space (Latin), widened
+/// with zeros to the index's width: zeros change no cosine, so these
+/// vectors compare with each other exactly as at their own width. A
+/// failure to load the encoder is an error, never a made-up vector.
+fn embed_on_device(texts: &[String]) -> Result<Vec<Vec<f32>>, DeliberationError> {
+    std::panic::catch_unwind(|| {
+        texts
+            .iter()
+            .map(|t| {
+                let mut v = crate::embeddings::embed_latin(t);
+                v.resize(EMBED_DIMENSION, 0.0);
+                v
+            })
+            .collect::<Vec<_>>()
+    })
+    .map_err(|_| DeliberationError("this Mac's own search model could not load".into()))
+}
+
 /// The embedding model.
 ///
 /// 8,191-token context against the on-device encoder's 256, one vector
@@ -1120,6 +1206,9 @@ pub fn embed_batch(texts: &[String]) -> Result<Vec<Vec<f32>>, DeliberationError>
             out
         })
         .collect();
+    if device_embeds() {
+        return embed_on_device(&capped);
+    }
     // Not `?` -- route() decides whether a provider key is needed at all.
     // With `?` here, a signed-in reader with no key of their own never
     // reached the proxy: the error fired one line too early.
@@ -1244,6 +1333,9 @@ fn reasoning_for(purpose: &str) -> Option<&'static str> {
         // which refuses "minimal" (HTTP 400, 2026-10-14).
         "route" => Some("none"),
         "look_answered" => Some("none"),
+        // Typed judgements on the person's own key: numbers, before Ask
+        // Jelly reads (typesafe.rs).
+        "judge" => Some("none"),
         // Writing down what a window shows: reading, not reasoning; the
         // person is waiting for the answer (2026-10-30).
         // "none" since 2026-11-19: measured on one real window, the same
@@ -1661,8 +1753,8 @@ pub fn generate_with_tools(
     policy: SearchPolicy,
 ) -> Result<String, DeliberationError> {
     // An AI app on this computer thinks (`own_engine.rs`): it reads
-    // Jelly's memory through the app's own relay. The tools Jelly runs
-    // itself, the acting ones among them, are not offered there yet.
+    // Jelly's memory through the app's own relay, and the tools Jelly runs
+    // itself come through it too (`own_engine::Acting`).
     if crate::own_engine::chosen().is_some() {
         let sink = TEXT_SINK.with(|s| s.borrow().clone());
         let show = |so_far: &str| {
@@ -1671,7 +1763,9 @@ pub fn generate_with_tools(
             }
         };
         let wants_tools = !tools.is_empty() && policy != SearchPolicy::Off;
-        return crate::own_engine::answer(system, prompt, purpose, wants_tools, sink.is_some().then_some(&show as &dyn Fn(&str)), &stop_now);
+        // Only with no account for now: the open app (owner, 2026-12-10).
+        let acting = crate::own_ai::server_off().then_some(crate::own_engine::Acting { tools, run: handler });
+        return crate::own_engine::answer(system, prompt, purpose, wants_tools, acting, sink.is_some().then_some(&show as &dyn Fn(&str)), &stop_now);
     }
     let key = api_key();
     let model = model_for(purpose);
@@ -1759,7 +1853,7 @@ pub fn generate_with_tools(
                     Err(e) => println!("[ask] streaming did not work ({e}); asking again without it"),
                 }
             }
-            let routed = crate::backend::route(crate::backend::Endpoint::Chat, OPENAI_URL, key.clone())?;
+            let routed = crate::backend::route(crate::backend::Endpoint::Chat, &chat_url(), key.clone())?;
             crate::egress::note_text(purpose, routed.hosted, "openai", &crate::egress::render_messages(&messages));
             let send = |b: &ToolChatRequest| {
                 client.post(&routed.url).bearer_auth(&routed.bearer).header("x-jelly-purpose", wire_purpose(purpose)).header("content-type", "application/json").body(crate::prompts::wire(b, routed.hosted)).send()
@@ -2147,15 +2241,38 @@ fn generate_inner_with_model(
     if outage_for(purpose) {
         return Err(DeliberationError("failed to reach OpenAI: a simulated outage (self-test)".into()));
     }
+    // A live meeting card with no account and a saved OpenAI key goes
+    // straight to it, never in the AI app's one-at-a-time line.
+    let card_key = crate::backend::live_card_key(purpose);
     // An AI app on this computer thinks (`own_engine.rs`); it has its own
     // models, so the one named here is not used.
-    if crate::own_engine::chosen().is_some() {
+    if card_key.is_none() && crate::own_engine::chosen().is_some() {
+        // Background work on their own key when they turned that on
+        // (`backend::background_key`), beside the app rather than in its
+        // line; should the key fail, the app does it after all.
+        if let Some(key) = crate::backend::background_key(purpose) {
+            match generate_direct(system, prompt, purpose, response_format.clone(), model, Ok(key)) {
+                Ok(text) => return Ok(text),
+                Err(e) => println!("[reasoning] {purpose} on their key did not answer ({}); their AI app does it", e.0.chars().take(160).collect::<String>()),
+            }
+        }
         return crate::own_engine::complete(system, prompt, purpose, response_format.is_some());
     }
     // Not `?` -- route() decides whether a provider key is needed at all.
     // With `?` here, a signed-in reader with no key of their own never
     // reached the proxy: the error fired one line too early.
-    let key = api_key();
+    generate_direct(system, prompt, purpose, response_format, model, card_key.map(Ok).unwrap_or_else(api_key))
+}
+
+/// One chat request straight to the key, or the relay `route` picks.
+fn generate_direct(
+    system: &str,
+    prompt: &str,
+    purpose: &'static str,
+    response_format: Option<serde_json::Value>,
+    model: &'static str,
+    key: Result<String, DeliberationError>,
+) -> Result<String, DeliberationError> {
     // Bounded for the same reason the local path is (see
     // `deliberation::GENERATE_TIMEOUT`): an unbounded request that never
     // returns leaves its job wedged in `running` and stalls the whole
@@ -2564,4 +2681,35 @@ fn why(e: &reqwest::Error) -> String {
         s.push_str(" (timed out)");
     }
     s
+}
+
+#[cfg(test)]
+mod meeting_key_tests {
+    use crate::own_ai::{test_mode, ThinksWith};
+
+    /// No account: only the voice key writes a call down in pieces (an
+    /// OpenAI or ElevenLabs one); the key that thinks never does, and with
+    /// no voice key nothing does (owner, 2026-12-12).
+    #[test]
+    fn with_no_account_only_the_voice_key_writes_a_meeting_down() {
+        use crate::voice_key::VoiceService;
+        let _g = crate::backend::test_lock();
+        crate::backend::set_session_token(None);
+        test_mode(Some(Some(ThinksWith::Claude)));
+        crate::backend::set_own_voice_key(None);
+        assert!(!super::can_transcribe_meetings(), "no voice key: no notes");
+        crate::backend::set_own_openai_key(Some("sk-thinks".into()));
+        assert!(!super::can_transcribe_meetings(), "the thinking key is not a voice key");
+        let err = super::transcribe_audio_full(vec![0; 64], None, super::TRANSCRIBE_MODEL, None).unwrap_err();
+        assert_eq!(err.0, crate::backend::NOTES_NEED_A_KEY);
+        for service in [VoiceService::OpenAi, VoiceService::ElevenLabs, VoiceService::FishAudio] {
+            crate::backend::set_own_voice_key(Some((service, "k-voice".into())));
+            assert!(super::can_transcribe_meetings(), "{service:?}");
+        }
+        crate::backend::set_own_voice_key(Some((VoiceService::Deepgram, "dg".into())));
+        assert!(!super::can_transcribe_meetings(), "Deepgram streams or sends its own pieces");
+        crate::backend::set_own_voice_key(None);
+        crate::backend::set_own_openai_key(None);
+        test_mode(None);
+    }
 }

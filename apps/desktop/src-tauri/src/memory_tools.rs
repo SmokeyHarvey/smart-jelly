@@ -26,14 +26,14 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "search_memory",
-                    "description": "Searches what Jelly has kept from the user's screen (messages, documents, pages, code) for a phrase. A period written in the query is understood.",
+                    "description": "Search everything Jelly has observed on screen (messages, documents, pages, code) for a phrase. Use different words from the question when the first CONTEXT was thin. A period in the query (\"last week\", \"in August\", \"kal\") is understood; give start_date and end_date only for an exact span the user named. When it finds nothing useful about a question that names one of THEIR AGENTS or work an agent did, call agent_history next: it holds what the agents did, delivered, learned and keep.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "query": {"type": "string", "description": "A few specific words to look for."},
-                            "start_date": {"type": "string", "description": "YYYY-MM-DD, inclusive. Only for an exact period the user named."},
-                            "end_date": {"type": "string", "description": "YYYY-MM-DD, inclusive. Only together with start_date."},
-                            "kind": {"type": "string", "enum": ["people", "events", "all"], "description": "people for who someone is, events for what happened, all for both. Optional."}
+                            "query": {"type": "string", "description": "A few specific words; a name, a project, a phrase someone used."},
+                            "start_date": {"type": "string", "description": "YYYY-MM-DD, inclusive. Only when the user named a period."},
+                            "end_date": {"type": "string", "description": "YYYY-MM-DD, inclusive. Only with start_date."},
+                            "kind": {"type": "string", "enum": ["people", "events", "all"], "description": "people: who someone is, what Jelly knows. events: what happened, what was said or seen. all: both. Leave out to let the question decide."}
                         },
                         "required": ["query"]
                     }
@@ -46,10 +46,10 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": crate::work_now::TOOL,
-                    "description": "The current state of one of the user's projects: what it is, the present plan, decisions with dates, what they replaced, and open questions. Read it before answering about a project or writing for it.",
+                    "description": "What is true NOW about one of the user's projects or pieces of work: what it is, who it is for, the current pitch or plan, what was decided and when, what was replaced (old claim, new claim, dates) and open questions. Call it first before answering about a project or writing anything for it (a script, pitch, email, post, plan), then search_memory for their recent words on it. A memory that disagrees with it is older, never current.",
                     "parameters": {
                         "type": "object",
-                        "properties": {"about": {"type": "string", "description": "The project, by name or a short description."}},
+                        "properties": {"about": {"type": "string", "description": "The project or piece of work, by name or in a few words."}},
                         "required": ["about"]
                     }
                 }
@@ -70,12 +70,12 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "how_they_work",
-                    "description": "How the user usually does things: routines, workflow steps, how they write in each app and to each person, and how they like to be helped. Read it before writing in their voice or doing their regular work.",
+                    "description": "How the user does things, learned from what they actually do: their routines, the steps of their usual workflows, how they write in each app and to each person (with examples of their own wording), how they like Jelly to help, and mistakes Jelly should not repeat. Use before drafting anything in their voice, planning their day, or doing a piece of work they do regularly.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "query": {"type": "string", "description": "The activity, in a few words."},
-                            "person": {"type": "string", "description": "The person involved, if any."}
+                            "query": {"type": "string", "description": "What they are doing: 'reply to a client on email', 'weekly review', 'ship a release'."},
+                            "person": {"type": "string", "description": "The person it involves, when there is one."}
                         },
                         "required": ["query"]
                     }
@@ -85,13 +85,13 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "search_x_posts",
-                    "description": "Posts on X and LinkedIn the user has seen in their browser, saved, liked or written, and their Studio collections.",
+                    "description": "Posts on X and LinkedIn the user has read while scrolling in their browser: their feed, what they bookmarked, saved, liked or reacted to, their own posts, and the collections they made in Studio. Use for anything about posts they saw, saved or wrote: 'what did I bookmark about agents', 'what were people saying about that new app on LinkedIn', 'my posts this week'.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "query": {"type": "string", "description": "Words to look for; empty for the most recent."},
-                            "where": {"type": "string", "description": "all (default), bookmarks, likes, mine, or the name of a collection."},
-                            "platform": {"type": "string", "description": "x or linkedin; empty for both."}
+                            "query": {"type": "string", "description": "A few words to look for; empty for the most recent."},
+                            "where": {"type": "string", "description": "'all' (default), 'bookmarks' (saved posts on LinkedIn), 'likes' (reactions on LinkedIn), 'mine', or the name of one of their collections."},
+                            "platform": {"type": "string", "description": "'x' or 'linkedin' when they named one; leave empty for both."}
                         },
                         "required": ["query"]
                     }
@@ -101,10 +101,10 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "studio_skill",
-                    "description": "The user's Studio writing skills for X and LinkedIn, and the built-in posting guides. Lists them with no name; returns one with a name.",
+                    "description": "The user's Studio skills for writing on X and LinkedIn: what they keep (taste), how they write (voice), patterns learned from their collections, styles of people they learn from, and the built-in guides 'Posting on X' and 'Posting on LinkedIn' to what each feed rewards. With no name, lists them; with a name, returns that skill.",
                     "parameters": {
                         "type": "object",
-                        "properties": {"name": {"type": "string", "description": "A skill's name or kind, 'x guide' or 'linkedin guide'. Empty to list."}}
+                        "properties": {"name": {"type": "string", "description": "A skill's name or kind, 'x guide' or 'linkedin guide'. Leave empty to list."}}
                     }
                 }
             }),
@@ -112,14 +112,14 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "draft_x_post",
-                    "description": "Writes three drafts of a post for X or LinkedIn on a topic, in the user's voice, from what Jelly remembers. Takes about half a minute. It writes drafts only.",
+                    "description": "Writes three drafts of a post for X or LinkedIn about something the user did or thinks, from what Jelly remembers, in their voice on that platform, with their Studio skills and that platform's posting guide. Every draft is checked for invented facts and copying. Use when they ask for a post, tweet, thread or LinkedIn post. Takes about half a minute. It writes drafts only.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "topic": {"type": "string", "description": "What the post is about."},
-                            "platform": {"type": "string", "description": "linkedin or x. Default x."},
-                            "thread": {"type": "boolean", "description": "True for a thread on X."},
-                            "skills": {"type": "array", "items": {"type": "string"}, "description": "Names of Studio skills to use, if the user asked for any."}
+                            "topic": {"type": "string", "description": "What the post is about, in their words."},
+                            "platform": {"type": "string", "description": "'linkedin' when they asked for a LinkedIn post; otherwise 'x'."},
+                            "thread": {"type": "boolean", "description": "True only if they asked for a thread on X."},
+                            "skills": {"type": "array", "items": {"type": "string"}, "description": "Names of Studio skills they asked to use, if any; their voice is always used."}
                         },
                         "required": ["topic"]
                     }
@@ -129,7 +129,7 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "recent_notes",
-                    "description": "The user's notes, meeting notes and the cards Jelly showed during calls, newest first.",
+                    "description": "What the user asked Jelly to write down, the cards Jelly showed during their calls, and their meeting notes, newest first. Use for 'what did I write down', 'what did we decide on the call', 'what was that note about'. search_memory finds these by meaning too; this lists them by time.",
                     "parameters": {
                         "type": "object",
                         "properties": {"days": {"type": "integer", "description": "How many days back, 1 to 90. Default 7."}}
@@ -140,7 +140,7 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "show_what_i_can_do",
-                    "description": "Opens a short tour of Smart Jelly's features on the user's screen. Use it only when they ask what the app can do or how to use it.",
+                    "description": "ONLY when the user asks what Jelly or Smart Jelly can do, what its features are, or how to use it: opens a short tour on their screen, one feature at a time. Then answer in one sentence pointing to it; never list the features yourself.",
                     "parameters": {"type": "object", "properties": {}}
                 }
             }),
@@ -148,7 +148,7 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "show_coding_setup",
-                    "description": "Opens the steps for connecting a coding tool on the user's screen. Use it when they ask how to connect one or how Jelly writes code for them.",
+                    "description": "When the user asks about coding agents, how to connect a coding tool, or how Jelly writes code for them: opens the steps to connect a coding tool on their screen. Then answer in one sentence pointing to it; never list the steps yourself.",
                     "parameters": {"type": "object", "properties": {}}
                 }
             }),
@@ -156,7 +156,7 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "open_loops",
-                    "description": "The user's open to-do list, with ids, deadlines and who each item is with.",
+                    "description": "The user's full open to-do list with ids, deadlines and who each item is with.",
                     "parameters": {"type": "object", "properties": {}}
                 }
             }),
@@ -164,10 +164,10 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "related_memories",
-                    "description": "The workstreams, people, meetings and tasks most closely linked to a person, a piece of work or a thing.",
+                    "description": "What comes to mind around a person, a piece of work, or a thing: the workstreams, people, meetings and tasks most strongly associated with it right now. Use this to connect things: who is on what, what a call was about.",
                     "parameters": {
                         "type": "object",
-                        "properties": {"about": {"type": "string", "description": "A person's name, a project, or a thing."}},
+                        "properties": {"about": {"type": "string", "description": "A person's name, a workstream or project, or a thing Jelly knows."}},
                         "required": ["about"]
                     }
                 }
@@ -176,14 +176,14 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "correct_memory",
-                    "description": "Records what the user stated about a person: a correction, a date, or a standing instruction. Only when they said it explicitly. pronoun: he, she or they. reach_on: an app. writes_in: a language or style. note: any other instruction.",
+                    "description": "Record what the user just stated about a person, as their own confirmed word, used everywhere after (drafts, briefs, answers, agents). ONLY when their message explicitly corrects Jelly (\"no, Sam left Acme\", \"actually she's my sister\", \"Alex is male\"), tells Jelly a person's birthday or anniversary (\"Sofia's birthday is 14 October\"), or gives a standing instruction about them (\"use WhatsApp for him, not email\", \"write to her in Hindi\", \"never message him before 10\"). fact_type pronoun: he, she or they. reach_on: the app to reach them on. writes_in: the language or style to write to them in. note: any other standing instruction, in the user's words. Never call this because the context merely seems to disagree.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "person": {"type": "string"},
                             "fact_type": {"type": "string", "enum": ["relation", "role", "employer", "works_on", "birthday", "anniversary", "pronoun", "reach_on", "writes_in", "note"]},
-                            "new_value": {"type": "string", "description": "The true value; empty if only the old one was called wrong. Dates as day and month, e.g. \"14 October\"."},
-                            "old_value": {"type": "string", "description": "The value the user said is wrong, if named."}
+                            "new_value": {"type": "string", "description": "What is true now. Empty when the user only said the old value is wrong. A birthday or anniversary is the day and month, e.g. \"14 October\"."},
+                            "old_value": {"type": "string", "description": "The value the user said is wrong, if they named it."}
                         },
                         "required": ["person", "fact_type"]
                     }
@@ -196,13 +196,13 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "create_presentation",
-                    "description": "Proposes a Google Slides deck with real content. Start with a cover slide and end with a closing slide. The user confirms on a card before it is created.",
+                    "description": "Propose a designed Google Slides deck the user asked for (a pitch deck, a review, a talk). Write the real content from what you know about the user and their work, never placeholders. Design it like a strong pitch deck: open with cover, vary the layouts (cards for 2 to 4 parallel ideas, stats only for real numbers, timeline for steps or a roadmap, quote for a real line someone said, section to divide a long deck, image for a slide carried by its picture), end with closing. Pick the theme for the audience and describe 3 to 5 pictures. The user confirms on a card before it is created.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "title": {"type": "string"},
-                            "theme": {"type": "string", "enum": ["ember", "midnight", "forest", "mono", "ocean"], "description": "ember (warm cream, coral), midnight (dark navy), forest (cream, green), mono (white, black), ocean (pale blue, teal)."},
-                            "image_style": {"type": "string", "description": "One picture style used for every image in the deck."},
+                            "theme": {"type": "string", "enum": ["ember", "midnight", "forest", "mono", "ocean"], "description": "ember: warm cream and coral (Smart Jelly's own). midnight: dark navy, periwinkle; tech, investors. forest: cream and deep green, gold; calm, premium. mono: white, black, one red-orange; stark, modern. ocean: pale blue-green, teal; clear, friendly."},
+                            "image_style": {"type": "string", "description": "One consistent picture style for the whole deck, e.g. 'soft-lit editorial photography, warm tones, shallow depth of field' or 'minimal 3D clay illustration on a plain pastel background'."},
                             "slides": {"type": "array", "items": {"type": "object", "properties": {
                                 "layout": {"type": "string", "enum": ["cover", "section", "bullets", "cards", "stats", "quote", "timeline", "image", "closing"]},
                                 "title": {"type": "string"},
@@ -220,14 +220,14 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "revise_presentation",
-                    "description": "Changes a deck Smart Jelly made, under the same link, once the user confirms. Call with no slides to read the deck, then with the complete new version.",
+                    "description": "Change a deck Smart Jelly already made (\"add images\", \"make it darker\", \"add a slide on pricing\"): it is rebuilt in place under the same link once the user confirms. Call it first with no slides to get the deck as it is, then again with the COMPLETE new version. Defaults to the deck made most recently in this chat.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "deck": {"type": "string", "description": "The deck's Google Slides link. Omit for the latest one made in this chat."},
+                            "deck": {"type": "string", "description": "The deck's Google Slides link, when the user gave one. Omit for the one made in this chat."},
                             "title": {"type": "string"},
-                            "theme": {"type": "string", "enum": ["ember", "midnight", "forest", "mono", "ocean"], "description": "ember (warm cream, coral), midnight (dark navy), forest (cream, green), mono (white, black), ocean (pale blue, teal)."},
-                            "image_style": {"type": "string", "description": "One picture style used for every image in the deck."},
+                            "theme": {"type": "string", "enum": ["ember", "midnight", "forest", "mono", "ocean"], "description": "ember: warm cream and coral (Smart Jelly's own). midnight: dark navy, periwinkle; tech, investors. forest: cream and deep green, gold; calm, premium. mono: white, black, one red-orange; stark, modern. ocean: pale blue-green, teal; clear, friendly."},
+                            "image_style": {"type": "string", "description": "One consistent picture style for the whole deck, e.g. 'soft-lit editorial photography, warm tones, shallow depth of field' or 'minimal 3D clay illustration on a plain pastel background'."},
                             "slides": {"type": "array", "items": {"type": "object", "properties": {
                                 "layout": {"type": "string", "enum": ["cover", "section", "bullets", "cards", "stats", "quote", "timeline", "image", "closing"]},
                                 "title": {"type": "string"},
@@ -245,10 +245,10 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "create_document",
-                    "description": "Proposes a Google Doc with its full text. The user confirms before it is created.",
+                    "description": "Propose a Google Doc the user asked for (a proposal, notes, a plan), with its full written content. The user confirms before it is created.",
                     "parameters": {
                         "type": "object",
-                        "properties": {"title": {"type": "string"}, "content": {"type": "string", "description": "The whole document as plain text, with blank lines between sections."}},
+                        "properties": {"title": {"type": "string"}, "content": {"type": "string", "description": "The whole document, plain text with blank lines between sections."}},
                         "required": ["title", "content"]
                     }
                 }
@@ -257,7 +257,7 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "create_spreadsheet",
-                    "description": "Proposes a Google Sheet with real rows; the first row of each tab is its headers and formulas are allowed. The user confirms before it is created.",
+                    "description": "Propose a Google Sheet the user asked for (a budget, a tracker, a list of leads, a comparison). Write the real rows from what you know, never placeholders. Each tab's first row is its headers. Use formulas where they help (\"=SUM(B2:B9)\"). The user can edit cells and confirms before it is created.",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -275,17 +275,17 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "change_calendar_event",
-                    "description": "Moves or cancels events on the user's Google Calendar; guests are emailed. If several match it lists them: call again with pick or every_match. The user confirms first.",
+                    "description": "Move (reschedule) or cancel events already on the user's Google Calendar; guests are emailed the change. Name the event the way the user did (its title or who it is with) and the day it is on. When several fit, the tool lists them: ask the user which, then call again with pick, or with every_match when they mean all of them. The user confirms before anything changes.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "action": {"type": "string", "enum": ["move", "cancel"]},
-                            "event": {"type": "string", "description": "The event's title, or who it is with."},
+                            "event": {"type": "string", "description": "The event as the user named it: a title, or who it is with."},
                             "date": {"type": "string", "description": "YYYY-MM-DD the event is on now. Default: the next 14 days."},
-                            "new_start": {"type": "string", "description": "For move: YYYY-MM-DDTHH:MM, local time."},
-                            "duration_minutes": {"type": "integer", "description": "For move: new length in minutes. Default: unchanged."},
-                            "every_match": {"type": "boolean", "description": "True to act on every matching event."},
-                            "pick": {"type": "integer", "description": "Number of the event in the returned list, starting at 1."}
+                            "new_start": {"type": "string", "description": "For move: YYYY-MM-DDTHH:MM in the user's local time."},
+                            "duration_minutes": {"type": "integer", "description": "For move: a new length in minutes. Default: unchanged."},
+                            "every_match": {"type": "boolean", "description": "Act on every event that fits (\"delete both\")."},
+                            "pick": {"type": "integer", "description": "Which one of a list the tool gave, from 1."}
                         },
                         "required": ["action", "event"]
                     }
@@ -295,15 +295,15 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "create_calendar_event",
-                    "description": "Proposes a Google Calendar event. Attendees are invited by email with a Google Meet link, so list everyone the meeting is with. The user confirms before it is added.",
+                    "description": "Propose a Google Calendar event the user asked for. Attendees are names from their contacts or email addresses; invites are emailed with a Google Meet link. A meeting with anyone (\"a meet with Maya\") MUST name them in attendees, or nobody is invited and there is no Meet link; an empty list is only for an event for the user alone. The user confirms before it is added.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "title": {"type": "string"},
-                            "start": {"type": "string", "description": "YYYY-MM-DDTHH:MM, local time."},
+                            "start": {"type": "string", "description": "YYYY-MM-DDTHH:MM in the user's local time."},
                             "duration_minutes": {"type": "integer", "description": "Length in minutes. Default 30."},
-                            "attendees": {"type": "array", "items": {"type": "string"}, "description": "Names from contacts or email addresses. Empty for an event with nobody else."},
-                            "video_call": {"type": "boolean", "description": "Whether to add a Google Meet link. Default true with attendees."},
+                            "attendees": {"type": "array", "items": {"type": "string"}, "description": "Everyone the meeting is with, by name or address. Empty only for an event with nobody else."},
+                            "video_call": {"type": "boolean", "description": "Add a Google Meet link. Default true when there are attendees."},
                             "description": {"type": "string"}
                         },
                         "required": ["title", "start", "attendees"]
@@ -314,7 +314,7 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "look_at_screen",
-                    "description": "Reads the window the user is looking at (behind Smart Jelly) and returns its content as text. Use it when a question is about what is on their screen.",
+                    "description": "Look at the window the user is looking at right now (the one behind Smart Jelly) and get everything it shows, written down: the open conversation word for word, the chat list beside it, anything else. Use it when they ask about their screen, \"this chat\", \"this group\", \"what they said here\", or to reply to what is open.",
                     "parameters": {"type": "object", "properties": {}}
                 }
             }),
@@ -322,17 +322,17 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "type_into_app",
-                    "description": "Types text at the cursor in the app the user was in, only when they ask for that. It never removes text: if the box has text it types nothing and says so. Sends only with send: true. Tag people with @Name in text plus mention.",
+                    "description": "Type text into the app the user was in (a chat app, mail, a form), at the cursor in the box that has it there: the message box of the open chat. Only when they ask you to put, type, paste or fill in a reply or text there; never when they only asked what is on screen or what to say. It never removes text: when the box already has text it types nothing and tells you to ask. To tag people in a group, write @Name in the text and list them in mention: Jelly picks each from the app's mention list. It sends only when this request says to send (send: true); otherwise they read it and send it themselves. Write the text in their voice first; use look_at_screen to see the conversation when you need it.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "text": {"type": "string", "description": "Exactly what to type."},
-                            "app": {"type": "string", "description": "The app's name, if not the one they were just in."},
-                            "mention": {"type": "array", "items": {"type": "string"}, "description": "People to tag, by the name the chat shows; write each as @Name in text."},
-                            "send": {"type": "boolean", "description": "True only when the user asked to send; otherwise it is typed and left."},
-                            "field": {"type": "string", "description": "The box, when there are several: \"title\", \"body\", or its placeholder text."},
-                            "add_after": {"type": "boolean", "description": "True only once the user agreed to append to the text in the box."},
-                            "as_is": {"type": "boolean", "description": "True to type it exactly: the user's own words or text already written."}
+                            "app": {"type": "string", "description": "The app's name, when it is not the one they were just in."},
+                            "mention": {"type": "array", "items": {"type": "string"}, "description": "People to tag, by the name the chat shows; each written as @Name in text."},
+                            "send": {"type": "boolean", "description": "true only when this request says to send it; otherwise it is typed and left for them."},
+                            "field": {"type": "string", "description": "The box to type into when the page has several: \"title\", \"body\", or its grey hint as shown (\"Add a title\"). Leave out for the box with the cursor."},
+                            "add_after": {"type": "boolean", "description": "true only once they said to add it after the text already in the box."},
+                            "as_is": {"type": "boolean", "description": "true when these are their words or words already written (a title they gave, text from the screen, a saved piece): typed exactly, never rewritten."}
                         },
                         "required": ["text"]
                     }
@@ -342,14 +342,14 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "type_saved_note",
-                    "description": "Types a piece saved in the user's Notepad back into the app they were in, unchanged. If several notes could match, ask which.",
+                    "description": "Type a piece Jelly wrote, saved in their Notepad, back into the app they were in, word for word: when they ask to bring it back, restore it, put it back or type it again. Never write a new piece for that. Say which saved note you typed; when several could match, ask which one.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "note": {"type": "string", "description": "The saved note's title, or \"last\" for the newest."},
-                            "app": {"type": "string", "description": "The app's name, if not the one they were just in."},
-                            "field": {"type": "string", "description": "The box, when there are several: \"body\", \"title\", or its placeholder text."},
-                            "add_after": {"type": "boolean", "description": "True only once the user agreed to append to the text in the box."}
+                            "note": {"type": "string", "description": "The saved note's title, or \"last\" for the newest piece."},
+                            "app": {"type": "string", "description": "The app's name, when it is not the one they were just in."},
+                            "field": {"type": "string", "description": "The box when the page has several: \"body\", \"title\", or its grey hint as shown."},
+                            "add_after": {"type": "boolean", "description": "true only once they said to add it after the text already in the box."}
                         },
                         "required": ["note"]
                     }
@@ -359,10 +359,10 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "draft_email",
-                    "description": "Proposes an email from the user's Gmail. `to` is a name or address, comma separated for several; an unclear name comes back with the people it could mean. The user chooses Send or Save as draft on a card; nothing is sent before that.",
+                    "description": "Propose an email from the user's Gmail, written in their voice. `to` is a name or an email address (comma separated for several). A name the tool cannot settle comes back as the people it could mean, with evidence; decide from what you know about the user and propose again with that address, asking the user only when the evidence does not settle it. A card shows the email with one button: Send the email when send is true, else Save the draft. Nothing goes out before they press it.",
                     "parameters": {
                         "type": "object",
-                        "properties": {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}},
+                        "properties": {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}, "send": {"type": "boolean", "description": "true when the user asked for it to be sent; otherwise it is saved as a draft."}},
                         "required": ["to", "body"]
                     }
                 }
@@ -371,10 +371,10 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "contacts",
-                    "description": "The user's Google Contacts: finds people by name, email or company, or with no query gives a count and a few of them.",
+                    "description": "The user's Google Contacts: find people by name, email or company (\"who is Maya?\", \"anyone at Acme?\"), or with no query, how many contacts there are and a few of them. Use it with lookup_person when asked about someone.",
                     "parameters": {
                         "type": "object",
-                        "properties": {"query": {"type": "string", "description": "A name, email or company. Empty for a count."}}
+                        "properties": {"query": {"type": "string", "description": "A name, part of a name, an email or a company. Empty to count."}}
                     }
                 }
             }),
@@ -386,7 +386,7 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "calendar",
-                    "description": "The user's Google Calendar events between two dates, with times, titles, guests and call links.",
+                    "description": "The user's Google Calendar events between two dates: times, titles, who is invited, call links. Use for anything about their schedule, meetings or plans on given days.",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -400,12 +400,12 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "documents",
-                    "description": "Lists the user's Google Docs, Sheets and Slides edited in the last six months, newest first. With a name that matches one document, its full text is returned too.",
+                    "description": "The user's Google Docs, Sheets and Slides (edited in the last six months): how many there are and which, newest first. Use to list or count documents, spreadsheets or presentations. Give a name to find one; when one document matches, its full text is returned too: use that to summarise or answer questions about it.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "kind": {"type": "string", "enum": ["docs", "sheets", "slides", "all"], "description": "Which kind. Default all."},
-                            "name": {"type": "string", "description": "Words from the document's name."}
+                            "name": {"type": "string", "description": "Words in the document's name, to narrow the list."}
                         }
                     }
                 }
@@ -414,14 +414,14 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "mail",
-                    "description": "The user's Gmail. With search, searches all their mail and reads the matches in full; with needs_attention, mail judged to need them and replies they owe; otherwise recent mail, newest first.",
+                    "description": "The user's Gmail. With search, Gmail's own search over all their mail, each match read in full. With needs_attention, the mail Smart Jelly judged worth their attention (requests, bills, security, deadlines) and replies they owe. Otherwise their recent mail, newest first: who wrote, the subject, when, and how it starts. Use for any question about their email or inbox.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "needs_attention": {"type": "boolean", "description": "True for mail that needs the user's attention or a reply."},
+                            "needs_attention": {"type": "boolean", "description": "True for 'what needs my attention', 'anything important', 'what should I reply to'."},
                             "days": {"type": "integer", "description": "How many days back, 1 to 30. Default 7."},
-                            "about": {"type": "string", "description": "A sender, subject or words to narrow by."},
-                            "search": {"type": "string", "description": "A Gmail search query over all mail, any date, e.g. 'from:name topic'."}
+                            "about": {"type": "string", "description": "A sender, subject or words to narrow to."},
+                            "search": {"type": "string", "description": "Search ALL of their Gmail, any date, and read the matching mails in full: topic words with the person as from: (what they said or sent) or {from:name to:name} (mail either way), as Gmail's search box takes them ('from:maya launch', '{from:sam to:sam} contract'); bare names also match newsletters that merely mention them. Use for what someone said, asked or sent about something, or a particular email."}
                         }
                     }
                 }
@@ -442,7 +442,7 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "list_agents",
-                    "description": "The user's agents (named helpers that do jobs on websites in their own browser), each with its state, last message and jobs.",
+                    "description": "The user's agents: named helpers, each with its own web browser and chat (Agents in the sidebar), that order, book, post, sign up and fill forms for the user. Lists each with its state (idle, working, waiting for the user), what it last said and the jobs it has been given. Use it when the user asks about an agent by name, what their agents are doing, which agent did something before, or wants something done on a website (then open the agents group to give one the job).",
                     "parameters": {"type": "object", "properties": {}}
                 }
             }),
@@ -450,8 +450,8 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "agent_status",
-                    "description": "What one agent is doing now: its job, step and time spent, whether it waits for the user, its plan, results so far and what is queued.",
-                    "parameters": {"type": "object", "properties": {"name": {"type": "string", "description": "The agent's name."}}, "required": ["name"]}
+                    "description": "What one agent is doing right now: its current job, the site, the step it is on and the minutes spent, whether it is waiting for the user and for what, its plan, the results it has in hand so far, what its last self-review judged (what it has, what is left, whether its way is working, a better way it sees), its recent steps, what is queued to run next, and recent jobs. Read it before answering 'how is X going', 'what is it doing', 'how long will it take' (say what is done and left; never invent a time), or before giving the agent an idea with message_agent.",
+                    "parameters": {"type": "object", "properties": {"name": {"type": "string", "description": "The agent's name, as the user said it."}}, "required": ["name"]}
                 }
             }),
             // Every chat can also talk about the agents, their history
@@ -460,10 +460,10 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "agent_history",
-                    "description": "What the user's agents have done and learned: finished jobs with outcomes, the skills they wrote, and their Library. With a query, the matching chat lines and skill in full. Read-only.",
+                    "description": "What the user's agents have done and know: for one agent (or all, with no name) its finished jobs with dates and outcomes, what it delivered, the skills it wrote from its own work (how it does a kind of task), its Library (files, links and notes it keeps), and with a query the chat lines and the skill that answer it, in full. Use it when the user asks about work an agent did, a past result or list, how an agent does something, what it learned or keeps, or anything that names an agent; and after search_memory finds nothing useful about an agent's work. Only reads; to save skills as a file, export_agent_skills (agents group).",
                     "parameters": {"type": "object", "properties": {
-                        "name": {"type": "string", "description": "The agent's name. Empty for all agents."},
-                        "query": {"type": "string", "description": "What to look for, in a few words. Leave out for an overview."}
+                        "name": {"type": "string", "description": "The agent's name, as the user said it. Empty for all their agents."},
+                        "query": {"type": "string", "description": "What the user wants to know, in a few words (\"the guest list export\", \"how it posts on the launch site\"). Leave out for an overview."}
                     }}
                 }
             }),
@@ -474,7 +474,7 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "export_agent_skills",
-                    "description": concat!("Saves the skills an agent learned as a Markdown file, one per agent, in Downloads, Smart Jelly, Agent skills. It only writes on ", crate::os_words::by_os!("this Mac", "this PC"), "; nothing is sent anywhere."),
+                    "description": concat!("Save what an agent learned (the skills it wrote from its own work: how it does each kind of task) as a file the user keeps: one Markdown file per agent with its brief, then each skill in full with its version and date, in Downloads, Smart Jelly, Agent skills, shown in ", crate::os_words::by_os!("Finder", "File Explorer"), ". Use it when the user asks to export, download, save, back up, copy out or share what an agent learned, its skills or its playbooks. It only writes on ", crate::os_words::by_os!("this Mac", "this PC"), "; nothing is sent anywhere. Say where the file is."),
                     "parameters": {"type": "object", "properties": {
                         "name": {"type": "string", "description": "The agent's name, as the user said it. Empty for every agent, one file each."},
                         "format": {"type": "string", "description": "markdown, the only format. Leave out."}
@@ -485,11 +485,11 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "message_agent",
-                    "description": "Sends one agent a message as if the user typed it: a job, an answer or a correction. Its reply comes back. Set confirmed_by_user only when the user said yes in this turn to an order or payment.",
+                    "description": "Send a message to one agent as if the user typed it in the agent's chat: give it a job (\"reorder yesterday's lunch\"), several jobs in a row (\"submit the app on one listing site, then claim our page on another\": it runs them one after another), answer a question it asked (one of its choices, or the user's own words), steer a running job or hand it an idea (\"use the search box with 'accepted your invitation' instead of scrolling\"), or ask it something. Its reply comes back to relay. For independent tasks, use different agents at the same time (make_agent for a new one); for tasks that depend on each other, send them to one agent with 'then'. A bare YES that would place an order or a payment is passed on only when the user said yes themselves in this turn: set confirmed_by_user true then, never otherwise. In a typed chat that shows them a card, and the yes goes only when they press its button.",
                     "parameters": {"type": "object", "properties": {
                         "name": {"type": "string", "description": "The agent's name."},
-                        "text": {"type": "string", "description": "The message."},
-                        "confirmed_by_user": {"type": "boolean", "description": "True only when the user said yes in this turn to what the message confirms."}
+                        "text": {"type": "string", "description": "The message, in the user's words where they gave them."},
+                        "confirmed_by_user": {"type": "boolean", "description": "True only when the user themselves said yes in this turn to what the message confirms."}
                     }, "required": ["name", "text"]}
                 }
             }),
@@ -497,7 +497,7 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "stop_agent",
-                    "description": "Stops an agent's running job, when the user asks. Nothing is paid.",
+                    "description": "Stop an agent's running job. Nothing is paid. Only when the user asks for it to stop.",
                     "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
                 }
             }),
@@ -505,7 +505,7 @@ pub fn schemas() -> &'static [serde_json::Value] {
                 "type": "function",
                 "function": {
                     "name": "make_agent",
-                    "description": "Creates a new agent with a short name (one to three words) and a brief saying what it does, uses and never does. Prefer an existing agent whose brief fits.",
+                    "description": "Make a new agent when the user asks for one (\"make me an agent that tracks the bakery's weekly reports\"), or when they want several independent website tasks done at once and the agents they have are busy or about something else: a short name of one to three words and a brief saying what it does, what it uses and what it never does. It appears under Agents; message_agent then gives it its first job. Reuse an existing agent whose brief fits before making another.",
                     "parameters": {"type": "object", "properties": {"name": {"type": "string"}, "brief": {"type": "string"}}, "required": ["name", "brief"]}
                 }
             }),
@@ -556,15 +556,15 @@ const GOOGLE_TOOLS: &[&str] = &[
 /// takes longer than a spoken turn can wait; the benchmarks read it too.
 pub const WEB_TOOL: &str = "search_web";
 
-fn web_schema() -> serde_json::Value {
+pub(crate) fn web_schema() -> serde_json::Value {
     serde_json::json!({
         "type": "function",
         "function": {
             "name": WEB_TOOL,
-            "description": "Searches the public web for facts about companies, products, people and news. Not for the user's own life, which is in memory. One question per call.",
+            "description": "Search the public web: what a company, product, service or public person is and does now, its features, prices and docs, news, how two products compare. Not for the user's own life, which is in memory. One clear question per call; several calls for different angles.",
             "parameters": {
                 "type": "object",
-                "properties": {"query": {"type": "string", "description": "The question or search phrase."}},
+                "properties": {"query": {"type": "string", "description": "What to find out, as a plain question or search phrase."}},
                 "required": ["query"]
             }
         }
@@ -627,12 +627,39 @@ fn search_web(args: &serde_json::Value) -> String {
 /// Jelly's own measured speed on this Mac (`speed.rs`).
 pub const SPEED_TOOL: &str = "jelly_speed";
 
+/// The person's connected apps (connectors.rs), for Ask Jelly with no
+/// account: the main app reaches them through its agents (owner,
+/// 2026-12-12: "provide every app connection which has automation/mcp/api
+/// option open").
+pub const CONNECTOR_TOOL: &str = "connector";
+
+/// Offered only with no account and an app connected, naming the apps.
+fn connector_schema(names: &[String]) -> serde_json::Value {
+    serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": CONNECTOR_TOOL,
+            "description": format!("Uses an app the person connected in Settings, Connected apps: {}. With no connector, lists each app's tools and what they take. Reading runs at once. A tool that changes something in the app is not run by this call: it shows the person a card under your answer with every argument, and it runs only when they press the card's button. Give the card's words with it.", names.join(", ")),
+            "parameters": {"type": "object", "properties": {
+                "connector": {"type": "string", "description": "The app's name, as listed."},
+                "tool": {"type": "string", "description": "The tool's name, as listed."},
+                "args": {"type": "object", "description": "The tool's own arguments."},
+                "say": {"type": "string", "description": "For a change: what it will do, in plain words, naming the thing: \"Create an issue in Linear: Fix the login page, in team Web\"."},
+                "button": {"type": "string", "description": "For a change: the button, two to four words starting with the verb: \"Create the issue\", \"Send the message\"."},
+                "who_sees": {"type": "string", "description": "For a change: who will see it or get it, in one sentence: \"Everyone in team Web can see it.\", \"This sends to Rohit right away. It cannot be unsent.\""},
+                "sends_to_people": {"type": "boolean", "description": "For a change: true when it reaches other people at once (a message, an email, an invite)."},
+                "done_line": {"type": "string", "description": "For a change: what the card says once done, past tense: \"Created in Linear: Fix the login page, in team Web\"."}
+            }}
+        }
+    })
+}
+
 fn speed_schema() -> serde_json::Value {
     serde_json::json!({
         "type": "function",
         "function": {
             "name": SPEED_TOOL,
-            "description": "Jelly's own measured speed on this computer over the last 30 days: meeting help, Ask Jelly answers, web searches and voice replies.",
+            "description": "How fast Jelly itself has been on this computer, measured over the last 30 days: live meeting help (first words, whole answer cards, answers that needed the web), Ask Jelly answers and the web searches they made, and voice replies. For any question about Jelly's own speed, latency or slowness, including comparing it with another product.",
             "parameters": {"type": "object", "properties": {}}
         }
     })
@@ -642,7 +669,9 @@ pub fn schemas_for(storage: &Storage) -> Vec<serde_json::Value> {
     let studio = crate::features::enabled(storage, "screen_studio");
     let google = crate::features::enabled(storage, "google_apps");
     let agents = crate::features::enabled(storage, "agents");
-    [web_schema(), speed_schema()].into_iter().chain(schemas().iter().cloned()).collect::<Vec<_>>()
+    let apps = if crate::own_ai::server_off() { crate::connectors::usable_names(storage) } else { Vec::new() };
+    let connector = (!apps.is_empty()).then(|| connector_schema(&apps));
+    [web_schema(), speed_schema()].into_iter().chain(connector).chain(schemas().iter().cloned()).collect::<Vec<_>>()
         .iter()
         .filter(|t| {
             let name = t.pointer("/function/name").and_then(|n| n.as_str()).unwrap_or("");
@@ -859,11 +888,13 @@ pub fn for_agent(storage: &Storage, vectors: &VectorStore, tool: &str, args: &se
                 format!("Yes, type this into {app}{}: {}", if send { " and send it" } else { ", do not send it" }, args.get("text").and_then(|v| v.as_str()).unwrap_or(""))
             };
             crate::actions::set_current_question(Some(asked));
-            let out = handle(storage, vectors, tool, args, now_ms);
+            let out = crate::actions::with_yes_given(|| handle(storage, vectors, tool, args, now_ms));
             crate::actions::set_current_question(Some(before).filter(|q| !q.is_empty()));
             return out;
         }
-        return handle(storage, vectors, tool, args, now_ms);
+        // Said yes on the agent's card: carried out, never a second card in
+        // an Ask Jelly answer running at the same time.
+        return crate::actions::with_yes_given(|| handle(storage, vectors, tool, args, now_ms));
     }
     // The rest propose first (the same check of who is meant, the same
     // voice, the same preview Ask Jelly's card shows), then are carried out.
@@ -916,13 +947,40 @@ pub fn handle(storage: &Storage, vectors: &VectorStore, name: &str, args: &serde
     }
     match name {
         MORE_TOOLS => open_group(storage, args),
+        // Only offered with no account (`connector_schema`).
+        CONNECTOR_TOOL if crate::own_ai::server_off() => crate::connectors::for_ask(storage, args),
         WEB_TOOL => search_web(args),
         SPEED_TOOL => crate::speed::report(storage, now_ms),
         // The user's agents: seen and steered from here.
         "list_agents" => crate::agents::tool_list_agents(),
         "agent_status" => crate::agents::tool_agent_status(args.get("name").and_then(|v| v.as_str()).unwrap_or("")),
         "agent_history" => crate::agent_context::tool_agent_history(storage, args.get("name").and_then(|v| v.as_str()).unwrap_or(""), args.get("query").and_then(|v| v.as_str()).unwrap_or("")),
+        // A yes that would place an order or a payment, in a typed answer:
+        // a card under the answer, sent only on its press, never on the
+        // model's reading of a yes in words (owner, 2026-12-12: "go with A").
+        "message_agent" if crate::actions::in_typed_answer() && args.get("confirmed_by_user").and_then(|v| v.as_bool()) == Some(true) => {
+            let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if name.is_empty() || text.is_empty() {
+                return "message_agent needs the agent's name and the message.".to_string();
+            }
+            crate::actions::propose_agent_yes(name, text)
+        }
         "message_agent" => crate::agents::tool_message_agent(storage, args.get("name").and_then(|v| v.as_str()).unwrap_or(""), args.get("text").and_then(|v| v.as_str()).unwrap_or(""), args.get("confirmed_by_user").and_then(|v| v.as_bool()).unwrap_or(false), ""),
+        // In a typed answer, making or stopping an agent is a card too, run
+        // on its press (owner, 2026-12-12: "yes to giving these actions the
+        // Ask Jelly yes card").
+        "stop_agent" if crate::actions::wants_card() => match crate::agents::stop_card_words(args.get("name").and_then(|v| v.as_str()).unwrap_or("")) {
+            Ok((name, doing)) => crate::actions::told(&crate::actions::propose_stop_agent(&name, &doing)),
+            Err(why) => why,
+        },
+        "make_agent" if crate::actions::wants_card() => {
+            let (name, brief) = (args.get("name").and_then(|v| v.as_str()).unwrap_or(""), args.get("brief").and_then(|v| v.as_str()).unwrap_or(""));
+            match crate::agents::make_agent_refusal(name, brief) {
+                Some(no) => no,
+                None => crate::actions::told(&crate::actions::propose_make_agent(name, brief)),
+            }
+        }
         "stop_agent" => crate::agents::tool_stop_agent(args.get("name").and_then(|v| v.as_str()).unwrap_or("")),
         "make_agent" => crate::agents::tool_make_agent(args.get("name").and_then(|v| v.as_str()).unwrap_or(""), args.get("brief").and_then(|v| v.as_str()).unwrap_or("")),
         "export_agent_skills" => crate::agent_context::tool_export_agent_skills(storage, args),
@@ -1198,6 +1256,12 @@ pub fn handle(storage: &Storage, vectors: &VectorStore, name: &str, args: &serde
             }
             match crate::screen_look::may_send(&format!("User: {asked}")) {
                 Some(no) => format!("{typed} Not sent: {no}"),
+                // Asked to send, in a typed answer: the send waits on a card,
+                // after the same checks (owner, 2026-12-12).
+                None if crate::actions::wants_card() => match crate::actions::propose_send(storage, "", false) {
+                    Ok(a) => format!("{} {}", typed.replace(crate::screen_look::LEFT_UNSENT, ""), crate::actions::told(&a)),
+                    Err(why) => format!("{typed} Not sent: {why}"),
+                },
                 None => match crate::screen_look::send_typed(false) {
                     Ok(sent) => format!("Typed and sent. {sent}"),
                     Err(why) => format!("{typed} Not sent: {why}"),
@@ -1746,5 +1810,25 @@ mod tests {
             assert!(names(&storage).iter().any(|n| n == t), "{t} offered when Studio is on");
         }
         assert!(!studio_blocked(&storage, "draft_x_post"));
+    }
+
+    /// With no account Ask Jelly can use the apps the person connected,
+    /// named in the tool; signed in, the list is as it always was.
+    #[test]
+    fn connected_apps_are_offered_to_ask_jelly_only_with_no_account() {
+        let _g = crate::backend::test_lock();
+        let s = Storage::in_memory_for_tests();
+        s.set_string_setting("connectors", r#"[{"id":"n","name":"Notion","url":"https://mcp.notion.com/mcp","connected":true,"tools":[]},{"id":"o","name":"Old","url":"https://x.example/mcp","connected":true,"off":true,"tools":[]}]"#);
+        crate::backend::set_session_token(None);
+        crate::own_ai::test_mode(Some(None));
+        assert!(!names(&schemas_for(&s)).contains(&CONNECTOR_TOOL.to_string()), "the main app is unchanged");
+        crate::own_ai::test_mode(Some(Some(crate::own_ai::ThinksWith::Claude)));
+        let start = starting_tools(&s);
+        let tool = start.iter().find(|t| t.pointer("/function/name").and_then(|n| n.as_str()) == Some(CONNECTOR_TOOL)).expect("offered from the start");
+        let about = tool.pointer("/function/description").and_then(|d| d.as_str()).unwrap_or("");
+        assert!(about.contains("Notion") && !about.contains("Old"), "{about}");
+        s.set_string_setting("connectors", "[]");
+        assert!(!names(&schemas_for(&s)).contains(&CONNECTOR_TOOL.to_string()), "nothing connected, nothing offered");
+        crate::own_ai::test_mode(None);
     }
 }

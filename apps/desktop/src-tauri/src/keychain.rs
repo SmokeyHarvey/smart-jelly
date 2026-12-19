@@ -241,6 +241,11 @@ pub(crate) mod win {
 
 pub const OPENAI_KEY_ACCOUNT: &str = "cloud-reasoning-api-key-openai";
 pub const DEEPGRAM_KEY_ACCOUNT: &str = "cloud-voice-api-key-deepgram";
+/// The open app's one voice key, whichever service it belongs to, kept as
+/// "service:key" (`voice_key.rs`).
+pub const VOICE_KEY_ACCOUNT: &str = "cloud-voice-api-key";
+/// The open app's image key, kept the same way (`local_images.rs`).
+pub const IMAGE_KEY_ACCOUNT: &str = "image-api-key";
 
 pub fn get_item(account: &str) -> Option<String> {
     #[cfg(test)]

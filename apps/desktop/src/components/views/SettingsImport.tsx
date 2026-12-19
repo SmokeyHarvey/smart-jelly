@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../../lib/tauri";
 import { fileName } from "../../lib/fileName";
+import { OPEN_BUILD } from "../../lib/appName";
+import { BringOverDialog } from "../CarryOn";
 import type { Connector, ImportDone } from "../../types";
 
 /// Notion, which Jelly can read itself for to-dos once it is connected
@@ -98,6 +100,14 @@ export function ImportMemoryCard({ onOpenSupermemory }: { onOpenSupermemory: () 
   useEffect(() => {
     void api.supermemoryStatus().then((s) => setSmOn(s.connected)).catch(() => {});
   }, []);
+  // The open build, with Smart Jelly's data on this computer: a copy of it,
+  // any time (owner, 2026-12-11; bring_over.rs).
+  const [bring, setBring] = useState<{ mac: boolean; last: string | null } | null>(null);
+  const [bringOpen, setBringOpen] = useState(false);
+  useEffect(() => {
+    if (!OPEN_BUILD) return;
+    void api.bringOverCheck().then(setBring).catch(() => {});
+  }, []);
   // A row with no logo keeps the logo's place, so every name lines up.
   const row = (logo: string | null, label: string, desc: string, action: string, onClick: () => void) => (
     <div className="set-row aa-row" key={label}>
@@ -123,8 +133,10 @@ export function ImportMemoryCard({ onOpenSupermemory }: { onOpenSupermemory: () 
         {row("/brand/supermemory.png", "Supermemory", `Your Supermemory, searched when you ask and read to this ${OS.computer}.`, smOn ? "Open" : "Connect", onOpenSupermemory)}
         {row("/brand/granola.png", "Granola", "Your meeting notes and transcripts, from the CSV file Granola makes for you.", "Import", () => setOpen({ kind: "meetings_csv" }))}
         {row("/brand/wispr.png", "Wispr Flow", "What you dictated in Flow, from its data download.", "Import", () => setOpen({ kind: "dictation_zip" }))}
+        {bring && row("/jelly-icon.png", "Bring over from Smart Jelly", `A copy of your memory, to-dos, skills and agents from Smart Jelly on this ${OS.computer}. Smart Jelly keeps everything.${bring.last ? ` ${bring.last}` : ""}`, "Start", () => setBringOpen(true))}
       </div>
       {open && <ImportDialog kind={open.kind} app={open.app} onClose={() => setOpen(null)} />}
+      {bring && bringOpen && <BringOverDialog mac={bring.mac} onClose={() => setBringOpen(false)} />}
     </section>
   );
 }

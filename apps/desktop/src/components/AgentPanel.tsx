@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PRO_ACCOUNT, PRO_LATER } from "../lib/appName";
+import { OPEN_BUILD, PRO_ACCOUNT, PRO_LATER } from "../lib/appName";
 import { OS } from "../lib/os";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../lib/tauri";
@@ -34,6 +34,8 @@ type Work = {
   tasks: Task[];
   job: LineTask | null;
   code: CodingJobView | null;
+  /// Why its coding job couldn't be read, in a plain sentence.
+  codeError: string | null;
   status: AgentStatus | null;
   passes: DreamPass[];
   folders: string[];
@@ -44,6 +46,7 @@ function useAgentWork(agentId: string): [Work, () => void] {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [job, setJob] = useState<LineTask | null>(null);
   const [code, setCode] = useState<CodingJobView | null>(null);
+  const [codeError, setCodeError] = useState<string | null>(null);
   const [status, setStatus] = useState<AgentStatus | null>(null);
   const [passes, setPasses] = useState<DreamPass[]>([]);
   const [folders, setFolders] = useState<string[]>([]);
@@ -51,7 +54,8 @@ function useAgentWork(agentId: string): [Work, () => void] {
     void api.loopStates().then(setLoops).catch(() => {});
     void api.listTasks().then(setTasks).catch(() => {});
     void api.agentCurrentTask(agentId).then(setJob).catch(() => {});
-    void api.agentCode(agentId).then((r) => setCode(r.job)).catch(() => {});
+    // A coding job that can't be read says so, in the app's own words.
+    void api.agentCode(agentId).then((r) => { setCode(r.job); setCodeError(null); }).catch((e) => setCodeError(typeof e === "string" && e ? e : "Its coding job couldn't be read just now. Try again in a moment."));
     void api.agentStatus(agentId).then(setStatus).catch(() => {});
     void api.dreamHistory().then(setPasses).catch(() => {});
   };
@@ -64,7 +68,7 @@ function useAgentWork(agentId: string): [Work, () => void] {
   useEffect(() => {
     if (code) void api.codingStatus().then((s) => setFolders(s.folders.map((f) => f.name))).catch(() => {});
   }, [code]);
-  return [{ loops, tasks, job, code, status, passes, folders }, load];
+  return [{ loops, tasks, job, code, codeError, status, passes, folders }, load];
 }
 
 /// Long text (a job, a routine's prompt) at three lines, with Show more
@@ -156,17 +160,10 @@ export function AgentPanel({ agent, task, tab, onTab, reviewing, onReview, onClo
       </div>
       {tab === "details" && <Details agent={agent} work={work} reload={reload} reviewing={reviewing} onReview={onReview} onChanged={onChanged} onForgotten={onForgotten} />}
       {tab === "skills" && <AgentSkills agent={agent} />}
-      {tab === "library" && (local ? <div className="wp-body ag-body"><p className="ag-muted">A library it hands to websites needs {PRO_ACCOUNT}. {PRO_LATER}</p></div> : <Library agent={agent} />)}
-      {tab === "computer" && (local ? (
-        <div className="ag-computer">
-          <div className="ag-computer-rest">
-            <div className="ag-computer-idle">
-              <Icon name="display" size={26} />
-              <p>A computer of its own, that works while yours is off, needs {PRO_ACCOUNT}. {PRO_LATER} Here {agent.name} works with your AI on this {OS.computer}.</p>
-            </div>
-          </div>
-        </div>
-      ) : <Computer agent={agent} task={task} onChanged={onChanged} />)}
+      {/* No account: its files on this computer (local_library.rs). */}
+      {tab === "library" && <Library agent={agent} local={local} />}
+      {/* No account too: its browser is the agents' Chrome on this computer (local_browser.rs). */}
+      {tab === "computer" && <Computer agent={agent} task={task} onChanged={onChanged} />}
     </aside>
   );
 }
@@ -186,6 +183,13 @@ function Details({ agent, work, reload, reviewing, onReview, onChanged, onForgot
   const [brief, setBrief] = useState(agent.brief);
   const [note, setNote] = useState<string | null>(null);
   const local = useNoAccount();
+  // With no account the Google switch is the agent's use of the Google
+  // apps connected on this computer, shown once they are (owner,
+  // 2026-12-11: "The open app should not lack with anything").
+  const [googleHere, setGoogleHere] = useState(false);
+  useEffect(() => {
+    if (local) void api.googleStatus().then((g) => setGoogleHere(g.available && g.connected)).catch(() => setGoogleHere(false));
+  }, [local]);
   // A routine opened in the panel, like a skill.
   const routines = useRoutines(agent.id);
   const [routine, setRoutine] = useState<string | null>(null);
@@ -195,7 +199,7 @@ function Details({ agent, work, reload, reviewing, onReview, onChanged, onForgot
     setNote(null);
     void api.agentUpdate(agent.id, patch).then(() => { onChanged(); reload(); }).catch((e) => setNote(String(e)));
   };
-  const { loops, tasks, job, code, status, passes } = work;
+  const { loops, tasks, job, code, codeError, status, passes } = work;
 
   // A review opens here, with a way back to the list.
   if (reviewing) {
@@ -281,6 +285,7 @@ function Details({ agent, work, reload, reviewing, onReview, onChanged, onForgot
             <span className="ag-job-meta">{running ? stepLine : `${stepLine}${codeRunning!.branch ? ` · ${codeRunning!.branch}` : ""}`}</span>
           </div>
         )}
+        {codeError && <div className="set-note is-error">{codeError}</div>}
       </section>
 
       {(asking.length > 0 || codeReview) && (
@@ -321,30 +326,28 @@ function Details({ agent, work, reload, reviewing, onReview, onChanged, onForgot
 
       <section className="ag-sec">
         <div className="ag-sec-title">May use</div>
-        {!local && <div className="ag-switch"><span>Your Google sign-in, in its browser</span><Toggle on={agent.may_google} label="Your Google sign-in" onChange={(v) => set({ mayGoogle: v })} /></div>}
+        {(!local || googleHere) && <div className="ag-switch"><span>{local ? "Your Gmail, Calendar, Contacts and Drive" : "Your Google sign-in, in its browser"}</span><Toggle on={agent.may_google} label={local ? "Your Google apps" : "Your Google sign-in"} onChange={(v) => set({ mayGoogle: v })} /></div>}
         {!local && <div className="ag-switch"><span>Jelly’s inbox{agent.agent_email ? <> · <code>{agent.agent_email}</code></> : null}</span><Toggle on={agent.may_inbox} label="Jelly's inbox" onChange={(v) => set({ mayInbox: v })} /></div>}
         {!local && <div className="ag-switch"><span>Your card · asks YES before every charge</span><Toggle on={agent.may_card} label="Your card" onChange={(v) => set({ mayCard: v })} /></div>}
         <div className="ag-switch"><span>Your memory (profile, people, loops)</span><Toggle on={agent.may_memory} label="Your memory" onChange={(v) => set({ mayMemory: v })} /></div>
-        {local && <p className="ag-muted">Your Google sign-in, an inbox and your card need {PRO_ACCOUNT}. {PRO_LATER}</p>}
+        {local && <p className="ag-muted">{OPEN_BUILD ? "An inbox of its own and your card come with Smart Jelly, the app from our website." : `An inbox and your card need ${PRO_ACCOUNT}. ${PRO_LATER}`}</p>}
       </section>
-      {local ? (
-        <section className="ag-sec">
-          <div className="ag-sec-title">Routines</div>
-          <p className="ag-muted">Routines that run by themselves need {PRO_ACCOUNT}. {PRO_LATER}</p>
-        </section>
-      ) : <Routines data={routines} job={job} onOpen={setRoutine} />}
-      {!local && <section className="ag-sec">
+      {/* No account too: they run on this computer (local_routines.rs, owner 2026-12-11). */}
+      <Routines data={routines} job={job} onOpen={setRoutine} paused={agent.state === "paused"} />
+      {/* No account too: the sites the agents' browser on this computer is
+          signed in to, which every agent shares (agent_browser.rs). */}
+      <section className="ag-sec">
         <div className="ag-sec-title">Logins it keeps</div>
-        {(status?.logins ?? []).length === 0 && <p className="ag-muted">None yet. When a site needs you, press Take control on its computer and sign in once; it keeps that login.</p>}
+        {(status?.logins ?? []).length === 0 && <p className="ag-muted">{local ? `None yet. Sign in to a site under Signed in in its Computer tab; every agent on this ${OS.computer} uses that login.` : "None yet. When a site needs you, press Take control on its computer and sign in once; it keeps that login."}</p>}
         {(status?.logins ?? []).map((l) => (
           <div key={l.site} className="ag-switch">
             <span>{l.site.replace(/^www\./, "")} · {ago(l.signed_in_at)}</span>
             <button type="button" className="set-row-action" onClick={() => void api.agentSignOut(agent.id, l.site).then(reload).catch((e) => setNote(String(e)))}>Sign out</button>
           </div>
         ))}
-      </section>}
+      </section>
       <section className="ag-sec ag-row-actions">
-        {local ? null : agent.state === "paused" ? (
+        {agent.state === "paused" ? (
           <button type="button" className="set-row-button" onClick={() => void api.agentResume(agent.id).then(onChanged)}>Resume the agent</button>
         ) : (
           <button type="button" className="set-row-button" onClick={() => void api.agentPause(agent.id).then(onChanged)}>Pause the agent</button>
@@ -381,7 +384,12 @@ function Details({ agent, work, reload, reviewing, onReview, onChanged, onForgot
   );
 }
 
-function Library({ agent }: { agent: Agent }) {
+/// What a file of the agent's on this computer came from (local_library.rs).
+const LOCAL_SOURCE: Record<string, string> = { sheet: "Spreadsheet it saved", code: "From a coding job", ai: "Made with AI", added: "Added by you" };
+
+/// `local`: no account. The files it saved or made on this computer,
+/// newest first, each opened or shown where it is.
+function Library({ agent, local = false }: { agent: Agent; local?: boolean }) {
   const [items, setItems] = useState<AgentLibraryItem[]>([]);
   const [adding, setAdding] = useState<"link" | "text" | null>(null);
   const [name, setName] = useState("");
@@ -390,6 +398,13 @@ function Library({ agent }: { agent: Agent }) {
   const picker = useRef<HTMLInputElement>(null);
   const refresh = () => void api.agentLibrary(agent.id).then(setItems).catch((e) => setNote(String(e)));
   useEffect(() => { refresh(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [agent.id]);
+  // A file it saved or made while the tab is open shows at once.
+  useEffect(() => {
+    const un = listen<string>("agent-library-changed", (e) => { if (e.payload === agent.id) refresh(); });
+    return () => { void un.then((f) => f()); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agent.id]);
+  const show = (it: AgentLibraryItem, reveal: boolean) => void api.agentLibraryOpen(agent.id, it.id, reveal).catch((e) => setNote(String(e)));
   const addText = () => {
     if (!adding || !value.trim()) return;
     void api.agentLibraryAddText(agent.id, adding, name.trim() || (adding === "link" ? value.trim().replace(/^https?:\/\//, "").slice(0, 60) : value.trim().slice(0, 40)), value)
@@ -411,12 +426,14 @@ function Library({ agent }: { agent: Agent }) {
   const iconFor = (k: AgentLibraryItem["kind"]) => (k === "file" ? "paperclip" : k === "link" ? "chevron-right" : "notes");
   return (
     <div className="wp-body ag-body">
-      <p className="ag-muted">What the agent may hand to a site: files it uploads, links it pastes, text it fills in. Images and downloads it kept itself are here too, with where they came from.</p>
+      <p className="ag-muted">{local
+        ? `What the agent saved or made on this ${OS.computer}, newest first: spreadsheets, pictures and files its coding jobs changed. Files, links and text you add here are for it to use on sites.`
+        : "What the agent may hand to a site: files it uploads, links it pastes, text it fills in. Images and downloads it kept itself are here too, with where they came from."}</p>
       {/* Images first, as pictures. */}
       {items.some((it) => it.kind === "file" && it.mime?.startsWith("image/") && !it.mime.includes("svg")) && (
         <div className="ag-lib-images">
           {items.filter((it) => it.kind === "file" && it.mime?.startsWith("image/") && !it.mime.includes("svg")).map((it) => (
-            <LibraryImage key={it.id} agentId={agent.id} item={it} onRemove={() => void api.agentLibraryRemove(agent.id, it.id).then(refresh).catch((e) => setNote(String(e)))} />
+            <LibraryImage key={it.id} agentId={agent.id} item={it} local={local} onRemove={() => void api.agentLibraryRemove(agent.id, it.id).then(refresh).catch((e) => setNote(String(e)))} />
           ))}
         </div>
       )}
@@ -425,11 +442,18 @@ function Library({ agent }: { agent: Agent }) {
           <span className="ag-lib-mark"><Icon name={iconFor(it.kind)} size={16} /></span>
           <span className="ag-lib-text">
             <span className="ag-lib-name">{it.name}</span>
-            <span className="ag-muted">{it.kind === "file" ? `${it.about?.source === "download" ? "Downloaded in a job · " : ""}${it.mime ?? "file"}${it.bytes ? ` · ${Math.round(it.bytes / 1024)} KB` : ""}${it.about?.purpose ? ` · for ${it.about.purpose}` : ""}` : it.kind === "link" ? "Link" : "Text"}</span>
+            {local && it.kind === "file" ? (
+              <span className="ag-muted">{`${LOCAL_SOURCE[it.about?.source ?? ""] ?? "File"}${it.bytes ? ` · ${Math.max(1, Math.round(it.bytes / 1024))} KB` : ""}${it.about?.purpose ? ` · for ${it.about.purpose}` : ""}`}</span>
+            ) : (
+              <span className="ag-muted">{it.kind === "file" ? `${it.about?.source === "download" ? "Downloaded in a job · " : ""}${it.mime ?? "file"}${it.bytes ? ` · ${Math.round(it.bytes / 1024)} KB` : ""}${it.about?.purpose ? ` · for ${it.about.purpose}` : ""}` : it.kind === "link" ? "Link" : "Text"}</span>
+            )}
           </span>
+          {local && it.kind === "file" && <button type="button" className="set-row-action" onClick={() => show(it, false)}>Open</button>}
+          {local && it.kind === "file" && <button type="button" className="set-row-action" onClick={() => show(it, true)}>Show in {OS.files}</button>}
           <button type="button" className="set-row-action" onClick={() => void api.agentLibraryRemove(agent.id, it.id).then(refresh).catch((e) => setNote(String(e)))}>Remove</button>
         </div>
       ))}
+      {/* No account too: kept on this computer (local_library.rs). */}
       {adding ? (
         <div className="ag-add">
           <input className="ag-input" placeholder="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} />
@@ -452,7 +476,9 @@ function Library({ agent }: { agent: Agent }) {
         </div>
       )}
       {note && <div className="set-note is-error">{note}</div>}
-      <p className="ag-muted ag-foot"><Icon name="eye" size={12} /> Kept sealed on the line so the computer can use them while your {OS.computer} is off.</p>
+      <p className="ag-muted ag-foot"><Icon name="eye" size={12} /> {local
+        ? `Kept on this ${OS.computer}. Remove takes a file off this list and leaves the file where it is.`
+        : `Kept sealed on the line so the computer can use them while your ${OS.computer} is off.`}</p>
     </div>
   );
 }
@@ -561,15 +587,15 @@ function when(iso: string | null | undefined): string {
 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/// "Every day at 9:00 AM", "Every 6 hours", from the schedule's own words.
+/// "Every day at 9:00 AM", "Every weekday at 9:00 AM", "Every 6 hours",
+/// from the schedule's own words, each time in the person's own clock.
 function scheduleWords(every: string): string {
-  const m = every.match(/^daily at (\d{1,2}):(\d{2})$/);
-  if (m) {
+  const clock = (h: string, m: string) => {
     const d = new Date();
-    d.setHours(Number(m[1]), Number(m[2]), 0, 0);
-    return `Every day at ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
-  }
-  return cap(every);
+    d.setHours(Number(h), Number(m), 0, 0);
+    return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  };
+  return cap(every.replace(/^daily at /, "every day at ").replace(/\b(\d{1,2}):(\d{2})\b/g, (_, h: string, m: string) => clock(h, m)));
 }
 
 const MAY_SHORT = { read: "reads only", draft: "drafts only", act: "acts after your OK" } as const;
@@ -583,6 +609,8 @@ const SKIP_WORDS: Record<string, string> = {
   credits: "your credits were used up",
   busy: "another job was running",
   plan: "your plan did not include it",
+  paused: "the agent was paused",
+  no_ai: "your AI was not set up",
 };
 
 type RoutineEvent =
@@ -599,17 +627,19 @@ function eventsOf(r: AgentRoutine, runs: AgentRoutineRuns | null): RoutineEvent[
   return out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
-/// The routine's run that is live now: its job's goal starts with the
-/// routine's own name (the Worker writes it so).
+/// The routine's run that is live now: its job's goal names the routine
+/// first (the Worker, and this computer after "THE MESSAGE:", write it so).
 function liveRun(r: AgentRoutine, job: LineTask | null): LineTask | null {
   if (!job || ["done", "failed", "stopped"].includes(job.state)) return null;
-  return job.goal.startsWith(`ROUTINE "${r.label}"`) ? job : null;
+  return job.goal.startsWith(`ROUTINE "${r.label}"`) || job.goal.startsWith(`THE MESSAGE: ROUTINE "${r.label}"`) ? job : null;
 }
 
 type Status = { dot: "on" | "off" | "run" | "wait"; word: string };
-function statusOf(r: AgentRoutine, runs: AgentRoutineRuns | null, job: LineTask | null): Status {
+function statusOf(r: AgentRoutine, runs: AgentRoutineRuns | null, job: LineTask | null, paused = false): Status {
   const live = liveRun(r, job);
   if (live) return live.awaiting ? { dot: "wait", word: "Waits for you" } : { dot: "run", word: "Running now" };
+  // A paused agent runs none of its routines, and says so.
+  if (r.enabled && paused) return { dot: "off", word: "The agent is paused" };
   if (r.enabled && runs?.waiting_for_mac.some((w) => w.routine_id === r.id)) return { dot: "wait", word: `Waiting for your ${OS.computer}` };
   return r.enabled ? { dot: "on", word: "On" } : { dot: "off", word: "Paused" };
 }
@@ -636,20 +666,21 @@ function runLine(e: RoutineEvent): string {
 
 /// Jobs the agent runs by itself on a schedule: each with its schedule, one status line from what was kept,
 /// and its switch. A row opens the routine in the panel.
-export function Routines({ data, job, onOpen }: { data: RoutinesData; job: LineTask | null; onOpen: (id: string) => void }) {
+export function Routines({ data, job, onOpen, paused = false }: { data: RoutinesData; job: LineTask | null; onOpen: (id: string) => void; paused?: boolean }) {
   const { rows, runs, note } = data;
+  const local = useNoAccount();
   return (
     <section className="ag-sec">
       <div className="ag-sec-title">Routines</div>
       {rows === null && <p className="ag-muted">Reading…</p>}
-      {rows && rows.length === 0 && <p className="ag-muted">None. Ask it in the chat: “keep checking who accepted my LinkedIn invites every 2 hours and have a draft ready.” It runs by itself, with your {OS.computer} on or off, and tells you only when something is new.</p>}
+      {rows && rows.length === 0 && <p className="ag-muted">None. Ask it in the chat: “keep checking who accepted my LinkedIn invites every 2 hours and have a draft ready.” {local ? `It runs by itself while this ${OS.computer} is on and Smart Jelly is open, and tells you only when something is new.` : `It runs by itself, with your ${OS.computer} on or off, and tells you only when something is new.`}</p>}
       {rows?.map((r) => {
-        const st = statusOf(r, runs, job);
+        const st = statusOf(r, runs, job, paused);
         const live = st.dot === "run" || st.dot === "wait";
         const line = [
           st.word,
           lastWords(eventsOf(r, runs)[0]),
-          r.enabled && !live ? `next ${when(r.next_run_at)}` : null,
+          r.enabled && !live && !paused ? `next ${when(r.next_run_at)}` : null,
           r.may ? MAY_SHORT[r.may] : null,
         ].filter(Boolean).join(" · ");
         return (
@@ -687,7 +718,8 @@ function RoutineDetail({ agent, data, job, id, onBack }: { agent: Agent; data: R
       </div>
     );
   }
-  const st = statusOf(r, data.runs, job);
+  const paused = agent.state === "paused";
+  const st = statusOf(r, data.runs, job, paused);
   const live = liveRun(r, job);
   const events = eventsOf(r, data.runs).slice(0, 10);
   const fail = (e: unknown) => setSaid(String(e));
@@ -703,7 +735,7 @@ function RoutineDetail({ agent, data, job, id, onBack }: { agent: Agent; data: R
   // Routines change from the chat (the same name again changes it), so
   // Edit starts that message in the composer.
   const edit = () => window.dispatchEvent(new CustomEvent("agent-compose", { detail: { agentId: agent.id, text: `Change the routine "${r.label}": ` } }));
-  const next = live ? "After this run" : !r.enabled ? "Not while paused" : `${cap(when(r.next_run_at))}${r.mac_only ? `, when your ${OS.computer} is on` : ""}`;
+  const next = live ? "After this run" : !r.enabled ? "Not while paused" : paused ? `Not while ${agent.name} is paused` : `${cap(when(r.next_run_at))}${r.mac_only ? `, when your ${OS.computer} is on` : ""}`;
   return (
     <div className="wp-body ag-body sk-panel ag-rt">
       <div className="sk-bar"><button type="button" className="ag-back" onClick={onBack}><Icon name="chevron-right" size={15} style={{ transform: "rotate(180deg)" }} /> Routines</button></div>
@@ -909,6 +941,11 @@ function Computer({ agent, task, onChanged }: { agent: Agent; task: LineTask | n
           })}
         </div>
       )}
+      {/* The sign ins stay in sight while a job runs too, so a site the
+          agent needs can be signed in to in a real window right away
+          (owner, 2026-12-11: "give it a proper section so that I can see
+          it every time"). */}
+      {running && <div className="ag-computer-signins"><AgentSignIns agentName={agent.name} /></div>}
       <footer className="wp-foot">
         <span className="wp-note"><Icon name="eye" size={13} /> Card fields are hidden from the AI.</span>
         <span className="wp-grow" />

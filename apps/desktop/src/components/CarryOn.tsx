@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { api, type CarryOnCheck } from "../lib/tauri";
 import { OPEN_BUILD } from "../lib/appName";
 import { isWindows } from "../lib/os";
@@ -68,7 +69,7 @@ export function CarriedDialog({ text, pickAi, onOpen, onPickAi }: { text: string
         <Head id="co-done-title" title={OPEN_BUILD ? "You're on Open Smart Jelly" : "You're on Smart Jelly"} />
         <div className="im-step"><div className="im-body">
           <p className="im-text">{text}</p>
-          {OPEN_BUILD && <p className="im-fine">Your phone, agents that work while your computer is off, and sync stay with Smart Jelly.</p>}
+          {OPEN_BUILD && <p className="im-fine">Your phone away from home, agents that work while your computer is off, and sync stay with Smart Jelly.</p>}
         </div></div>
         <div className="im-foot">
           {pick
@@ -122,6 +123,64 @@ export function CarryFromPro({ mac, onCancel }: { mac: boolean; onCancel?: () =>
             <button type="button" className="set-row-button is-primary" disabled={moving} onClick={carryOn}>{moving ? "Moving…" : "Carry on"}</button>
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/// "Bring over from Smart Jelly" from Settings in the open build (owner,
+/// 2026-12-11): the same dialog as Carry on, for a copy. Smart Jelly keeps
+/// everything; the app restarts when the copy is ready (bring_over.rs).
+export function BringOverDialog({ mac, onClose }: { mac: boolean; onClose: () => void }) {
+  const [copying, setCopying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // How far the copy is, from the app (bring_over.rs `Progress`; owner,
+  // 2026-12-12: "a progress bar here instead").
+  const [progress, setProgress] = useState<{ done: number; step: string }>({ done: 0, step: "Copying your memory" });
+  useEffect(() => {
+    if (!copying) return;
+    let off: (() => void) | undefined;
+    let gone = false;
+    void listen<{ done: number; step: string }>("bring-over-progress", (e) => setProgress(e.payload))
+      .then((f) => { if (gone) f(); else off = f; })
+      .catch(() => {});
+    return () => { gone = true; off?.(); };
+  }, [copying]);
+  const start = () => {
+    setProgress({ done: 0, step: "Copying your memory" });
+    setCopying(true);
+    setError(null);
+    // On success the app restarts with the copy in, and this never answers.
+    api.bringOverStart()
+      .catch((e) => {
+        setError(String(e));
+        setCopying(false);
+      });
+  };
+  const pct = Math.round(Math.min(1, Math.max(0, progress.done)) * 100);
+  return (
+    <div className="cg-modal-backdrop">
+      <div className="cg-modal im-modal is-small" role="dialog" aria-modal="true" aria-labelledby="bo-title">
+        <Head id="bo-title" title="Bring over from Smart Jelly" />
+        <div className="im-step"><div className="im-body">
+          <p className="im-text">Jelly copies what Smart Jelly on this computer knows: your memory, the people in it, to-dos, notes, meetings and chats, and your agents with their chats, skills and what they learned. Everything you did here stays.</p>
+          <p className="im-fine">Smart Jelly keeps everything and works as before. Saved passwords and connected apps need signing in again here. This app restarts when the copy is ready.{mac && " macOS will ask up to twice to share Smart Jelly's keys. Press Always Allow each time."}</p>
+          {copying && (
+            <>
+              <div className="lt-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={progress.step}>
+                <div className="lt-bar is-action"><i style={{ width: `${pct}%` }} /></div>
+              </div>
+              <p className="im-fine">{progress.step}</p>
+            </>
+          )}
+        </div></div>
+        {error && <p className="im-fine is-error" role="alert">{error}</p>}
+        {!copying && (
+          <div className="im-foot">
+            <button type="button" className="set-row-action" onClick={onClose}>Cancel</button>
+            <button type="button" className="set-row-button is-primary" onClick={start}>Bring over</button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -817,7 +817,7 @@ pub(crate) fn context_budget() -> (usize, usize) {
 const MAX_CONTEXT_CHARS_PER_SOURCE: usize = 900;
 
 /// Added to the question when the answer refused without one lookup.
-const LOOK_FIRST: &str = crate::named_prompt!("commands.look_first", "You answered without looking. Before answering, call your tools (mail, search_memory, lookup_person, contacts) for what the QUESTION is about. If it asks you to draft, write, make, book or send something, never reply with the refusal sentence: work from what you find, or say what you could not find and offer to write it anyway.");
+const LOOK_FIRST: &str = crate::named_prompt!("commands.look_first", "YOU HAVE NOT LOOKED YET. Before answering, call your tools for what the QUESTION is about (mail, search_memory, lookup_person, contacts). A request to draft, write, make, book or send something is never answered with the refusal sentence: do it from what you find, or say plainly what you could not find and offer to write it anyway.");
 
 pub(crate) const REFUSAL: &str =
     "I don't have enough information from what I've observed to answer that.";
@@ -2932,7 +2932,10 @@ pub fn get_session_turns(app: AppHandle, storage: State<Storage>, session_id: St
 /// that silently does nothing.
 #[tauri::command]
 pub fn check_voice_available() -> bool {
-    let ok = speech::VoiceListener::on_device_supported();
+    // With no account the overlay listens only through a voice key whose
+    // Talk takes turns (`voice_key::VoiceService::talks_in_real_time`);
+    // never the computer's own recogniser (owner, 2026-12-12).
+    let ok = if crate::own_ai::server_off() { speech::cloud_turns_available() } else { speech::VoiceListener::on_device_supported() };
     println!("[voice] check_voice_available -> {ok}");
     ok
 }
@@ -3213,10 +3216,14 @@ fn speak_out(app: AppHandle, text: String, continuous: bool) {
     // on screen stays verbatim, this only shapes what the synthesiser
     // reads (see `voice_out::speakable`).
     let shaped = crate::voice_out::speakable(&text);
-    if continuous {
-        crate::voice_out::speak_continuous(&shaped);
-    } else {
-        crate::voice_out::speak(&shaped);
+    // Part of this answer was said as it was written (Talk taking turns in
+    // the Mac's voice): only the rest, after it, never from the top again.
+    let rest = if continuous { None } else { crate::voice_out::rest_of_answer(&text) };
+    let all_said = rest.as_deref().is_some_and(|r| r.trim().is_empty());
+    match rest {
+        Some(rest) => crate::voice_out::speak_after(&crate::voice_out::speakable(&rest)),
+        None if continuous => crate::voice_out::speak_continuous(&shaped),
+        None => crate::voice_out::speak(&shaped),
     }
     std::thread::spawn(move || {
         // `speak` is asynchronous, so `is_speaking` is briefly false
@@ -3230,7 +3237,8 @@ fn speak_out(app: AppHandle, text: String, continuous: bool) {
         // via its pending flag -- but a slow round trip can take longer,
         // and giving up early re-arms the microphone right as Jelly starts
         // talking, which is how an assistant ends up answering itself.
-        while !crate::voice_out::is_speaking() && started_by.elapsed() < std::time::Duration::from_secs(8) {
+        // Nothing new to say: whatever is still being said is waited out.
+        while !all_said && !crate::voice_out::is_speaking() && started_by.elapsed() < std::time::Duration::from_secs(8) {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
         // The moment speech is actually audible, tell the overlay so its
@@ -3592,6 +3600,10 @@ pub fn rename_chat(app: AppHandle, storage: State<Storage>, chat_id: String, tit
 /// voice turn, so a frozen window here is a frozen overlay mid-sentence.
 #[tauri::command]
 pub async fn ask_routed(app: AppHandle, question: String, session_id: String) -> RoutedAnswer {
+    // Talk taking turns in the Mac's voice: the answer is said a sentence
+    // at a time as it is written (`voice_out::answer_so_far`). The refusal
+    // waits, since it is asked again after a lookup.
+    crate::voice_out::answer_begins(&session_id, &[REFUSAL]);
     tauri::async_runtime::spawn_blocking(move || ask_routed_inner(&app, question, session_id, false))
         .await
         .unwrap_or_else(|e| RoutedAnswer {
@@ -4193,7 +4205,11 @@ fn memory_answer(storage: &Storage, vectors: &VectorStore, question: &str, sessi
             match crate::agents::app() {
                 Some(app) => {
                     let (app, chat) = (app.clone(), session_id.to_string());
-                    let sink: std::rc::Rc<dyn Fn(&str)> = std::rc::Rc::new(move |so_far: &str| emit_chat_stream(&app, &chat, so_far));
+                    let sink: std::rc::Rc<dyn Fn(&str)> = std::rc::Rc::new(move |so_far: &str| {
+                        emit_chat_stream(&app, &chat, so_far);
+                        // Said as it is written, when Talk takes turns.
+                        crate::voice_out::answer_so_far(&chat, so_far);
+                    });
                     crate::openai::with_stop_key(session_id, || crate::openai::with_text_sink(sink, || ask_jelly_core(storage, vectors, question, Some(session_id.to_string()), crate::jobs::now_ms())))
                 }
                 None => crate::openai::with_stop_key(session_id, || ask_jelly_core(storage, vectors, question, Some(session_id.to_string()), crate::jobs::now_ms())),
@@ -5313,8 +5329,8 @@ pub fn accept_meeting_notes(
     key: Option<String>,
 ) -> Result<(), String> {
     use tauri::Emitter;
-    if let Some(why) = crate::backend::voice_unavailable_reason() {
-        return Err(why.to_string());
+    if !crate::backend::meeting_notes_available() {
+        return Err(crate::backend::meeting_notes_unavailable_reason().unwrap_or("Meeting notes can't be taken on this computer.").to_string());
     }
     audio.saw_meeting();
     audio.start(Some(app.clone()))?;
@@ -5753,7 +5769,31 @@ pub fn delete_jelly_note(storage: State<Storage>, vectors: State<VectorStore>, i
 
 /// What a meeting summary is asked for: notes by topic, then Decisions and
 /// Follow-ups, as `summary_md.rs` renders them.
-const MEETING_SUMMARY_SYSTEM: &str = crate::named_prompt!("commands.meeting_summary_system", "You write the notes for a meeting from an automatic transcript, for the person who was in it.\n\nSpeakers: `You:` lines are the reader's own words. `Others:` lines are everyone else together, so you cannot tell them apart: write \"someone\" for them. When the call had one other person, their lines carry their name and WITH names them, so use the name. Say \"you\" for what the reader said or agreed to.\n\nKNOWN NAMES lists people, projects and terms the reader's memory already holds. Spell them as given, and use one in place of a word that is plainly a mishearing of it, but only when it sounds like it.\n\nThe transcript is rough: names are misspelt and words are wrong or missing. Read through that as a person would, summarise what is clear and leave out what is not. Never invent a detail and never guess a name.\n\nFormat, in Markdown: open with two or three sentences on what the meeting was about. Then use `##` headings named after the real topics, as many as the conversation had, with bullets under each and a bullet indented two spaces for a supporting detail. Include what was discussed, not only what was decided, and keep numbers and open questions as uncertain as the transcript leaves them. End with two sections under exactly these headings: **Decisions**, what was settled and by whom, and **Follow-ups**, who owes what and by when if a time was said. Leave out any section, these two included, that the transcript gives nothing for.\n\nWhen the prompt has `Your notes:`, those are the reader's own lines. Keep each one as its own bullet, word for word, under the topic it belongs to, and add what the transcript says around them. Trust their spelling of names.\n\nIf there is truly nothing to work with, only a few disconnected words, reply with exactly NO_CONTENT and nothing else. Otherwise write a short, careful summary.");
+const MEETING_SUMMARY_SYSTEM: &str = crate::named_prompt!("commands.meeting_summary_system", "You summarise a meeting from an automatic transcript, the way a sharp colleague's notes would read: organised by what was actually talked about, not forced into a fixed template.\n\
+\n\
+WHO SAID WHAT. Every line is labelled. `You:` is the person you are writing for: their own microphone. `Others:` is everyone else in the call, captured together, so you cannot tell one of them from another. On a call with one other person, their lines carry their name instead (`Maya:`), and WITH names them: write \"Maya agreed to...\", never \"someone\" or \"others\" for a person who is named.\n\
+\n\
+Use those labels. Say \"you agreed to...\" for a You line and \"someone agreed to...\" for an Others line. Never say \"one participant\" about something the reader themselves said: a note that cannot tell the reader what THEY committed to has lost the most useful thing in the meeting.\n\
+\n\
+KNOWN NAMES lists people and things the reader's own memory already knows: their name, the people on the call, their projects and products, and the terms they use. Spell these exactly as given. When the transcript has a word that is plainly one of them misheard (\"Smart Chili\" for Smart Jelly, \"Marla\" for Marta), write the known name. Never change a word to a known name it does not sound like.\n\
+\n\
+The transcript is imperfect: it was produced from call audio, so names are often misspelt and some words are wrong or missing. Work with what is there. Never invent a detail to make the summary read better, and never guess at a name you cannot read: say \"someone\" instead.\n\
+\n\
+Some of the speech may be in a language the recogniser does not handle, and it renders that as English-shaped nonsense rather than failing. If a passage reads as confident gibberish, leave it out rather than inventing a meaning for it.\n\
+\n\
+STRUCTURE. Open with two or three sentences on what the meeting was about. Then organise the rest under however many `##` headings the actual conversation calls for, named after its real topics (\"Payout System\", \"Product Feedback\", whatever it actually was), not generic labels like \"Discussion\". A meeting with three distinct threads gets three headings; a meeting that was really one conversation gets one, or none. Under each heading, bullets carry the substance, with a nested bullet (indent two spaces) for a supporting detail that belongs to the point above it rather than standing on its own.\n\
+\n\
+Everything genuinely discussed belongs somewhere, not only what got decided or assigned. An idea raised, a number mentioned, an open question, something compared or benchmarked: these are real content, and dropping them because they fit no fixed slot loses information the reader was in the room for. Keep a real number or an unresolved detail exactly as ambiguous as the transcript leaves it: \"294 or 295, unclear which is final\" is more honest and more useful than silently picking one.\n\
+\n\
+End with two more sections, always last, always under these exact headings: **Decisions**, only what was actually settled, each with who settled it, and **Follow-ups**, who owes what, and by when if a time was said. Vary the sentence openings across bullets in both (\"someone will...\", \"they still need to...\", \"the next step is...\") rather than starting every line with the same phrase: a list that reads like an auto-filled template is exactly what this is not meant to be.\n\
+\n\
+Drop any heading entirely rather than filling it with things the transcript does not support, including Decisions or Follow-ups if nothing real happened in that meeting. An empty section is honest; a padded one is not.\n\
+\n\
+Summarise what is actually there. The transcript being rough is expected, not a reason to decline: half-sentences, repeated fragments and stray words are normal in automatic transcription, and you should read through them the way a person would. Where a passage is unclear, summarise the part that is clear and leave the rest out.\n\
+\n\
+THE READER'S OWN NOTES. When the prompt includes `Your notes:`, those are lines the reader typed during or after the call, and they are the skeleton of the summary. Keep every one of them as its own bullet, word for word: same words, same order of words, no rephrasing, no merging two into one, placed under the topic it belongs to. Put what the transcript adds around them: as nested bullets under the line it explains, or as separate bullets. Their notes may name things the transcript garbled; trust their spelling of names.\n\
+\n\
+Only refuse if there is genuinely no content to work with: a handful of disconnected words and nothing else. In that one case reply with exactly NO_CONTENT and nothing else. Otherwise a short, hedged summary is far more useful than a refusal.");
 
 /// What the model replies when a transcript cannot be summarised.
 ///
@@ -6986,17 +7026,38 @@ pub fn build_environment() -> Option<String> {
 /// reasoning pass. All persisted + pushed into the live cache.
 #[tauri::command(async)]
 pub fn get_jelly_voice(storage: State<Storage>) -> String {
+    // Jelly's own voice out of reach (no voice key, no account): the
+    // computer's voice it speaks with now.
+    if !crate::agent::voice_reachable() {
+        // No account and no voice key: no voice at all (owner, 2026-12-12).
+        if crate::own_ai::server_off() {
+            return String::new();
+        }
+        return crate::voice_out::system_voice_now().unwrap_or_default();
+    }
     let stored = storage.get_string_setting("jelly_voice", crate::agent::DEFAULT_VOICE);
-    // A name from the old provider reads back as the default, so the
-    // dropdown never shows a choice that cannot be spoken.
-    if crate::agent::VOICES.iter().any(|(id, _)| *id == stored) {
+    // A name from the old provider, or another voice service's, reads back
+    // as the default, so the dropdown never shows a choice that cannot be
+    // spoken.
+    if crate::agent::is_voice_choice(&stored) {
         stored
     } else {
-        crate::agent::DEFAULT_VOICE.to_string()
+        crate::agent::voice_model()
     }
 }
 #[tauri::command(async)]
 pub fn set_jelly_voice(storage: State<Storage>, voice: String) -> String {
+    // A voice of this computer's, from the picker when Jelly's own is out
+    // of reach: kept as the on-device voice, and Jelly's own pick stays.
+    // With no account there is no computer's voice to keep.
+    if !crate::agent::is_voice_choice(&voice) {
+        if crate::own_ai::server_off() {
+            return crate::agent::voice_model();
+        }
+        storage.set_string_setting("jelly_local_voice", &voice);
+        crate::persona::set_local_voice(Some(voice.clone()));
+        return voice;
+    }
     storage.set_string_setting("jelly_voice", &voice);
     crate::persona::set_voice(Some(voice.clone()));
     voice
@@ -7005,6 +7066,15 @@ pub fn set_jelly_voice(storage: State<Storage>, voice: String) -> String {
 /// The voices Jelly can speak with, `[id, label]` each.
 #[tauri::command(async)]
 pub fn list_jelly_voices() -> Vec<[String; 2]> {
+    // Only voices that can be heard here: the computer's own when Jelly's
+    // own voice is out of reach (no voice key, no account).
+    if !crate::agent::voice_reachable() {
+        // No account and no voice key: none (owner, 2026-12-12).
+        if crate::own_ai::server_off() {
+            return Vec::new();
+        }
+        return crate::voice_out::system_voice_choices();
+    }
     crate::agent::voice_choices()
 }
 
@@ -7068,7 +7138,14 @@ pub fn preview_jelly_voice(voice: Option<String>) {
         const SAMPLE: &str = "Hi, I'm Jelly. This is how I'll sound.";
         // A named voice is heard without being chosen; none means the
         // chosen one, as before.
-        if voice.is_some() {
+        if let Some(v) = voice.as_deref() {
+            // One of this computer's voices, from the picker.
+            if !crate::agent::is_voice_choice(v) {
+                if !crate::own_ai::server_off() {
+                    crate::voice_out::preview_system(SAMPLE, v);
+                }
+                return;
+            }
             crate::voice_out::stop();
             if crate::agent::speak_text_in(SAMPLE, voice.as_deref()) {
                 return;
@@ -7606,6 +7683,31 @@ pub struct OwnKeys {
     /// Whether the voice features can run right now, and why not.
     pub voice_available: bool,
     pub voice_off_reason: Option<String>,
+    /// The key pictures are made with, with no account (`local_images.rs`).
+    pub image: Option<ImageKeyStatus>,
+    /// "Use my key for background work", and whether a key can do it.
+    pub background_on_key: bool,
+    pub background_key_ready: bool,
+    /// The voice key, whichever service it is from (`voice_key.rs`).
+    pub voice: Option<VoiceKeyStatus>,
+}
+
+#[derive(serde::Serialize)]
+pub struct VoiceKeyStatus {
+    pub masked: String,
+    pub verified_at: Option<i64>,
+    /// Whether Talk takes turns on this key (speak, pause, answer) rather
+    /// than talking in real time. The service is never named to the person
+    /// (owner, 2026-12-12: "Do not name the voice key by any brand").
+    pub takes_turns: bool,
+}
+
+#[derive(serde::Serialize)]
+pub struct ImageKeyStatus {
+    pub masked: String,
+    pub verified_at: Option<i64>,
+    /// "OpenAI", "Google" or "xAI": the service that took the key.
+    pub service: &'static str,
 }
 
 fn masked_key(key: &str) -> String {
@@ -7635,7 +7737,82 @@ fn own_keys_now(storage: &Storage) -> OwnKeys {
         prefer_relay: crate::backend::prefer_relay(),
         voice_available: crate::backend::voice_available(),
         voice_off_reason: crate::backend::voice_unavailable_reason().map(str::to_string),
+        image: crate::local_images::image_key().map(|(maker, k)| ImageKeyStatus {
+            masked: masked_key(&k),
+            verified_at: Some(storage.get_int_setting("own_image_verified_at", 0)).filter(|t| *t > 0),
+            service: maker.says(),
+        }),
+        background_on_key: crate::backend::background_on_key(),
+        background_key_ready: crate::backend::background_text_key().is_some(),
+        voice: crate::backend::own_voice_key().map(|(service, k)| VoiceKeyStatus {
+            masked: masked_key(&k),
+            verified_at: Some(storage.get_int_setting("own_voice_verified_at", storage.get_int_setting("own_deepgram_verified_at", 0))).filter(|t| *t > 0),
+            takes_turns: !service.talks_in_real_time(),
+        }),
     }
+}
+
+/// The open app's one voice key: which service it is from is asked of the
+/// services themselves (`voice_key::detect`), then it is kept in the
+/// Keychain. Owner, 2026-12-12: "a general voice model key where user can
+/// add any key of his choice for voice".
+#[tauri::command]
+pub async fn set_voice_key(storage: State<'_, Storage>, key: String) -> Result<OwnKeys, String> {
+    let key = key.trim().to_string();
+    if key.is_empty() {
+        return Err("Paste the key first.".to_string());
+    }
+    let service = crate::voice_key::detect(&key).await.map_err(str::to_string)?;
+    crate::voice_key::save(service, &key)?;
+    crate::backend::set_own_voice_key(Some((service, key)));
+    storage.set_bool_setting("own_keys_saved", true);
+    storage.set_int_setting("own_voice_verified_at", now_ms_i64());
+    println!("[keys] voice key saved and verified ({})", service.id());
+    Ok(own_keys_now(&storage))
+}
+
+#[tauri::command(async)]
+pub fn clear_voice_key(storage: State<Storage>) -> OwnKeys {
+    crate::voice_key::forget();
+    crate::backend::set_own_voice_key(None);
+    storage.set_int_setting("own_voice_verified_at", 0);
+    storage.set_int_setting("own_deepgram_verified_at", 0);
+    crate::agent::stop_session();
+    println!("[keys] voice key removed; every voice feature is off");
+    own_keys_now(&storage)
+}
+
+/// The image key, with no account: which service it is for is found by
+/// asking each in turn (`local_images::check_key`).
+#[tauri::command(async)]
+pub fn set_image_key(storage: State<Storage>, key: String) -> Result<OwnKeys, String> {
+    let key = key.trim().to_string();
+    if key.is_empty() {
+        return Err("Paste the key first.".to_string());
+    }
+    let maker = crate::local_images::check_key(&key)?;
+    crate::local_images::save_image_key(maker, &key)?;
+    storage.set_bool_setting("own_keys_saved", true);
+    storage.set_int_setting("own_image_verified_at", now_ms_i64());
+    println!("[keys] image key saved and verified ({})", maker.says());
+    Ok(own_keys_now(&storage))
+}
+
+#[tauri::command(async)]
+pub fn clear_image_key(storage: State<Storage>) -> OwnKeys {
+    crate::local_images::forget_image_key();
+    storage.set_int_setting("own_image_verified_at", 0);
+    println!("[keys] image key removed");
+    own_keys_now(&storage)
+}
+
+/// "Use my key for background work", off by default (owner, 2026-12-12).
+#[tauri::command(async)]
+pub fn set_background_on_key(storage: State<Storage>, on: bool) -> OwnKeys {
+    storage.set_bool_setting("background_on_key", on);
+    crate::backend::set_background_on_key(on);
+    println!("[keys] background work on their key: {on}");
+    own_keys_now(&storage)
 }
 
 /// Billing's "how Smart Jelly thinks": the relay (the plan, counted

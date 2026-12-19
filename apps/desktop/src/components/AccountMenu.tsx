@@ -7,6 +7,7 @@ import { api, type PhoneDevice, type PlanStatus, type UpdateState } from "../lib
 import { isFreeCredits, onPlan, planNow, refreshPlan } from "../lib/plan";
 import { useFeatures } from "../lib/features";
 import { useOwnAi } from "../lib/accountMode";
+import { OPEN_BUILD } from "../lib/appName";
 import { Icon } from "./Icon";
 import type { GuardState, NavView } from "../types";
 
@@ -152,7 +153,8 @@ export function AccountMenu({
           <div className="acct-menu-head">
             <span className="acct-avatar is-lg">{initial}</span>
             <div className="acct-menu-id">
-              <strong>{display || "Not signed in"}</strong>
+              {/* The open build has no account to be signed out of (owner, 2026-12-13). */}
+              <strong>{display || (OPEN_BUILD ? "Smart Jelly" : "Not signed in")}</strong>
               <span title={email ?? undefined}>{email ?? (ownAi ? "Jelly thinks with your own AI" : "Sign in to let Jelly think")}</span>
             </div>
           </div>
@@ -261,7 +263,7 @@ export function AccountMenu({
             }}>
               <Icon name="signout" size={16} /> Sign out
             </button>
-          ) : (
+          ) : !OPEN_BUILD && (
             <button className="acct-item" role="menuitem" onClick={signIn}>
               <Icon name="signout" size={16} /> Sign in with Google
             </button>
@@ -288,7 +290,7 @@ export function AccountMenu({
               <strong>{display || "Smart Jelly"}</strong>
               {/* One plan: no plan name beside the name. */}
             </span>
-            <span className="acct-email" title={email ?? undefined}>{email ?? "Not signed in"}</span>
+            <span className="acct-email" title={email ?? undefined}>{email ?? (OPEN_BUILD ? "Jelly thinks with your own AI" : "Not signed in")}</span>
           </span>
           <span className="acct-chev" aria-hidden="true">⌃</span>
         </button>

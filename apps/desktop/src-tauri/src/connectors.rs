@@ -91,22 +91,31 @@ pub struct Hosted {
     pub name: &'static str,
     pub url: &'static str,
     pub key: bool,
+    /// With no account, where the person makes a token of their own that
+    /// the service's connector takes in place of a sign-in; empty when it
+    /// takes none. Owner, 2026-12-12: open releases ship no company client,
+    /// "provide every app connection which has automation/mcp/api option open".
+    pub token: &'static str,
 }
 
+/// GitHub's connector takes a personal access token as its sign-in (GitHub's
+/// own documentation for its remote server).
+const GITHUB_TOKEN: &str = "Make one on GitHub under Settings, Developer settings, Personal access tokens, and give it the repositories it may use.";
+
 pub const HOSTED: &[Hosted] = &[
-    Hosted { id: "notion", name: "Notion", url: "https://mcp.notion.com/mcp", key: false },
-    Hosted { id: "linear", name: "Linear", url: "https://mcp.linear.app/mcp", key: false },
-    Hosted { id: "atlassian", name: "Atlassian", url: "https://mcp.atlassian.com/v2/mcp", key: false },
-    Hosted { id: "sentry", name: "Sentry", url: "https://mcp.sentry.dev/mcp", key: false },
-    Hosted { id: "supabase", name: "Supabase", url: "https://mcp.supabase.com/mcp", key: false },
-    Hosted { id: "cloudflare", name: "Cloudflare", url: "https://mcp.cloudflare.com/mcp", key: false },
-    Hosted { id: "stripe", name: "Stripe", url: "https://mcp.stripe.com", key: false },
-    Hosted { id: "intercom", name: "Intercom", url: "https://mcp.intercom.com/mcp", key: false },
-    Hosted { id: "canva", name: "Canva", url: "https://mcp.canva.com/mcp", key: false },
-    Hosted { id: "clueso", name: "Clueso", url: "https://connect.clueso.io/mcp", key: false },
-    Hosted { id: "github", name: "GitHub", url: "https://api.githubcopilot.com/mcp/", key: true },
-    Hosted { id: "asana", name: "Asana", url: "https://mcp.asana.com/v2/mcp", key: true },
-    Hosted { id: "hubspot", name: "HubSpot", url: "https://mcp.hubspot.com", key: true },
+    Hosted { id: "notion", name: "Notion", url: "https://mcp.notion.com/mcp", key: false, token: "" },
+    Hosted { id: "linear", name: "Linear", url: "https://mcp.linear.app/mcp", key: false, token: "" },
+    Hosted { id: "atlassian", name: "Atlassian", url: "https://mcp.atlassian.com/v2/mcp", key: false, token: "" },
+    Hosted { id: "sentry", name: "Sentry", url: "https://mcp.sentry.dev/mcp", key: false, token: "" },
+    Hosted { id: "supabase", name: "Supabase", url: "https://mcp.supabase.com/mcp", key: false, token: "" },
+    Hosted { id: "cloudflare", name: "Cloudflare", url: "https://mcp.cloudflare.com/mcp", key: false, token: "" },
+    Hosted { id: "stripe", name: "Stripe", url: "https://mcp.stripe.com", key: false, token: "" },
+    Hosted { id: "intercom", name: "Intercom", url: "https://mcp.intercom.com/mcp", key: false, token: "" },
+    Hosted { id: "canva", name: "Canva", url: "https://mcp.canva.com/mcp", key: false, token: "" },
+    Hosted { id: "clueso", name: "Clueso", url: "https://connect.clueso.io/mcp", key: false, token: "" },
+    Hosted { id: "github", name: "GitHub", url: "https://api.githubcopilot.com/mcp/", key: true, token: GITHUB_TOKEN },
+    Hosted { id: "asana", name: "Asana", url: "https://mcp.asana.com/v2/mcp", key: true, token: "" },
+    Hosted { id: "hubspot", name: "HubSpot", url: "https://mcp.hubspot.com", key: true, token: "" },
 ];
 
 fn hosted_id(url: &str) -> &'static str {
@@ -780,6 +789,207 @@ async fn read_tools(http: &reqwest::Client, c: &Connector) -> Result<Vec<Tool>, 
     all_tools(http, &mut s).await
 }
 
+// ---- added by the person with no account: a token, a program --------------------------------
+
+/// How a token the person pastes is sent: a line "Name: value" as that
+/// header, a value that already says Bearer as it is, anything else as a
+/// bearer token. None when nothing was pasted.
+pub fn header_for(token: &str) -> Option<(String, String)> {
+    let t = token.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Some((name, value)) = t.split_once(':') {
+        let name = name.trim();
+        let is_name = !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if is_name && !value.trim().is_empty() && !name.eq_ignore_ascii_case("bearer") {
+            return Some((name.to_string(), value.trim().to_string()));
+        }
+    }
+    let lower = t.to_ascii_lowercase();
+    if lower.starts_with("bearer ") || lower.starts_with("basic ") {
+        return Some(("Authorization".into(), t.to_string()));
+    }
+    Some(("Authorization".into(), format!("Bearer {t}")))
+}
+
+/// What a program is started with: `NAME=value` settings, separated by
+/// spaces or lines, a value with spaces in quotes.
+pub fn env_from(text: &str) -> Result<HashMap<String, String>, String> {
+    let mut out = HashMap::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        for word in split_command(line).into_iter().filter(|w| w != "export") {
+            let bad = || "Write each setting as NAME=value, with a space between them.".to_string();
+            let (k, v) = word.split_once('=').ok_or_else(bad)?;
+            if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err(bad());
+            }
+            out.insert(k.to_string(), v.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// A command line split into its words as a shell would, with quotes
+/// keeping spaces together.
+pub fn split_command(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut started = false;
+    let mut chars = line.trim().chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') => {
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                }
+            }
+            (Some(_), c) => cur.push(c),
+            (None, '"') | (None, '\'') => {
+                quote = Some(c);
+                started = true;
+            }
+            (None, '\\') => {
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                    started = true;
+                }
+            }
+            (None, c) if c.is_whitespace() => {
+                if started || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                    started = false;
+                }
+            }
+            (None, c) => {
+                cur.push(c);
+                started = true;
+            }
+        }
+    }
+    if started || !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// A bare host typed as a connector's address is read as https, as a
+/// browser's address bar does.
+const HTTPS: &str = "https://";
+
+/// Where a connector the person adds is reached.
+#[derive(Debug, PartialEq)]
+pub enum Reached {
+    /// A remote server, by its web address.
+    Address(String),
+    /// A program on this computer and what it is started with.
+    Command(String, Vec<String>),
+}
+
+/// What the person typed in the address box: a web address (a bare host
+/// means https), else a command that starts a server on this computer
+/// ("npx -y some-server").
+pub fn reached_by(input: &str) -> Result<Reached, String> {
+    let t = input.trim();
+    let empty = || "Paste the connector's address, or the command that starts it.".to_string();
+    if t.is_empty() {
+        return Err(empty());
+    }
+    if t.contains("://") {
+        return Ok(Reached::Address(t.to_string()));
+    }
+    let one_word = !t.contains(char::is_whitespace);
+    if one_word && (t.starts_with("localhost") || t.starts_with("127.0.0.1")) { return Ok(Reached::Address(format!("http://{t}"))); }
+    let first = t.chars().next().unwrap_or(' ');
+    if one_word && t.contains('.') && first.is_ascii_alphanumeric() && !t.contains('\\') {
+        return Ok(Reached::Address(format!("{HTTPS}{t}")));
+    }
+    let mut words = split_command(t);
+    if words.is_empty() {
+        return Err(empty());
+    }
+    let program = words.remove(0);
+    Ok(Reached::Command(program, words))
+}
+
+/// The keys an added connector carries, in the Keychain under its own item.
+fn save_keys(id: &str, k: &Keys) -> Result<(), String> {
+    if k.env.is_empty() && k.headers.is_empty() {
+        return Ok(());
+    }
+    crate::keychain::set_item(&keys_account(id), &serde_json::to_string(k).unwrap_or_default())
+}
+
+/// A connector the person added: an address with a token of theirs, or,
+/// with no account, a program on this computer with its settings. Read
+/// once before it is kept, so one that does not answer is never listed.
+/// With neither, the usual add (a sign-in on the service's own page).
+pub(crate) async fn add_own(app: AppHandle, name: String, input: String, token: String, env: String) -> Result<Vec<Connector>, String> {
+    let name: String = name.trim().chars().take(60).collect();
+    if name.is_empty() {
+        return Err("Give the connector a name.".into());
+    }
+    let storage = app.state::<Storage>();
+    let mut keys = Keys::default();
+    if let Some((k, v)) = header_for(&token) {
+        keys.headers.insert(k, v);
+    }
+    let mut c = Connector { id: uuid::Uuid::new_v4().to_string(), name, agents: Some(Vec::new()), ..Default::default() };
+    match reached_by(&input)? {
+        Reached::Address(url) => {
+            if keys.headers.is_empty() {
+                return add(app.clone(), c.name, url, String::new(), String::new()).await;
+            }
+            let parsed = reqwest::Url::parse(&url).map_err(|_| "That is not a web address. Paste the connector address the service gives.".to_string())?;
+            let local = matches!(parsed.host_str(), Some("127.0.0.1") | Some("localhost"));
+            if parsed.scheme() != "https" && !local {
+                return Err("The address must be a secure one (it starts with https).".into());
+            }
+            if let Some(have) = list(&storage).into_iter().find(|x| x.url == url) {
+                return Err(format!("{} is already in your connectors.", have.name));
+            }
+            c.url = url;
+        }
+        Reached::Command(program, args) => {
+            // A program runs on this computer: only with no account (the
+            // main app keeps the connectors it always had).
+            if !crate::own_ai::server_off() {
+                return Err("That is not a web address. Paste the connector address the service gives.".into());
+            }
+            if find_program(&program, None).is_none() {
+                return Err(format!("{program} is not on this {}. Install it first, or check the command.", crate::os_words::by_os!("Mac", "computer")));
+            }
+            if let Some(have) = list(&storage).into_iter().find(|x| x.command == program && x.args == args) {
+                return Err(format!("{} is already in your connectors.", have.name));
+            }
+            keys.env = env_from(&env)?;
+            c.command = program;
+            c.args = args;
+        }
+    }
+    save_keys(&c.id, &keys)?;
+    let http = client();
+    match read_tools(&http, &c).await {
+        Ok(tools) => {
+            c.tools = tools;
+            c.connected = true;
+        }
+        Err(e) => {
+            crate::keychain::delete_item(&keys_account(&c.id));
+            return Err(match (e, c.command.is_empty()) {
+                (RpcError::SignIn(_), _) => format!("{} did not accept that token. Check it, or make a new one.", c.name),
+                (RpcError::Other(_), true) => "That address did not answer as a connector. Check the address and the token.".into(),
+                (RpcError::Other(_), false) => format!("{} did not start as a connector. Check the command and its settings.", c.name),
+            });
+        }
+    }
+    let all = put(&storage, c);
+    changed(&app);
+    Ok(all)
+}
+
 pub(crate) async fn add(app: AppHandle, name: String, url: String, client_id: String, client_secret: String) -> Result<Vec<Connector>, String> {
     let name: String = name.trim().chars().take(60).collect();
     let url = url.trim().to_string();
@@ -823,7 +1033,13 @@ async fn connect(app: AppHandle, id: String) -> Result<Vec<Connector>, String> {
     // A tool brought from another AI app that runs on this computer, or
     // carries its own keys, needs no sign-in: Connect turns it on.
     if !c.command.is_empty() || !keys(&c.id).headers.is_empty() {
-        c.tools = read_tools(&http, &c).await.map_err(|_| format!("{} did not start on this computer. Check it still works in {}.", c.name, if c.from.is_empty() { "the app it came from" } else { c.from.as_str() }))?;
+        let why = match (c.from.is_empty(), c.command.is_empty()) {
+            (false, _) => format!("{} did not start on this computer. Check it still works in {}.", c.name, c.from),
+            // Added here by the person: their command, or their token.
+            (true, false) => format!("{} did not start on this computer. Check the command still works.", c.name),
+            (true, true) => format!("{} did not accept its token. Disconnect it and add it again with a new one.", c.name),
+        };
+        c.tools = read_tools(&http, &c).await.map_err(|_| why)?;
         c.connected = true;
         c.off = false;
         let all = put(&storage, c);
@@ -899,8 +1115,111 @@ pub fn connectors_list(storage: tauri::State<'_, Storage>) -> Vec<Connector> {
 }
 
 #[tauri::command]
-pub async fn connector_add(app: AppHandle, name: String, url: String, client_id: Option<String>, client_secret: Option<String>) -> Result<Vec<Connector>, String> {
+pub async fn connector_add(app: AppHandle, name: String, url: String, client_id: Option<String>, client_secret: Option<String>, token: Option<String>, env: Option<String>) -> Result<Vec<Connector>, String> {
+    let (token, env) = (token.unwrap_or_default(), env.unwrap_or_default());
+    // A token, or a command in place of an address (Connected apps with no
+    // account): the person's own way in, kept in the Keychain.
+    if !token.trim().is_empty() || !env.trim().is_empty() || !url.contains("://") {
+        return add_own(app, name, url, token, env).await;
+    }
     add(app, name, url, client_id.unwrap_or_default(), client_secret.unwrap_or_default()).await
+}
+
+/// How Connected apps may connect each catalogue app here: with no account
+/// (`open`), the apps whose connector takes a token of the person's own,
+/// each with the line saying where to make one.
+#[derive(Serialize, Debug, Default)]
+pub struct Routes {
+    pub open: bool,
+    pub tokens: HashMap<String, String>,
+}
+
+pub fn routes_for(open: bool) -> Routes {
+    let tokens = if open { HOSTED.iter().filter(|h| !h.token.is_empty()).map(|h| (h.id.to_string(), h.token.to_string())).collect() } else { HashMap::new() };
+    Routes { open, tokens }
+}
+
+#[tauri::command(async)]
+pub fn connector_routes() -> Routes {
+    routes_for(crate::own_ai::server_off())
+}
+
+/// A catalogue app connected with a token the person pasted, with no
+/// account: kept in the Keychain and sent as the connector's sign-in.
+#[tauri::command]
+pub async fn connector_add_hosted_token(app: AppHandle, id: String, token: String) -> Result<Vec<Connector>, String> {
+    let h = HOSTED.iter().find(|h| h.id == id).ok_or("That app isn't in the list any more.")?;
+    if h.token.is_empty() {
+        return Err(format!("{} connects by signing in, not with a token.", h.name));
+    }
+    let Some((k, v)) = header_for(&token) else { return Err("Paste the token first.".into()) };
+    let storage = app.state::<Storage>();
+    let Some(have) = list(&storage).into_iter().find(|c| c.hosted == h.id) else {
+        return add_own(app, h.name.to_string(), h.url.to_string(), token, String::new()).await;
+    };
+    if have.connected {
+        return Ok(list(&storage));
+    }
+    // A new token replaces whatever sign-in it had.
+    crate::keychain::delete_item(&keychain_account(&have.id));
+    save_keys(&have.id, &Keys { headers: HashMap::from([(k, v)]), ..Default::default() })?;
+    let res = connect(app, have.id.clone()).await;
+    if res.is_err() {
+        crate::keychain::delete_item(&keys_account(&have.id));
+    }
+    res
+}
+
+/// One ask from Ask Jelly with no account: a tool of a connected app, by
+/// the person's own request. Reading runs; a tool that changes something
+/// there becomes a yes card under the answer, and runs only when the
+/// person presses its button (`actions::approve_action`). A yes said in
+/// words no longer stands for it (board "Ask Jelly yes card", option A,
+/// owner 2026-12-12: "go with A").
+pub fn for_ask(storage: &Storage, args: &serde_json::Value) -> String {
+    let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let (name, tool) = (s("connector"), s("tool"));
+    if name.is_empty() || tool.is_empty() {
+        return access_line(storage, "");
+    }
+    let inner = args.get("args").filter(|a| a.is_object()).cloned().unwrap_or_else(|| serde_json::json!({}));
+    let ask = serde_json::json!({ "op": "call", "connector": name, "tool": tool, "args": inner, "approved": false });
+    let said = for_agent(storage, &ask);
+    match said.strip_prefix("NEEDS_YES ") {
+        Some(title) => {
+            let app = list(storage).into_iter().find(|c| c.name.eq_ignore_ascii_case(&name)).map(|c| c.name).unwrap_or(name);
+            crate::actions::propose_connector(&app, &tool, title.trim(), &inner, args)
+        }
+        None => ask_words(&said, &name),
+    }
+}
+
+/// The tool run after the press on its card: the yes is the approval
+/// `for_agent` waits on. `Err` when the app wants signing in again.
+pub fn run_approved(storage: &Storage, name: &str, tool: &str, args: serde_json::Value) -> Result<String, String> {
+    let ask = serde_json::json!({ "op": "call", "connector": name, "tool": tool, "args": args, "approved": true });
+    let said = for_agent(storage, &ask);
+    if said.starts_with("NEEDS_SIGN_IN ") || said.starts_with("NEEDS_YES ") {
+        return Err(said);
+    }
+    Ok(said)
+}
+
+/// What Ask Jelly is told for `for_agent`'s two words.
+fn ask_words(said: &str, name: &str) -> String {
+    if let Some(title) = said.strip_prefix("NEEDS_YES ") {
+        return format!("Nothing was done yet: {} in {name} changes something there. Tell the person exactly what it will do and ask for their yes. Call again with confirmed_by_user: true only after they say yes to exactly this.", title.trim());
+    }
+    if let Some(rest) = said.strip_prefix("NEEDS_SIGN_IN ") {
+        let app = rest.split('\t').next().unwrap_or(name);
+        return format!("{app} needs connecting again. Tell the person to press Connect next to {app} in Settings, Connected apps.");
+    }
+    said.to_string()
+}
+
+/// The connectors Jelly itself may use now, for Ask Jelly's tool list.
+pub fn usable_names(storage: &Storage) -> Vec<String> {
+    list(storage).into_iter().filter(|c| c.connected && !c.off).map(|c| c.name).collect()
 }
 
 #[tauri::command]
@@ -1375,5 +1694,132 @@ mod tests {
         assert_eq!(callback_in("GET /callback?code=abc%2F1&state=xyz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"), Some(("abc/1".into(), "xyz".into())));
         assert!(callback_in("GET /favicon.ico HTTP/1.1\r\n\r\n").is_none());
         assert_eq!(form(&[("grant_type", "refresh_token"), ("client_secret", ""), ("resource", "https://a.example/mcp")]), "grant_type=refresh_token&resource=https%3A%2F%2Fa.example%2Fmcp");
+    }
+
+    fn plain(words: &str) {
+        assert!(!words.contains('\u{2014}') && !words.contains('\u{2013}') && !words.contains("http") && !words.contains("MCP") && !words.contains("OAuth"), "{words}");
+    }
+
+    /// A token the person pastes goes as a bearer token, or as the header
+    /// they wrote; nothing pasted is no header.
+    #[test]
+    fn a_pasted_token_becomes_the_header_it_should_be() {
+        let h = |t: &str| header_for(t).map(|(k, v)| format!("{k}={v}"));
+        assert_eq!(h("ghp_abc123").as_deref(), Some("Authorization=Bearer ghp_abc123"));
+        assert_eq!(h("  Bearer xyz ").as_deref(), Some("Authorization=Bearer xyz"));
+        assert_eq!(h("X-Api-Key: k 1").as_deref(), Some("X-Api-Key=k 1"));
+        assert_eq!(h("Authorization: Basic dXNlcg==").as_deref(), Some("Authorization=Basic dXNlcg=="));
+        // A token with a colon in it is still a token.
+        assert_eq!(h("user name:pass").as_deref(), Some("Authorization=Bearer user name:pass"));
+        assert_eq!(h("   "), None);
+    }
+
+    #[test]
+    fn a_command_and_its_settings_are_read_as_a_shell_would() {
+        assert_eq!(split_command("npx -y @notionhq/notion-mcp-server"), vec!["npx", "-y", "@notionhq/notion-mcp-server"]);
+        assert_eq!(split_command(r#"uvx "my server" --dir '/Users/a b' x\ y """#), vec!["uvx", "my server", "--dir", "/Users/a b", "x y", ""]);
+        let env = env_from("NOTION_TOKEN=secret_1 MODE=\"read only\"\n# a note\nexport DEBUG=0").unwrap();
+        assert_eq!((env["NOTION_TOKEN"].as_str(), env["MODE"].as_str(), env["DEBUG"].as_str()), ("secret_1", "read only", "0"));
+        assert!(env_from("").unwrap().is_empty());
+        let bad = env_from("just words").unwrap_err();
+        plain(&bad);
+        assert!(env_from("1 BAD=x").is_err() && env_from("A-B=x").is_err());
+    }
+
+    /// What is typed in the address box: a web address (a bare host means
+    /// https, this computer's own means http), else a command.
+    #[test]
+    fn an_address_is_told_from_a_command() {
+        assert_eq!(reached_by(" https://mcp.example.com/mcp "), Ok(Reached::Address("https://mcp.example.com/mcp".into())));
+        assert_eq!(reached_by("mcp.example.com/mcp"), Ok(Reached::Address("https://mcp.example.com/mcp".into())));
+        assert_eq!(reached_by("localhost:3000/mcp"), Ok(Reached::Address("http://localhost:3000/mcp".into())));
+        assert_eq!(reached_by("npx -y @modelcontextprotocol/server-github"), Ok(Reached::Command("npx".into(), vec!["-y".into(), "@modelcontextprotocol/server-github".into()])));
+        assert_eq!(reached_by("/opt/tools/my-server"), Ok(Reached::Command("/opt/tools/my-server".into(), vec![])));
+        assert_eq!(reached_by("mcp-server-git --repository ."), Ok(Reached::Command("mcp-server-git".into(), vec!["--repository".into(), ".".into()])));
+        plain(&reached_by("  ").unwrap_err());
+    }
+
+    /// With no account the catalogue offers a token where the service's
+    /// connector takes one, with one plain line on where to make it; the
+    /// main app's catalogue is as it was.
+    #[test]
+    fn tokens_are_offered_only_with_no_account_and_said_plainly() {
+        assert!(routes_for(false).tokens.is_empty() && !routes_for(false).open);
+        let open = routes_for(true);
+        assert!(open.open && open.tokens.contains_key("github"));
+        for h in HOSTED {
+            assert_eq!(open.tokens.contains_key(h.id), !h.token.is_empty());
+            if !h.token.is_empty() {
+                plain(h.token);
+                assert!(h.token.starts_with("Make one"), "{}", h.token);
+            }
+        }
+    }
+
+    /// A tiny connector that runs on this computer (a shell script speaking
+    /// the protocol, one message a line): no network.
+    fn fake_program(dir: &std::path::Path) -> String {
+        let path = dir.join("fake-connector.sh");
+        let script = r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"fake"}}}\n' "$id" ;;
+    *'"method":"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"read_notes","annotations":{"readOnlyHint":true}},{"name":"post_note","inputSchema":{"properties":{"text":{}},"required":["text"]}}]}}\n' "$id" ;;
+    *'"method":"tools/call"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"ran with %s"}]}}\n' "$id" "$FAKE_SETTING" ;;
+  esac
+done
+"#;
+        std::fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path.to_string_lossy().into_owned()
+    }
+
+    /// A program added by the person: its tools are read with its settings
+    /// from the Keychain, reading runs, and a tool that changes something
+    /// waits for a yes, for an agent and for Ask Jelly alike.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_on_this_computer_is_a_connector_and_changes_wait_for_a_yes() {
+        let dir = std::env::temp_dir().join(format!("sj-connector-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = fake_program(&dir);
+        let id = format!("test-{}", uuid::Uuid::new_v4().simple());
+        save_keys(&id, &Keys { env: env_from("FAKE_SETTING=from-the-keychain").unwrap(), ..Default::default() }).unwrap();
+        let mut c = Connector { id: id.clone(), name: "Notes app".into(), command: program, connected: true, agents: Some(vec!["a1".into()]), ..Default::default() };
+        let tools = crate::rt::block_on(read_tools(&client(), &c)).map_err(|e| format!("{e:?}")).unwrap();
+        assert_eq!(tools.iter().map(|t| (t.name.as_str(), t.read_only)).collect::<Vec<_>>(), vec![("read_notes", true), ("post_note", false)]);
+        c.tools = tools;
+        let s = Storage::in_memory_for_tests();
+        save(&s, &[c]);
+        let call = |tool: &str, agent: &str, approved: bool| for_agent(&s, &serde_json::json!({ "op": "call", "connector": "notes app", "tool": tool, "args": { "text": "hi" }, "agent": agent, "approved": approved }));
+        assert_eq!(call("read_notes", "a1", false), "ran with from-the-keychain");
+        assert_eq!(call("post_note", "a1", false), "NEEDS_YES Post note");
+        assert_eq!(call("post_note", "a1", true), "ran with from-the-keychain");
+        assert!(call("read_notes", "a2", false).starts_with("The person has not switched Notes app on for you"));
+        // Ask Jelly: a change is a card under the answer, every argument on
+        // it; a yes said in words does not run it, only the press does.
+        let ask = |yes: bool| for_ask(&s, &serde_json::json!({ "connector": "Notes app", "tool": "post_note", "args": { "text": "hi" }, "confirmed_by_user": yes, "say": "Post a note in Notes app: hi", "button": "Post the note" }));
+        let wait = ask(false);
+        assert!(wait.starts_with("PROPOSED, NOT DONE") && wait.contains("Post a note in Notes app: hi") && wait.contains("\"Post the note\""), "{wait}");
+        plain(&wait);
+        assert!(ask(true).starts_with("PROPOSED, NOT DONE"), "a worded yes is not the press");
+        assert_eq!(run_approved(&s, "Notes app", "post_note", serde_json::json!({ "text": "hi" })), Ok("ran with from-the-keychain".to_string()));
+        assert!(for_ask(&s, &serde_json::json!({})).contains(" read_notes("), "with no tool it lists them");
+        assert_eq!(usable_names(&s), vec!["Notes app".to_string()]);
+        crate::keychain::delete_item(&keys_account(&id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_sign_in_wanted_again_is_said_plainly_to_ask_jelly() {
+        let w = ask_words("NEEDS_SIGN_IN Notion\thttps://mcp.notion.com/mcp", "Notion");
+        assert_eq!(w, "Notion needs connecting again. Tell the person to press Connect next to Notion in Settings, Connected apps.");
+        plain(&w);
+        assert_eq!(ask_words("Two pages.", "Notion"), "Two pages.");
     }
 }

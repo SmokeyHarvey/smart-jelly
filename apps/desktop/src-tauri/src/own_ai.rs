@@ -19,8 +19,35 @@ use crate::storage::Storage;
 
 const FILE: &str = "own-ai";
 
-/// What a server-only feature says in this mode, in one place.
-pub const NEEDS_ACCOUNT: &str = "This needs a Smart Jelly account. You can add one in Settings.";
+/// What a server-only feature says in this mode, in one place. The open
+/// build never asks for an account: it says Smart Jelly, the hosted app,
+/// does this (owner, 2026-12-13: "let them know that main smart jelly is
+/// the app with the solution").
+pub const NEEDS_ACCOUNT: &str = if OPEN_BUILT { OPEN_SAYS } else { HOSTED_SAYS };
+const OPEN_SAYS: &str = "Smart Jelly, the app from our website, does this. Everything else works here.";
+const HOSTED_SAYS: &str = "This needs a Smart Jelly account. You can add one in Settings.";
+
+/// `open_build()`, known when the app is built, for sentences that are
+/// constants.
+pub const OPEN_BUILT: bool = match option_env!("JELLY_ENV") {
+    Some(e) => !e.is_empty() && !same(e, "production") && !same(e, "staging"),
+    None => false,
+};
+
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
 /// What a place that needs thinking says while no AI is added yet.
 pub const ADD_YOUR_AI: &str = "Add your AI in Settings \u{203a} How Jelly thinks.";
 
@@ -345,8 +372,13 @@ pub fn start_here(app: &tauri::AppHandle, storage: &Storage) {
 /// folder on this computer.
 pub fn load_keys(storage: &Storage) {
     crate::backend::set_own_openai_key(crate::keychain::get_item(crate::keychain::OPENAI_KEY_ACCOUNT));
-    crate::backend::set_own_deepgram_key(crate::keychain::get_item(crate::keychain::DEEPGRAM_KEY_ACCOUNT));
+    // The one voice key, whichever service (`voice_key.rs`); a Deepgram key
+    // saved before it is moved into it with no account.
+    crate::backend::set_own_voice_key(crate::voice_key::load_saved());
     crate::backend::set_own_model(Some(storage.get_string_setting("own_model", "")));
+    // The image key and the background switch: used only with no account.
+    crate::local_images::load_image_key();
+    crate::backend::set_background_on_key(storage.get_bool_setting("background_on_key", false));
     crate::own_engine::load_picked(storage);
     // The relay cannot be preferred where there is none.
     crate::backend::set_prefer_relay(storage.get_bool_setting("prefer_relay", false) && !server_off());
@@ -510,8 +542,17 @@ mod tests {
 
     #[test]
     fn the_sentences_hold_no_dash() {
-        for s in [NEEDS_ACCOUNT, ADD_YOUR_AI] {
+        for s in [NEEDS_ACCOUNT, OPEN_SAYS, HOSTED_SAYS, ADD_YOUR_AI] {
             assert!(!s.contains('\u{2014}') && !s.contains('\u{2013}'), "{s}");
         }
+    }
+
+    /// Owner, 2026-12-13: the open app never says a thing needs an account;
+    /// it names Smart Jelly as the app that does it.
+    #[test]
+    fn the_open_build_names_smart_jelly_not_an_account() {
+        assert_eq!(OPEN_BUILT, open_build());
+        assert!(!OPEN_SAYS.to_lowercase().contains("account") && OPEN_SAYS.starts_with("Smart Jelly"));
+        assert!(same("open", "open") && !same("open", "opens") && !same("staging", "stagin"));
     }
 }

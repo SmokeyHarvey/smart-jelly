@@ -1,0 +1,86 @@
+/* The yes card in Jelly's answer (board "Ask Jelly yes card", option A,
+   owner 2026-12-12: "go with A"). Its look is the board's, taken from
+   quickask.css, overlay-ember.css and flat.css: each window's own tokens
+   when it has them (the main window's --cg-*, Ask Jelly's --qa-*), the
+   board's values otherwise. Talk's overlay is light only. */
+.yc {
+  --yc-bg: var(--cg-card, var(--qa-card, #ffffff));
+  --yc-line: var(--cg-line, var(--qa-line, #e3e3e6));
+  --yc-text: var(--cg-text, var(--qa-text, #0d0d0d));
+  --yc-text2: var(--cg-text-2, var(--qa-text-2, #5f5f64));
+  --yc-text3: var(--cg-text-3, var(--qa-text-3, #8e8e8e));
+  --yc-act: var(--cg-ember, var(--qa-ember, #346fee));
+  --yc-live: var(--cg-live, #2e7d4f);
+  --yc-bad: var(--cg-overdue, #b3261e);
+  --yc-more: #346fee;
+  background: var(--yc-bg);
+  border-radius: 16px;
+  box-shadow: 0 0 0 1px var(--yc-line);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--yc-text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  text-align: left;
+}
+@media (prefers-color-scheme: dark) {
+  .yc:not(.is-talk) { --yc-live: var(--cg-live, #5fbf86); --yc-bad: var(--cg-overdue, #ff8a73); --yc-more: #7fa7f6; }
+}
+:root[data-theme="dark"] .yc:not(.is-talk) { --yc-more: #7fa7f6; }
+:root[data-theme="light"] .yc:not(.is-talk) { --yc-more: #346fee; }
+.yc-top { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--yc-text2); }
+.yc-top img { width: 20px; height: 20px; border-radius: 5px; object-fit: contain; flex: none; }
+.yc-letter { flex: none; display: inline-grid; place-items: center; border-radius: 5px; background: var(--yc-line); color: var(--yc-text); font-size: 11px; font-weight: 700; }
+.yc-app { font-weight: 600; color: var(--yc-text); }
+.yc-st { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--yc-text2); white-space: nowrap; }
+.yc-st i { width: 7px; height: 7px; border-radius: 50%; background: var(--yc-act); }
+.yc-st.is-ok i { background: var(--yc-live); }
+.yc-st.is-bad { color: var(--yc-bad); }
+.yc-st.is-bad i { background: var(--yc-bad); }
+.yc-st.is-off i { background: var(--yc-text3); }
+.yc-what { font-size: 15px; font-weight: 600; line-height: 1.4; }
+.yc-fl { display: flex; flex-direction: column; border: 1px solid var(--yc-line); border-radius: 12px; overflow: hidden; }
+.yc-f { display: flex; gap: 12px; padding: 9px 12px; border-top: 1px solid var(--yc-line); font-size: 13.5px; line-height: 1.45; }
+.yc-f:first-child { border-top: 0; }
+.yc-k { width: 64px; flex: none; color: var(--yc-text2); }
+.yc-v { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.yc-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.yc-full { display: block; }
+.yc-more { display: block; margin-top: 4px; padding: 0; border: 0; background: transparent; color: var(--yc-more); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.yc-reach { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--yc-text2); line-height: 1.45; }
+.yc-reach svg { flex: none; margin-top: 1px; }
+.yc-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.yc-btn { height: 38px; padding: 0 15px; border: 1px solid var(--yc-line); border-radius: 19px; background: var(--yc-bg); color: var(--yc-text); font: inherit; font-size: 13.5px; cursor: pointer; }
+.yc-btn:hover { filter: brightness(0.97); }
+.yc-btn:disabled { opacity: 0.6; cursor: default; }
+.yc-btn:focus-visible { outline: 2px solid #346fee; outline-offset: 2px; }
+.yc-btn.is-primary { background: var(--yc-act); border-color: var(--yc-act); color: #ffffff; font-weight: 600; }
+.yc-fine { font-size: 12px; color: var(--yc-text2); margin-left: auto; }
+.yc-work { display: inline-flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--yc-text2); }
+.yc-lnk { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--yc-line); border-radius: 12px; font-size: 13.5px; color: var(--yc-text); text-decoration: none; }
+.yc-lnk img { width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
+.yc-lnk span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yc-lnk svg { color: var(--yc-text2); flex: none; }
+.yc-bad-line { font-size: 13.5px; color: var(--yc-bad); line-height: 1.45; }
+.yc-off-line { font-size: 13.5px; color: var(--yc-text2); line-height: 1.45; }
+
+/* Talk: the same card in the overlay, on its light glass. */
+.yc.is-talk {
+  --yc-bg: rgba(255, 255, 255, 0.7);
+  --yc-line: rgba(0, 0, 0, 0.1);
+  --yc-text: #0d0d0d;
+  --yc-text2: #5f5f64;
+  --yc-text3: #8e8e8e;
+  --yc-act: #346fee;
+  --yc-live: #2e7d4f;
+  --yc-bad: #b3261e;
+  padding: 12px 14px;
+  border-radius: 14px;
+}
+.yc.is-talk .yc-what { font-size: 14px; }
+.yc.is-talk .yc-f { font-size: 12.5px; padding: 8px 10px; }
+.yc.is-talk .yc-k { width: 56px; }
+.yc.is-talk .yc-btn { height: 32px; border-radius: 16px; font-size: 12.5px; padding: 0 12px; background: rgba(255, 255, 255, 0.6); border-color: rgba(0, 0, 0, 0.12); }
+.yc.is-talk .yc-btn.is-primary { background: #346fee; color: #ffffff; border-color: #346fee; }
+.yc.is-talk .yc-fine { margin-left: 0; width: 100%; }

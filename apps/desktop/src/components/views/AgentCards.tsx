@@ -12,13 +12,16 @@ type Chip = { label: string; value: string };
 
 /// The question, lettered answers (the likely one first), your
 /// own answer, a close button. Once answered it folds to the choice.
-export function QuestionCard({ card, chips, answered, answeredAt, disabled, onAnswer }: {
+export function QuestionCard({ card, chips, answered, answeredAt, answeredBy, disabled, onAnswer }: {
   card: Extract<AgentCard, { kind: "question" }>;
   chips: Chip[];
   answered: string | null;
   /// When the person answered: shown on the card, which
   /// stands in for their answer's own bubble.
   answeredAt?: string | null;
+  /// Who answered: the person ("you"), or "the page" when it showed what
+  /// the agent waited for.
+  answeredBy?: string;
   disabled: boolean;
   onAnswer: (value: string) => void;
 }) {
@@ -33,7 +36,7 @@ export function QuestionCard({ card, chips, answered, answeredAt, disabled, onAn
           <span className="ag-q-letter">{picked >= 0 ? String.fromCharCode(65 + picked) : "·"}</span>
           <span className="ag-q-picked-text">{picked >= 0 ? chips[picked].label : answered}</span>
           <span className="ag-q-tick"><Icon name="check" size={15} /></span>
-          <span className="ag-q-who">you{answeredAt ? ` · ${answeredAt}` : ""}</span>
+          <span className="ag-q-who">{answeredBy ?? "you"}{answeredAt ? ` · ${answeredAt}` : ""}</span>
         </div>
       </div>
     );

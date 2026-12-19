@@ -35,7 +35,7 @@ export type FeatureKey =
   | "paywall"
   | "new_plans";
 
-const OFF_BY_DEFAULT: FeatureKey[] = ["onboarding_preview", "byok", "screen_studio", "google_apps", "needs_your_ok", "line", "phone", "agents", "paywall", "new_plans"];
+const OFF_BY_DEFAULT: FeatureKey[] = ["onboarding_preview", "byok", "screen_studio", "google_apps", "needs_your_ok", "line", "phone", "agents", "new_plans"];
 
 /// The screen switches, by the view each one hides. "mind" is the Memory
 /// graph, part of the Memory screen.

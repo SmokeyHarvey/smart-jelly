@@ -43,6 +43,17 @@ struct Tokens {
     user_uri: String,
     email: String,
     name: String,
+    /// A Personal Access Token the person pasted (the open build has no
+    /// server to connect through): it never expires and has nothing to
+    /// refresh or give back.
+    #[serde(default)]
+    personal: bool,
+}
+
+impl Tokens {
+    fn usable(&self) -> bool {
+        !self.refresh_token.is_empty() || (self.personal && !self.access_token.is_empty())
+    }
 }
 
 /// Each build keeps its own login. Calendly's refresh token works once, so
@@ -88,7 +99,7 @@ fn plain(error: &str) -> String {
 }
 
 pub fn connected() -> bool {
-    load().is_some_and(|t| !t.refresh_token.is_empty())
+    load().is_some_and(|t| t.usable())
 }
 
 fn now_ms() -> i64 {
@@ -143,6 +154,14 @@ fn get_json(url: &str, token: &str) -> Result<serde_json::Value, String> {
         }
         Ok(v)
     })
+}
+
+/// With no account the person pastes a Personal Access Token instead of
+/// connecting through Smart Jelly's server. Calendly takes it the way it
+/// takes an OAuth token (a bearer token, the same reads), so everything
+/// after connecting is the same.
+pub fn token_only() -> bool {
+    crate::own_ai::server_off()
 }
 
 /// Whether this build's server has a Calendly app registered.
@@ -319,7 +338,7 @@ fn access() -> Result<Tokens, String> {
     static RENEWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = RENEWING.lock().unwrap_or_else(|e| e.into_inner());
     let mut t = load().ok_or("Calendly isn't connected.")?;
-    if t.expires_at - 60_000 > now_ms() {
+    if t.personal || t.expires_at - 60_000 > now_ms() {
         return Ok(t);
     }
     let v = post_form(TOKEN_URL, &[("grant_type", "refresh_token"), ("refresh_token", &t.refresh_token), ("client_id", &t.client_id)])?;
@@ -478,6 +497,8 @@ pub struct UpcomingBooking {
 #[derive(serde::Serialize)]
 pub struct CalendlyStatus {
     pub available: bool,
+    /// Connect by pasting a Personal Access Token (no account).
+    pub token: bool,
     pub connected: bool,
     pub email: String,
     pub syncing: bool,
@@ -492,7 +513,7 @@ pub async fn calendly_status(app: AppHandle) -> CalendlyStatus {
     tauri::async_runtime::spawn_blocking(move || {
         let storage = a.state::<Storage>();
         let t = load();
-        let connected = t.as_ref().is_some_and(|t| !t.refresh_token.is_empty());
+        let connected = t.as_ref().is_some_and(|t| t.usable());
         let upcoming = if connected {
             storage
                 .upcoming_calendly_bookings(now_ms(), 3)
@@ -502,8 +523,11 @@ pub async fn calendly_status(app: AppHandle) -> CalendlyStatus {
         } else {
             Vec::new()
         };
+        let token = token_only();
         CalendlyStatus {
-            available: connected || available(),
+            // With no account the server is not asked: the token row shows.
+            available: connected || (!token && available()),
+            token,
             connected,
             email: t.map(|t| if t.email.is_empty() { t.name } else { t.email }).unwrap_or_default(),
             syncing: SYNCING.load(Ordering::SeqCst),
@@ -515,7 +539,7 @@ pub async fn calendly_status(app: AppHandle) -> CalendlyStatus {
         }
     })
     .await
-    .unwrap_or(CalendlyStatus { available: false, connected: false, email: String::new(), syncing: false, last_sync: None, trouble: None, upcoming: Vec::new() })
+    .unwrap_or(CalendlyStatus { available: false, token: false, connected: false, email: String::new(), syncing: false, last_sync: None, trouble: None, upcoming: Vec::new() })
 }
 
 /// Opens Calendly's consent screen, waits, then reads the bookings.
@@ -538,6 +562,49 @@ pub async fn connect_calendly(app: AppHandle) -> Result<String, String> {
     Ok(if t.email.is_empty() { t.name } else { t.email })
 }
 
+/// The pasted token as a login, from Calendly's answer to `/users/me`.
+fn personal_tokens(token: &str, me: &serde_json::Value) -> Tokens {
+    let r = &me["resource"];
+    Tokens {
+        access_token: token.to_string(),
+        expires_at: i64::MAX,
+        user_uri: r["uri"].as_str().unwrap_or("").to_string(),
+        email: r["email"].as_str().unwrap_or("").to_string(),
+        name: r["name"].as_str().unwrap_or("").to_string(),
+        personal: true,
+        ..Default::default()
+    }
+}
+
+/// Connects with a Personal Access Token the person pasted: checked with
+/// Calendly, kept in the Keychain, then the bookings are read.
+#[tauri::command]
+pub async fn connect_calendly_token(app: AppHandle, token: String) -> Result<String, String> {
+    let token = token.trim().to_string();
+    if token.is_empty() {
+        return Err("Paste your Calendly token.".into());
+    }
+    let t = tauri::async_runtime::spawn_blocking(move || {
+        let me = get_json(&format!("{API}/users/me"), &token).map_err(|e| {
+            if e == LOGIN_GONE { "Calendly didn't accept that token. Check it and paste it again.".to_string() } else { plain(&e) }
+        })?;
+        let t = personal_tokens(&token, &me);
+        if t.user_uri.is_empty() {
+            return Err("Calendly didn't say whose token that is. Check it and paste it again.".to_string());
+        }
+        save(&t)?;
+        println!("[calendly] connected with a personal token");
+        Ok::<_, String>(t)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let _ = sync(&a);
+    });
+    Ok(if t.email.is_empty() { t.name } else { t.email })
+}
+
 #[tauri::command]
 pub async fn sync_calendly_now(app: AppHandle) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || sync(&app)).await.map_err(|e| e.to_string())?
@@ -548,7 +615,7 @@ pub async fn sync_calendly_now(app: AppHandle) -> Result<usize, String> {
 #[tauri::command]
 pub async fn disconnect_calendly(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some(t) = load() {
+        if let Some(t) = load().filter(|t| !t.personal) {
             let _ = post_form(REVOKE_URL, &[("token", &t.refresh_token), ("client_id", &t.client_id)]);
         }
         crate::keychain::delete_item(&account());
@@ -609,6 +676,27 @@ mod login_tests {
     fn each_build_keeps_its_own_login() {
         assert_eq!(account_for(None), "calendly-tokens");
         assert_eq!(account_for(Some("staging")), "calendly-tokens.staging");
+    }
+
+    /// A pasted Personal Access Token is a login like any other: kept in
+    /// the Keychain, connected, and used as it is, never refreshed.
+    #[test]
+    fn a_personal_token_connects_and_is_used_without_refreshing() {
+        crate::keychain::delete_item(&account());
+        assert!(!connected());
+        let me = serde_json::json!({ "resource": { "uri": "https://api.calendly.com/users/U1", "email": "rohit@example.com", "name": "Rohit" } });
+        let t = personal_tokens("pat-123", &me);
+        assert!(t.personal && t.refresh_token.is_empty() && t.client_id.is_empty());
+        assert_eq!(t.user_uri, "https://api.calendly.com/users/U1");
+        save(&t).unwrap();
+        assert!(connected(), "a token with nothing to refresh still counts");
+        // No network: a personal token is handed back as it is.
+        assert_eq!(access().unwrap().access_token, "pat-123");
+        // An older saved login without the field still reads.
+        let old: Tokens = serde_json::from_str(r#"{"access_token":"a","refresh_token":"r","expires_at":0,"client_id":"c","user_uri":"u","email":"","name":""}"#).unwrap();
+        assert!(!old.personal && old.usable());
+        crate::keychain::delete_item(&account());
+        assert!(!connected());
     }
 
     #[test]

@@ -1907,6 +1907,15 @@ html.overlay-page #root {
 }
 .pop .ag-jelly { flex: none; display: grid; place-items: center; overflow: hidden; }
 .pop .ag-jelly img { object-fit: contain; user-select: none; }
+/* Jelly's logo with its working motion (AgentJelly.tsx), for the windows
+   that do not load techy.css: Talk, the notch, Ask Jelly. The same rules as
+   techy.css, which the main window keeps (owner, 2026-12-12: "remove the
+   old logo from everywhere & replace with new"). */
+.ag-jelly { flex: none; display: grid; place-items: center; overflow: hidden; }
+.ag-jelly img { object-fit: contain; transform-origin: 50% 60%; user-select: none; }
+.ag-jelly img.is-swim { animation: ag-swim 1.15s ease-in-out infinite; }
+@keyframes ag-swim { 0%, 100% { transform: translateY(0) scaleY(1) scaleX(1); } 35% { transform: translateY(-3px) scaleY(0.86) scaleX(1.08); } 70% { transform: translateY(1px) scaleY(1.06) scaleX(0.95); } }
+@media (prefers-reduced-motion: reduce) { .ag-jelly img.is-swim { animation: none; } }
 .prow-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .prow-title {
   font-size: 13px; font-weight: 600; line-height: 1.3; letter-spacing: -0.006em;
@@ -2886,30 +2895,24 @@ html.notch-page #root {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-/* Jelly's glyph on the left wing: the same conic-gradient orb as the
-   Talk-to-Jelly panel, small, spinning slowly while it listens or thinks. */
-/* Jelly itself, not a conic gradient standing in for it.
-   `<jelly-anim>` (public/jelly-anim.js) draws the real artwork in WebGL.
-
-   Bigger than the 14px dot it replaces: at 14 the dome pulse and the
-   tails are sub-pixel and the whole thing reads as a coloured blob, which
-   is the gradient it replaced with extra steps. 22 is the most the island
-   gives without pushing the strip taller. */
+/* Jelly's glyph on the left wing: the logo (AgentJelly, `logo`), small,
+   with its working motion while it listens, thinks or speaks; still when
+   idle (owner, 2026-12-12: the old jellyfish replaced everywhere). 18px,
+   the size of the notch's other logo. */
 .notch-orb {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   flex: 0 0 auto;
+  display: grid;
+  place-items: center;
   border-radius: 0;
   background: none;
   filter: none;
   animation: none;
-  /* Pulled up a touch: the artwork's tails leave transparent space at the
-     bottom, so optical centre sits above geometric centre. */
-  margin-top: -2px;
 }
 /* Speaking gets a faint bloom, so the phase still reads at this size even
    though the shader's own motion barely does. */
-.notch-orb-speaking { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--mint) 55%, transparent)); }
+.notch-orb-speaking { filter: drop-shadow(0 0 5px rgba(122, 162, 255, .55)); }
 .notch-orb-thinking { opacity: 0.75; }
 .notch-orb-connecting { opacity: 0.55; }
 .notch-dot {
@@ -4478,11 +4481,13 @@ html.notch-page #root {
 /* Sits to the left of the ✕, same size and weight. */
 .voice-dismiss.voice-mute { right: 42px; }
 .voice-dismiss:focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
-/* The real Jelly in place of the painted circle: same footprint, no
-   gradient of its own, and no spin animation -- the artwork moves. */
+/* Jelly's logo in place of the painted circle: same footprint, no
+   gradient of its own, and no spin animation: the logo moves itself. */
 .voice-row .voice-orb {
   width: 30px;
   height: 30px;
+  display: grid;
+  place-items: center;
   border-radius: 0;
   background: none;
   opacity: 1;

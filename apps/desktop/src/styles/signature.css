@@ -2507,6 +2507,8 @@ div.thread-aside { white-space: normal; overflow-wrap: anywhere; }
 .lt-progress { display: flex; align-items: center; gap: 10px; font-size: var(--fs-xs); color: var(--jelly-muted); }
 .lt-bar { flex: 1; height: 5px; border-radius: 3px; background: var(--jelly-line); overflow: hidden; }
 .lt-bar i { display: block; height: 100%; background: var(--text-primary); transition: width .3s; }
+/* Bring over's copy (owner, 2026-12-12): the action colour, sky. */
+.lt-bar.is-action i { background: var(--cg-action, #346fee); }
 .lt-steps { display: flex; gap: 8px; flex-wrap: wrap; }
 .lt-step { height: 26px; padding: 0 10px; border-radius: 13px; background: var(--surface-2, #f6efe6); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-primary); }
 .lt-dot { width: 6px; height: 6px; border-radius: 3px; background: #27865a; flex: none; }
@@ -2645,7 +2647,11 @@ button.ag-title-name:hover, button.ag-title-name[aria-expanded="true"] { backgro
 .ag-title-rename { flex: none; width: 220px; height: 30px; font-size: 15px; font-weight: 600; }
 /* The sidebar's agent row with its ⋯ (as a chat row has). */
 .ag-row-wrap .ag-row { flex: 1; min-width: 0; padding-right: 34px; }
-.ag-rename { height: 44px; margin: 1px 0; }
+/* An agent renamed in place: the name's own size, a quiet box. */
+.ag-row.is-renaming { cursor: default; }
+.ag-row.is-renaming .ag-row-text { flex: 1; }
+.ag-row-rename { width: 100%; height: 26px; margin-left: -7px; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--cg-action, #346fee) 55%, var(--cg-line-strong)); border-radius: 6px; background: var(--cg-page); color: var(--cg-text); font: inherit; font-size: 13.5px; font-weight: 600; outline: none; }
+.ag-row-rename[aria-invalid="true"] { border-color: var(--cg-danger, #d92d20); }
 .ag-delete-confirm { min-width: 220px; max-width: 260px; }
 .ag-delete-text { margin: 4px 10px 6px; font-size: 13px; line-height: 1.4; color: var(--cg-text); }
 .ag-delete-error { margin: 0 10px 6px; font-size: 12px; line-height: 1.4; color: var(--cg-overdue); }
@@ -2670,7 +2676,10 @@ button.ag-title-name:hover, button.ag-title-name[aria-expanded="true"] { backgro
 .ag-panel.is-expanded .wp-icon { color: #f6efe6; }
 .ag-panel.is-expanded .ag-live { box-shadow: 0 30px 90px rgba(0, 0, 0, 0.45); border-radius: 14px; }
 .ag-panel.is-expanded .ag-computer { background: transparent; }
-.ag-panel.is-expanded .ag-sofar, .ag-panel.is-expanded .wp-foot { display: none; }
+.ag-panel.is-expanded .ag-sofar, .ag-panel.is-expanded .wp-foot, .ag-panel.is-expanded .ag-computer-signins { display: none; }
+/* The sign ins while a job runs: under Activity, scrolling on their own. */
+.ag-computer-signins { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 14px 12px; }
+.ag-computer-signins .ag-signins { margin-top: 4px; }
 .ag-panel.is-expanded .ag-tabs { display: none; }
 .ag-panel.is-expanded .ag-live { margin: 12px 20px 0; width: min(calc(100% - 40px), calc((100vh - 200px) * 1.6)); }
 
@@ -2874,6 +2883,10 @@ body.has-agent-panel { --wp-w: 384px; }
 .pt-list li { position: relative; padding-left: 16px; font-size: 13px; line-height: 1.4; color: var(--text-primary); }
 .pt-list li::before { content: ""; position: absolute; left: 2px; top: 7px; width: 5px; height: 5px; border-radius: 50%; background: var(--cg-action, #346fee); }
 .pt-list b { font-weight: 650; }
+/* What their own AI does not do (owner, 2026-12-11: "also show limitations"). */
+.pt-list.is-missing { margin-top: 8px; padding-top: 0; border-top: 0; }
+.pt-list.is-missing li { color: var(--text-secondary); }
+.pt-list.is-missing li::before { background: var(--border); }
 .pt-card .pt-cta { margin-top: auto; align-self: stretch; text-align: center; }
 .pt-cta.is-action { border: 0; background: var(--cg-action, #346fee); color: #fff; font-weight: 600; }
 .pt-cta.is-action:hover:not(:disabled) { background: var(--cg-ember-hover, #2b66e0); }

@@ -1,0 +1,198 @@
+<script>
+// What the phone and the Mac send each other is sealed between them (owner,
+// 2026-11-26: "make sure no hacker can access users data in transition or
+// cloud relay"): the Worker and the line object only carry sealed bytes.
+//
+// The Mac's public key (mk) and a one-time pairing key (ps) travel only in
+// the QR code the Mac shows, never through the server. At pairing the phone
+// makes its own P-256 key and proves to the Mac, through the server, that
+// it saw the code: bind = HMAC-SHA256(ps, "jelly-pair-v1" | its public key).
+// Every request then:
+//   k = HKDF-SHA256(ECDH(one-time key, Mac) | ECDH(phone key, Mac),
+//                   salt = pair key, info = "jelly-phone-v1 req|dev|seq|" | one-time public key)
+//   ct = nonce (12) | AES-256-GCM({op, args}), aad "jelly-phone-v1|dev|seq"
+// and the Mac answers under the same secret with "resp" in place of "req".
+// Only the phone that paired can make a request the Mac opens, and a
+// request is opened once (seq is a time in ms the Mac remembers).
+// The same file runs on the Mac's side in Rust (phone_e2e.rs); the test
+// vectors in both repos keep them the same.
+window.JellyE2E = (function () {
+  "use strict";
+  var subtle = (typeof crypto !== "undefined" && crypto.subtle) || null;
+  var enc = new TextEncoder();
+  var EC = { name: "ECDH", namedCurve: "P-256" };
+
+  function b64u(bytes) {
+    var s = "";
+    var u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function unb64u(s) {
+    var t = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+    t += "===".slice((t.length + 3) % 4);
+    var b = atob(t), out = new Uint8Array(b.length);
+    for (var i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
+    return out;
+  }
+  function join() {
+    var n = 0, i;
+    for (i = 0; i < arguments.length; i++) n += arguments[i].length;
+    var out = new Uint8Array(n), at = 0;
+    for (i = 0; i < arguments.length; i++) { out.set(arguments[i], at); at += arguments[i].length; }
+    return out;
+  }
+  function pubKey(raw) { return subtle.importKey("raw", raw, EC, false, []); }
+  function ecdh(priv, raw) {
+    return pubKey(raw).then(function (pub) { return subtle.deriveBits({ name: "ECDH", public: pub }, priv, 256); }).then(function (b) { return new Uint8Array(b); });
+  }
+  function hkdf(ikm, salt, info) {
+    return subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]).then(function (k) {
+      return subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: salt, info: info }, k, 256);
+    }).then(function (b) { return new Uint8Array(b); });
+  }
+  function aes(raw) { return subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]); }
+  function hmac(key, data) {
+    return subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]).then(function (k) { return subtle.sign("HMAC", k, data); }).then(function (b) { return new Uint8Array(b); });
+  }
+
+  /// The pairing values from a device's public key and the code's ps.
+  function bindOf(ps, devPub) { return hmac(ps, join(enc.encode("jelly-pair-v1"), devPub)).then(b64u); }
+  function pairKeyOf(ps, devPub) { return hkdf(ps, devPub, enc.encode("jelly-pair-key-v1")); }
+
+  /// A new device key (its private half never leaves this phone) and what
+  /// the claim carries.
+  function pair(ps, keyPair) {
+    var made = keyPair ? Promise.resolve(keyPair) : subtle.generateKey(EC, false, ["deriveBits"]);
+    return made.then(function (kp) {
+      return subtle.exportKey("raw", kp.publicKey).then(function (raw) {
+        var pub = new Uint8Array(raw);
+        return Promise.all([bindOf(ps, pub), pairKeyOf(ps, pub)]).then(function (r) {
+          return { key: kp.privateKey, pub: pub, bind: r[0], pairKey: r[1] };
+        });
+      });
+    });
+  }
+
+  function keys(st, ephPriv, epk, seq) {
+    return Promise.all([ecdh(ephPriv, st.macPub), ecdh(st.key, st.macPub)]).then(function (z) {
+      var ikm = join(z[0], z[1]);
+      var tail = "|" + st.dev + "|" + seq + "|";
+      return Promise.all([
+        hkdf(ikm, st.pairKey, join(enc.encode("jelly-phone-v1 req" + tail), epk)),
+        hkdf(ikm, st.pairKey, join(enc.encode("jelly-phone-v1 resp" + tail), epk)),
+      ]);
+    });
+  }
+
+  var lastSeq = 0;
+  /// One request sealed for the Mac, and how to open its answer.
+  /// opts.queue: a tap that may wait for the Mac while it sleeps (owner,
+  /// 2026-11-26); marked inside the seal, so the Mac opens it later, once,
+  /// and nothing else as late. opts (tests only): eph, nonce, seq.
+  function seal(st, op, args, opts) {
+    opts = opts || {};
+    var seq = opts.seq || Math.max(Date.now(), lastSeq + 1);
+    lastSeq = seq;
+    var made = opts.eph ? Promise.resolve(opts.eph) : subtle.generateKey(EC, false, ["deriveBits"]);
+    return made.then(function (eph) {
+      return subtle.exportKey("raw", eph.publicKey).then(function (raw) {
+        var epk = new Uint8Array(raw);
+        return keys(st, eph.privateKey, epk, seq).then(function (k) {
+          var nonce = opts.nonce || crypto.getRandomValues(new Uint8Array(12));
+          var aad = enc.encode("jelly-phone-v1|" + st.dev + "|" + seq);
+          var plain = enc.encode(JSON.stringify(opts.queue ? { op: op, args: args || {}, q: 1 } : { op: op, args: args || {} }));
+          return aes(k[0]).then(function (key) { return subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aad }, key, plain); }).then(function (ct) {
+            return {
+              frame: { v: 1, dev: st.dev, seq: seq, epk: b64u(epk), ct: b64u(join(nonce, new Uint8Array(ct))) },
+              open: function (resp) {
+                if (!resp || resp.v !== 1 || typeof resp.ct !== "string") return Promise.reject(new Error("unsealed"));
+                var raw = unb64u(resp.ct);
+                var raad = enc.encode("jelly-phone-v1 resp|" + st.dev + "|" + seq);
+                return aes(k[1]).then(function (key) { return subtle.decrypt({ name: "AES-GCM", iv: raw.slice(0, 12), additionalData: raad }, key, raw.slice(12)); }).then(function (p) {
+                  return JSON.parse(new TextDecoder().decode(p));
+                });
+              },
+              // The answer's words as the Mac writes them (owner, 2026-11-26:
+              // "Show phone answers word by word"): part n is sealed under the
+              // same answer key with "part|dev|seq|n" authenticated, so the
+              // server can neither read a part nor pass one off as another.
+              openPart: function (n, part) {
+                if (!part || part.v !== 1 || typeof part.ct !== "string" || !(n >= 1)) return Promise.reject(new Error("unsealed"));
+                var raw = unb64u(part.ct);
+                var paad = enc.encode("jelly-phone-v1 part|" + st.dev + "|" + seq + "|" + n);
+                return aes(k[1]).then(function (key) { return subtle.decrypt({ name: "AES-GCM", iv: raw.slice(0, 12), additionalData: paad }, key, raw.slice(12)); }).then(function (p) {
+                  return JSON.parse(new TextDecoder().decode(p));
+                });
+              },
+              // A tap kept for the Mac: its answer comes after this page may
+              // have closed, so the key that opens it is kept on this phone,
+              // usable but never readable, until it is read.
+              keep: function (id) {
+                return aes(k[1]).then(function (key) { return tx("readwrite", function (s) { s.put({ key: key, dev: st.dev, seq: seq }, "q:" + id); }); });
+              },
+            };
+          });
+        });
+      });
+    });
+  }
+
+  // This phone's pairing, kept in its own IndexedDB: the private key as a
+  // key the page can use but never read out.
+  var DB = "jelly-e2e";
+  function db() {
+    return new Promise(function (ok, no) {
+      if (typeof indexedDB === "undefined") return no(new Error("no store"));
+      var r = indexedDB.open(DB, 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore("keys"); };
+      r.onsuccess = function () { ok(r.result); };
+      r.onerror = function () { no(r.error); };
+    });
+  }
+  function tx(mode, fn) {
+    return db().then(function (d) {
+      return new Promise(function (ok, no) {
+        var t = d.transaction("keys", mode), s = t.objectStore("keys"), out = fn(s);
+        t.oncomplete = function () { ok(out && "result" in out ? out.result : undefined); };
+        t.onerror = function () { no(t.error); };
+      });
+    });
+  }
+  function load() { return tx("readonly", function (s) { return s.get("me"); }).catch(function () { return null; }); }
+  /// The Mac's answer to a kept tap, opened with its kept key; then the key goes.
+  function openKept(id, resp) {
+    return tx("readonly", function (s) { return s.get("q:" + id); }).then(function (k) {
+      if (!k || !resp || resp.v !== 1 || typeof resp.ct !== "string") throw new Error("unsealed");
+      var raw = unb64u(resp.ct);
+      var raad = enc.encode("jelly-phone-v1 resp|" + k.dev + "|" + k.seq);
+      return subtle.decrypt({ name: "AES-GCM", iv: raw.slice(0, 12), additionalData: raad }, k.key, raw.slice(12)).then(function (p) { return JSON.parse(new TextDecoder().decode(p)); });
+    });
+  }
+  function dropKept(id) { return tx("readwrite", function (s) { s.delete("q:" + id); }).catch(function () {}); }
+  function save(st) { return tx("readwrite", function (s) { s.put(st, "me"); }); }
+  // Unpaired: this phone's key and any kept tap keys go.
+  function clear() { return tx("readwrite", function (s) { s.clear(); }).catch(function () {}); }
+
+  /// The four digits the phone and the Mac both show after pairing, so the
+  /// person can tell their own phone paired (the Mac's confirm screen).
+  function confirmCode(macPub, devPub) {
+    return subtle.digest("SHA-256", join(enc.encode("jelly-confirm-v1"), macPub, devPub)).then(function (d) {
+      var b = new Uint8Array(d);
+      var n = ((b[0] << 24) >>> 0) + (b[1] << 16) + (b[2] << 8) + b[3];
+      return String(n % 10000).padStart(4, "0");
+    });
+  }
+
+  /// The Mac's key and the pairing key from the code's address.
+  function fromLink(text) {
+    var mk = /[#&]mk=([A-Za-z0-9_-]+)/.exec(text || "");
+    var ps = /[#&]ps=([A-Za-z0-9_-]+)/.exec(text || "");
+    if (!mk || !ps) return null;
+    var macPub = unb64u(mk[1]), psb = unb64u(ps[1]);
+    return macPub.length === 65 && psb.length === 32 ? { macPub: macPub, ps: psb } : null;
+  }
+
+  return { ready: !!subtle, b64u: b64u, unb64u: unb64u, pair: pair, bindOf: bindOf, pairKeyOf: pairKeyOf, seal: seal, confirmCode: confirmCode, load: load, save: save, clear: clear, fromLink: fromLink, openKept: openKept, dropKept: dropKept };
+})();
+</script>

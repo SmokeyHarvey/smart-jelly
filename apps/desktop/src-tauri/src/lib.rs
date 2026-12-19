@@ -106,6 +106,8 @@ mod speed;
 mod ask_route;
 mod notch;
 mod voice_out;
+mod voice_key;
+mod voice_realtime;
 mod wake;
 mod tasks;
 mod timeref;
@@ -134,13 +136,24 @@ mod edits_style;
 mod remembered_dates;
 mod features;
 mod line;
+mod agent_tools;
+mod local_actions;
 mod local_agents;
+mod local_coding;
+mod local_images;
+mod local_library;
+mod local_job_log;
+mod local_routines;
+mod local_browser;
+mod local_edits;
+mod local_skills;
 mod local_runner;
 // The cloud copy, apart from iMessage.
 mod cloud_copy;
 mod phone;
 mod phone_notes;
 mod phone_e2e;
+mod phone_lan;
 mod phone_push;
 mod phone_talk;
 mod agents;
@@ -181,8 +194,10 @@ mod own_ai;
 mod email_updates;
 mod carry_on;
 mod carry_from_pro;
+mod bring_over;
 mod try_pro;
 mod own_engine;
+mod key_agent;
 #[cfg(debug_assertions)]
 mod dev_door;
 mod app_paths;
@@ -1318,9 +1333,15 @@ const WAIT_FOR_VOICE: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Polls until Jelly's own voice is usable, or the deadline passes.
 fn wait_for_hosted_voice(limit: std::time::Duration) -> bool {
+    // With no account there is no session to wait for: their voice key's
+    // voice reads it, and with none it is shown and not read (owner,
+    // 2026-12-12: no computer's own voice).
+    if crate::own_ai::server_off() {
+        return true;
+    }
     let deadline = std::time::Instant::now() + limit;
     loop {
-        if crate::agent::available() {
+        if crate::agent::voice_reachable() {
             return true;
         }
         if std::time::Instant::now() >= deadline {
@@ -2004,12 +2025,11 @@ fn tray_log(line: &str) {
 /// never closes it (a notch nudge tapped while it is already open).
 pub(crate) fn open_popover(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("popover") else { return };
-    show_popover_at_tray(app, &window, true);
+    show_popover_at_tray(app, &window);
 }
 
-/// Shows the popover under the tray icon. `may_rebuild`: once per click, so
-/// a new window that also lands elsewhere is not rebuilt again and again.
-fn show_popover_at_tray(app: &tauri::AppHandle, window: &tauri::WebviewWindow, may_rebuild: bool) {
+/// Shows the popover under the tray icon.
+fn show_popover_at_tray(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
     let rect = app.tray_by_id("main").and_then(|t| t.rect().ok().flatten());
     let target = rect.and_then(|r| popover_position_for_tray(window, &r));
     let _ = window.set_size(tauri::LogicalSize::new(POPOVER_WIDTH, POPOVER_HEIGHT));
@@ -2019,7 +2039,7 @@ fn show_popover_at_tray(app: &tauri::AppHandle, window: &tauri::WebviewWindow, m
     present_overlay_globally(window);
     redraw_popover(window);
     let _ = app.emit("popover-opened", ());
-    report_popover_later(window, may_rebuild);
+    report_popover_later(window);
 }
 
 fn toggle_popover(app: &tauri::AppHandle, tray_rect: tauri::Rect) {
@@ -2035,7 +2055,7 @@ fn toggle_popover(app: &tauri::AppHandle, tray_rect: tauri::Rect) {
         let _ = window.hide();
         return;
     }
-    show_popover_at_tray(app, &window, true);
+    show_popover_at_tray(app, &window);
 }
 
 /// A panel shown while another app is in front could come up "visible" and
@@ -2061,7 +2081,7 @@ pub(crate) fn redraw_popover(window: &tauri::WebviewWindow) {
 /// screen and not covered, fully opaque, key -- to `tray.log`, so a click
 /// that "did nothing" shows why.
 #[cfg(windows)]
-fn report_popover_later(window: &tauri::WebviewWindow, _may_rebuild: bool) {
+fn report_popover_later(window: &tauri::WebviewWindow) {
     let w = window.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(400));
@@ -2076,7 +2096,7 @@ fn report_popover_later(window: &tauri::WebviewWindow, _may_rebuild: bool) {
 }
 
 #[cfg(target_os = "macos")]
-fn report_popover_later(window: &tauri::WebviewWindow, may_rebuild: bool) {
+fn report_popover_later(window: &tauri::WebviewWindow) {
     let w = window.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(400));
@@ -2097,8 +2117,14 @@ fn report_popover_later(window: &tauri::WebviewWindow, may_rebuild: bool) {
                 panel.makeKeyWindow();
                 panel.setCollectionBehavior(PANEL_BEHAVIOR);
                 tray_log(&format!("[popover] was on another Space, moved here: space={}", panel.isOnActiveSpace()));
-                if !panel.isOnActiveSpace() && may_rebuild {
-                    rebuild_popover(inner.app_handle());
+                // Still elsewhere: hidden, so the next click shows it here
+                // afresh. It used to be destroyed and rebuilt, but destroying
+                // this panel raises an AppKit exception that aborts the app
+                // (every rebuild in the logs ended "Rust cannot catch foreign
+                // exceptions", open and staging alike, 2026-12-11).
+                if !panel.isOnActiveSpace() {
+                    panel.orderOut(None);
+                    tray_log("[popover] still on another Space; hidden for the next click");
                     return;
                 }
             }
@@ -2199,8 +2225,8 @@ fn popover_is_at(window: &tauri::WebviewWindow, target: Option<tauri::LogicalPos
     }
 }
 
-/// Builds the menu-bar popover, hidden, as a typing-capable panel. Used at
-/// startup and again by `rebuild_popover`.
+/// Builds the menu-bar popover, hidden, as a typing-capable panel, at
+/// startup.
 fn build_popover(app: &tauri::AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     let cache_bust = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2225,57 +2251,6 @@ fn build_popover(app: &tauri::AppHandle) -> tauri::Result<tauri::WebviewWindow> 
     // The one panel with a text field in it -- see `allow_typing`.
     allow_typing(&popover);
     Ok(popover)
-}
-
-/// The popover came up on another Space and nothing AppKit offers brings it
-/// back (tray.log, 2026-11-16: every click over full-screen VS Code landed
-/// elsewhere even after the behaviour reset and a move to the active Space,
-/// while the notch and any newly made panel showed fine). A new window
-/// starts clean, so the old one is closed and a new one shown in its place.
-#[cfg(target_os = "macos")]
-fn rebuild_popover(app: &tauri::AppHandle) {
-    // Quick repeated clicks each check the Space; only one rebuilds.
-    static REBUILDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if REBUILDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return;
-    }
-    struct Done;
-    impl Drop for Done {
-        fn drop(&mut self) {
-            REBUILDING.store(false, std::sync::atomic::Ordering::SeqCst);
-        }
-    }
-    if let Some(old) = app.get_webview_window("popover") {
-        let _ = old.destroy();
-    }
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let _done = Done;
-        // The label frees once the old window is gone; give it a moment.
-        for _ in 0..20 {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            let (tx, rx) = std::sync::mpsc::channel();
-            let inner = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if inner.get_webview_window("popover").is_some() {
-                    let _ = tx.send(false);
-                    return;
-                }
-                match build_popover(&inner) {
-                    Ok(window) => {
-                        tray_log("[popover] rebuilt the window");
-                        show_popover_at_tray(&inner, &window, false);
-                    }
-                    Err(e) => tray_log(&format!("[popover] rebuild failed: {e}")),
-                }
-                let _ = tx.send(true);
-            });
-            if rx.recv().unwrap_or(true) {
-                return;
-            }
-        }
-        tray_log("[popover] rebuild gave up: the old window did not close");
-    });
 }
 
 /// Same hide path as clicking the tray icon while the popover is open, but
@@ -2522,6 +2497,9 @@ pub fn run() {
             // database opens (own_ai.rs).
             own_ai::load();
             startup_mark("opening the database");
+            // A copy from Smart Jelly staged before a restart is merged in
+            // before the database opens (bring_over.rs).
+            bring_over::at_start();
             let storage = Storage::open();
             startup_mark("database open");
             // A switch of account left its session for this database
@@ -2655,6 +2633,9 @@ pub fn run() {
                 crate::google_sync::start(app.handle().clone());
                 crate::calendly::start(app.handle().clone());
                 crate::supermemory::start(app.handle().clone());
+                // The phones paired over the home Wi-Fi with no server
+                // (phone_lan.rs): listened for again, and only if any.
+                crate::phone_lan::start_if_paired(app.handle().clone());
                 // Parts an import left unlearned (the model was away) carry on.
                 crate::import::learn(app.handle().clone());
                 // Jelly on iMessage (`line.rs`): the socket to the line, if
@@ -2672,6 +2653,8 @@ pub fn run() {
                 crate::account_sync::start(app.handle().clone());
                 // The open build's agents become the account's (carry_on.rs).
                 crate::carry_on::finish_later(app.handle().clone());
+                // The people a copy from Smart Jelly brought are settled (bring_over.rs).
+                crate::bring_over::after_start(app.handle().clone());
                 // Jelly's library of what it learned, as files.
                 crate::library::start(app.handle());
                 // What they decided with the coding apps they connected
@@ -2754,6 +2737,9 @@ pub fn run() {
                 crate::local_runner::recover(&storage, crate::jobs::now_ms());
                 // So is an agent's chat on this computer (`local_agents.rs`).
                 crate::local_agents::recover(&storage);
+                // Their routines, check-backs and news run here too, while
+                // Smart Jelly is open (`local_routines.rs`).
+                crate::local_routines::start(app.handle());
                 // The old settings row from before 2026-09-21 is still a
                 // trap (one was corrupt); it is never read, only cleared.
                 if !storage.get_string_setting("openai_api_key", "").is_empty() {
@@ -3595,6 +3581,8 @@ pub fn run() {
             connectors::connector_remove,
             connectors::connector_set_perm,
             connectors::connector_add_hosted,
+            connectors::connector_add_hosted_token,
+            connectors::connector_routes,
             connectors::connector_set_agents,
             coding::coding_add_folder,
             coding::coding_push_check,
@@ -3707,6 +3695,7 @@ pub fn run() {
             agents::agent_library_add_file,
             agents::agent_library_add_path,
             agents::agent_library_remove,
+            local_library::agent_library_open,
             agents::agent_sign_out,
             agents::agent_current_task,
             onboarding::list_persona_presets,
@@ -3832,6 +3821,8 @@ pub fn run() {
             carry_on::carry_on_seen,
             carry_on::moved_away,
             carry_from_pro::pro_carry_check,
+            bring_over::bring_over_check,
+            bring_over::bring_over_start,
             try_pro::try_pro_due,
             try_pro::try_pro_shown,
             own_engine::own_ai_engines,
@@ -3852,8 +3843,13 @@ pub fn run() {
             commands::clear_own_openai_key,
             commands::set_own_deepgram_key,
             commands::clear_own_deepgram_key,
+            commands::set_voice_key,
+            commands::clear_voice_key,
             commands::set_own_model,
             commands::set_prefer_relay,
+            commands::set_image_key,
+            commands::clear_image_key,
+            commands::set_background_on_key,
             commands::known_apps,
             commands::get_observe_only_listed,
             commands::reading_choice,
@@ -3940,8 +3936,10 @@ pub fn run() {
             account_sync::sync_progress,
             phone::phone_revoke_all,
             google_sync::google_status,
+            google_sync::set_google_client,
             calendly::calendly_status,
             calendly::connect_calendly,
+            calendly::connect_calendly_token,
             calendly::sync_calendly_now,
             calendly::disconnect_calendly,
             import::import_memory_text,
@@ -3976,6 +3974,7 @@ pub fn run() {
             home::diary_ahead,
             actions::pending_actions,
             actions::confirm_action,
+            actions::approve_action,
             actions::cancel_action,
             actions::edit_action,
             google_sync::connect_google,

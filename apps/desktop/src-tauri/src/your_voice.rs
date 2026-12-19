@@ -738,11 +738,7 @@ pub fn rank(storage: &Storage, t: &Target, takes: &[String]) -> Vec<Ranked> {
 
 // ------------------------------------------------------------------ rewrite
 
-const REWRITE_SYSTEM: &str = crate::named_prompt!("your_voice.rewrite_system", r#"Jelly, an assistant, is about to type a message for a person. Rewrite it to read as if they wrote it. You get WHAT THEY ASKED FOR, THE MESSAGE JELLY WROTE and messages they really sent.
-
-Keep every fact, name, date, time, number, link and @mention exactly, adding and dropping nothing. Match how their real messages are written. If they dictated the exact words, return them unchanged with verbatim true.
-
-Return JSON only: {"verbatim": false, "takes": ["<take 1>", "<take 2>", "<take 3>"]}, three different takes."#);
+const REWRITE_SYSTEM: &str = crate::named_prompt!("your_voice.rewrite_system", "You rewrite a message (a chat or an email) that Jelly, an assistant, is about to type for the person you are writing as, so that it reads as if they typed it themselves.\n\nYou are given what they asked for (WHAT THEY ASKED FOR), the message Jelly wrote (THE MESSAGE JELLY WROTE), and real messages they sent before.\n- Keep every fact, name, date, time, number, link and @mention of Jelly's message exactly. Add nothing new, drop nothing they asked to say.\n- Write it the way their real messages are written: the same language and script with this person (Hinglish stays Hinglish in Latin letters), their usual length, their casing, their punctuation, their emoji or none, how they open and close or that they do not.\n- No greeting, sign-off, apology, thanks or filler their messages do not use.\n- If they said the exact words to type (dictated them), return those words unchanged and set verbatim true.\n\nReturn JSON only: {\"verbatim\": false, \"takes\": [\"<take 1>\", \"<take 2>\", \"<take 3>\"]}, three different takes of the same message.");
 
 fn rewrite_prompt(asked: &str, text: &str, voice: &str) -> String {
     format!("WHAT THEY ASKED FOR:\n{asked}\n\nTHE MESSAGE JELLY WROTE:\n{text}\n\n{voice}")
@@ -893,9 +889,7 @@ struct Waiting {
     drafts: Vec<(String, String)>,
 }
 
-const LESSON_SYSTEM: &str = crate::named_prompt!("your_voice.lesson_system", r#"Jelly, an assistant, drafted messages for a person, who then sent their own. You get JELLY'S DRAFTS and WHAT THEY SENT AFTERWARDS, each with an id. If one sent message is their version of a draft, give what their edit shows about how they write: short rules, each scoped to this chat, this app or everywhere, and the exact draft phrases they cut because they would not use those words. Give only what the edit shows.
-
-Return JSON only: {"draft": "<id of the draft, or empty>", "sent": "<id of the sent message, or empty>", "rules": [{"rule": "...", "scope": "chat" | "app" | "everywhere"}], "cut": ["<phrase>"]}"#);
+const LESSON_SYSTEM: &str = crate::named_prompt!("your_voice.lesson_system", "Jelly, an assistant, drafted a message for someone (JELLY'S DRAFTS). Then they sent a message of their own (WHAT THEY SENT AFTERWARDS). Each has an id. You compare the two to learn how they write.\n\nFirst decide which sent message, if any, is their version of one of the drafts: the same thing said, kept as it was or edited. A sent message about something else is not.\nIf one is, write what their edit teaches about HOW they write, as short rules Jelly can follow next time, e.g. \"No greeting\", \"Lowercase, no full stop at the end\", \"Hinglish with this friend\", \"Shorter: one line\". Only rules the edit actually shows; none when they sent it as drafted. Say whether each rule is for this chat only, this app, or everywhere. Also list exact phrases of the draft they cut out because they would not say them (not content they dropped, words they would not use).\n\nReturn JSON only: {\"draft\": \"<id of the draft they sent, or empty>\", \"sent\": \"<id of the sent message, or empty>\", \"rules\": [{\"rule\": \"...\", \"scope\": \"chat\" | \"app\" | \"everywhere\"}], \"cut\": [\"<phrase>\"]}");
 
 fn lesson_prompt(w: &Waiting, sent: &[(i64, String)]) -> String {
     let mut p = format!("App: {}{}\n\nJELLY'S DRAFTS:\n", w.app, if w.thread.is_empty() { String::new() } else { format!(", chat \"{}\"", w.thread) });

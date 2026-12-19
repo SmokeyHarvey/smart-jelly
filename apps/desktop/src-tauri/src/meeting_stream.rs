@@ -46,6 +46,9 @@ pub const MODEL: &str = "nova-3";
 /// proxy will relay. Checked before the notetaker decides its source.
 pub fn available() -> bool {
     crate::backend::listen_ws_url("model=nova-3").is_some()
+        // No account, their own Deepgram key: straight to it, so the
+        // microphone side streams as the system side already did.
+        || (crate::own_ai::server_off() && crate::backend::active_deepgram_key().is_some())
 }
 
 /// The listen configuration for one side of the call.

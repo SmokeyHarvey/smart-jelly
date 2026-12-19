@@ -1298,21 +1298,48 @@ fn run_codex(storage: &Storage, agent_id: &str, job_id: &str, repo: &str, task: 
     follow(job);
 }
 
+/// Copilot's coding agent takes the job, on GitHub with the person's own
+/// GitHub sign-in and nothing else: (its task id, a page to follow it).
+/// `api` is GitHub's API (a stand-in in the tests). Err is the card's words.
+async fn copilot_start(api: &str, token: &str, repo: &str, task: &str) -> Result<(String, Option<String>), String> {
+    let body = json!({ "prompt": prompt_for(task, "copilot"), "create_pull_request": true });
+    let v = match send(github(client().post(format!("{api}/agents/repos/{repo}/tasks")), token).json(&body)).await {
+        Some((200..=299, v)) => v,
+        Some((401, _)) => return Err("GitHub didn't accept the saved sign-in. Connect GitHub Copilot again in Settings, Connected apps.".into()),
+        Some((403, _)) => return Err(format!("GitHub didn't let Copilot take the job. Check that your Copilot plan includes the coding agent and that it is on for {repo}.")),
+        Some((404, _)) => return Err(format!("GitHub couldn't find {repo} for Copilot, or the coding agent isn't available there.")),
+        Some((422, _)) => return Err("GitHub didn't accept the job as written. Try saying it another way.".into()),
+        Some(_) => return Err("GitHub didn't answer just now. Try again in a moment.".into()),
+        None => return Err(OFFLINE.into()),
+    };
+    let id = find_id(&v).ok_or("GitHub took the job but didn't say how to follow it. Look for it in the repository's pull requests.")?;
+    let url = find_pr_url(&v, repo).or_else(|| find_url_on(&v, &["github.com/"])).or_else(|| Some(format!("{GITHUB_WEB}{repo}/pulls")));
+    Ok((id, url))
+}
+
+/// A Cursor cloud agent takes the job, with the person's own Cursor key
+/// and nothing else: (its id, its page). `api` is Cursor's API.
+async fn cursor_start(api: &str, key: &str, repo: &str, task: &str) -> Result<(String, Option<String>), String> {
+    let body = json!({ "prompt": { "text": prompt_for(task, "cursor") }, "repos": [{ "url": format!("{GITHUB_WEB}{repo}") }], "autoCreatePR": true });
+    let v = match send(cursor(client().post(format!("{api}/v1/agents")), key).json(&body)).await {
+        Some((200..=299, v)) => v,
+        Some((401 | 403, _)) => return Err("Cursor didn't accept the saved key. Paste it again in Settings, Connected apps.".into()),
+        Some((404, _)) => return Err(format!("Cursor couldn't find {repo}. Check that Cursor's GitHub app can see it.")),
+        Some((402, _)) => return Err("Cursor said your plan doesn't include cloud agents.".into()),
+        Some((429, _)) => return Err("Cursor is busy with other jobs of yours. Try again in a little while.".into()),
+        Some(_) => return Err("Cursor didn't answer just now. Try again in a moment.".into()),
+        None => return Err(OFFLINE.into()),
+    };
+    let id = find_id(&v).ok_or("Cursor took the job but didn't say how to follow it. Look for it in Cursor's agents.")?;
+    Ok((id, find_url_on(&v, &["cursor.com/"])))
+}
+
 fn run_copilot(agent_id: &str, job_id: &str, repo: &str, task: &str) {
     let Some(token) = github_token_now() else { return fail(agent_id, job_id, "Connect GitHub Copilot first (Settings, Connected apps).") };
-    let body = json!({ "prompt": prompt_for(task, "copilot"), "create_pull_request": true });
-    let req = github(client().post(format!("{GITHUB_API}/agents/repos/{repo}/tasks")), &token).json(&body);
-    let v = match crate::rt::block_on(send(req)) {
-        Some((200..=299, v)) => v,
-        Some((401, _)) => return fail(agent_id, job_id, "GitHub didn't accept the saved sign-in. Connect GitHub Copilot again in Settings, Connected apps."),
-        Some((403, _)) => return fail(agent_id, job_id, &format!("GitHub didn't let Copilot take the job. Check that your Copilot plan includes the coding agent and that it is on for {repo}.")),
-        Some((404, _)) => return fail(agent_id, job_id, &format!("GitHub couldn't find {repo} for Copilot, or the coding agent isn't available there.")),
-        Some((422, _)) => return fail(agent_id, job_id, "GitHub didn't accept the job as written. Try saying it another way."),
-        Some(_) => return fail(agent_id, job_id, "GitHub didn't answer just now. Try again in a moment."),
-        None => return fail(agent_id, job_id, OFFLINE),
+    let (id, url) = match crate::rt::block_on(copilot_start(GITHUB_API, &token, repo, task)) {
+        Ok(started) => started,
+        Err(why) => return fail(agent_id, job_id, &why),
     };
-    let Some(id) = find_id(&v) else { return fail(agent_id, job_id, "GitHub took the job but didn't say how to follow it. Look for it in the repository's pull requests.") };
-    let url = find_pr_url(&v, repo).or_else(|| find_url_on(&v, &["github.com/"])).or_else(|| Some(format!("{GITHUB_WEB}{repo}/pulls")));
     let job = CloudJob { agent_id: agent_id.into(), job_id: job_id.into(), service: "copilot".into(), repo: repo.into(), task: task.chars().take(400).collect(), remote_id: id, url: url.clone(), started_ms: now_ms(), followed_ms: 0 };
     crate::coding::post(agent_id, job_id, vec![started_event("copilot", repo, url.as_deref(), json!({}))]);
     follow(job);
@@ -1320,18 +1347,10 @@ fn run_copilot(agent_id: &str, job_id: &str, repo: &str, task: &str) {
 
 fn run_cursor(agent_id: &str, job_id: &str, repo: &str, task: &str) {
     let Some(key) = crate::keychain::get_item(CURSOR_KEY_ACCOUNT) else { return fail(agent_id, job_id, "Connect Cursor first (Settings, Connected apps).") };
-    let body = json!({ "prompt": { "text": prompt_for(task, "cursor") }, "repos": [{ "url": format!("{GITHUB_WEB}{repo}") }], "autoCreatePR": true });
-    let v = match crate::rt::block_on(send(cursor(client().post(format!("{CURSOR_API}/v1/agents")), &key).json(&body))) {
-        Some((200..=299, v)) => v,
-        Some((401 | 403, _)) => return fail(agent_id, job_id, "Cursor didn't accept the saved key. Paste it again in Settings, Connected apps."),
-        Some((404, _)) => return fail(agent_id, job_id, &format!("Cursor couldn't find {repo}. Check that Cursor's GitHub app can see it.")),
-        Some((402, _)) => return fail(agent_id, job_id, "Cursor said your plan doesn't include cloud agents."),
-        Some((429, _)) => return fail(agent_id, job_id, "Cursor is busy with other jobs of yours. Try again in a little while."),
-        Some(_) => return fail(agent_id, job_id, "Cursor didn't answer just now. Try again in a moment."),
-        None => return fail(agent_id, job_id, OFFLINE),
+    let (id, url) = match crate::rt::block_on(cursor_start(CURSOR_API, &key, repo, task)) {
+        Ok(started) => started,
+        Err(why) => return fail(agent_id, job_id, &why),
     };
-    let Some(id) = find_id(&v) else { return fail(agent_id, job_id, "Cursor took the job but didn't say how to follow it. Look for it in Cursor's agents.") };
-    let url = find_url_on(&v, &["cursor.com/"]);
     let job = CloudJob { agent_id: agent_id.into(), job_id: job_id.into(), service: "cursor".into(), repo: repo.into(), task: task.chars().take(400).collect(), remote_id: id, url: url.clone(), started_ms: now_ms(), followed_ms: 0 };
     crate::coding::post(agent_id, job_id, vec![started_event("cursor", repo, url.as_deref(), json!({}))]);
     follow(job);
@@ -1623,6 +1642,63 @@ mod tests {
         assert_eq!(repos_from_cursor(&cur), vec!["o/r".to_string(), "a/b".to_string()]);
         assert!(valid_repo("example-user/JellySync") && valid_repo("a.b/c-d_e"));
         assert!(!valid_repo("a/b/c") && !valid_repo("a") && !valid_repo("../x") && !valid_repo("a b/c") && !valid_repo("o/.."));
+    }
+
+    /// A stand-in for a service's API on this computer: answers one request
+    /// with `status` and `body`, and hands back the request as it came.
+    fn stand_in(status: u16, body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut got: Vec<u8> = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = s.read(&mut buf).unwrap_or(0);
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len = text.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
+                    if got.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            let _ = write!(s, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            String::from_utf8_lossy(&got).to_string()
+        });
+        (base, seen)
+    }
+
+    /// Copilot and Cursor take a job with the person's own sign-in, sent to
+    /// that service only: nothing goes through Smart Jelly's own server, so
+    /// they work with no account.
+    #[test]
+    fn copilot_and_cursor_start_with_only_the_persons_own_sign_in() {
+        let (base, seen) = stand_in(201, r#"{"id":"t_1","state":"queued","artifacts":[{"type":"pull_request","data":{"html_url":"https://github.com/o/r/pull/5"}}]}"#);
+        let got = crate::rt::block_on(copilot_start(&base, "ghu_person", "o/r", "Fix the notch"));
+        assert_eq!(got, Ok(("t_1".to_string(), Some("https://github.com/o/r/pull/5".to_string()))));
+        let req = seen.join().unwrap();
+        assert!(req.starts_with("POST /agents/repos/o/r/tasks "), "{req}");
+        assert!(req.to_lowercase().contains("authorization: bearer ghu_person"), "{req}");
+        assert!(req.contains("create_pull_request") && req.contains("Fix the notch") && req.contains("Do not merge"), "{req}");
+        let (base, _seen) = stand_in(401, "{}");
+        assert!(crate::rt::block_on(copilot_start(&base, "old", "o/r", "x")).unwrap_err().contains("Connect GitHub Copilot again"));
+        let (base, seen) = stand_in(200, r#"{"id":"bc_1","status":"CREATING","target":{"url":"https://cursor.com/agents?id=bc_1"}}"#);
+        let got = crate::rt::block_on(cursor_start(&base, "key_person", "o/r", "Fix the notch"));
+        assert_eq!(got, Ok(("bc_1".to_string(), Some("https://cursor.com/agents?id=bc_1".to_string()))));
+        let req = seen.join().unwrap();
+        assert!(req.starts_with("POST /v1/agents ") && req.to_lowercase().contains("authorization: bearer key_person"), "{req}");
+        assert!(req.contains("autoCreatePR") && req.contains("https://github.com/o/r"), "{req}");
+        let (base, _seen) = stand_in(402, "{}");
+        assert!(crate::rt::block_on(cursor_start(&base, "k", "o/r", "x")).unwrap_err().contains("doesn't include cloud agents"));
+        // Nothing reachable: said plainly, no address or code.
+        let err = crate::rt::block_on(copilot_start("http://127.0.0.1:9", "t", "o/r", "x")).unwrap_err();
+        assert_eq!(err, OFFLINE);
     }
 
     #[test]

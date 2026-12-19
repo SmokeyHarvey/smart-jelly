@@ -16,7 +16,7 @@ import { inline } from "./ReportText";
 import { takeAgentJump } from "../../lib/chatJump";
 import { EventCard, WatchingSheet } from "./AgentWatching";
 import { StepMark, listCount, shownMark } from "../../lib/agentList";
-import { isPicture, parsePicturesGiven, picturesLine } from "../../lib/pictures";
+import { givenLine, isPicture, isVideo, parseGiven } from "../../lib/pictures";
 import { useNoAccount } from "../../lib/accountMode";
 import { CHOOSE_CLIPS, clipsAnswer, clipsCount, clipsFacts, clipsLine, clipsName, parseClipsGiven, type BroughtIn } from "../../lib/clips";
 
@@ -120,10 +120,12 @@ function ComputerCard({ card: given, live, onOpen, site }: { card: ComputerCardD
 /// The person's own message. Clips they gave show as the
 /// folder's name with a video mark, their words under it, and a grey line
 /// with the count, the length and the day recorded.
-/// A picture the person gave, from the agent's Library, small in the bubble.
+/// A picture the person gave, from the agent's Library, small in the bubble;
+/// any other file by its name.
 function GivenPicture({ agentId, name }: { agentId: string; name: string }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
+    if (!isPicture(name)) return;
     let gone = false;
     void api.agentLibrary(agentId)
       .then((items) => items.find((i) => i.name === name))
@@ -136,7 +138,7 @@ function GivenPicture({ agentId, name }: { agentId: string; name: string }) {
 }
 
 function UserBubble({ turn, agentId }: { turn: AgentTurn; agentId: string }) {
-  const pics = parsePicturesGiven(turn.text);
+  const pics = parseGiven(turn.text);
   if (pics) {
     return (
       <div className="ag-clips">
@@ -414,9 +416,10 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
   const [veil, setVeil] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
   const [bringing, setBringing] = useState<{ clips: number | null } | null>(null);
   const [held, setHeld] = useState<BroughtIn | null>(null);
-  // Pictures given and kept in the Library, waiting in the box for the
-  // person's words.
+  // Pictures and files given and kept in the Library, waiting in the box
+  // for the person's words; they go with the message.
   const [pics, setPics] = useState<string[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
 
   const loadTask = () => void api.agentCurrentTask(agentId).then(setTask).catch(() => {});
   const loadTurns = () => {
@@ -743,7 +746,7 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
   const submit = () => {
     if (pics.length && !held) {
       if (busy || sending.current) return;
-      const v = picturesLine(pics, text);
+      const v = givenLine(pics, text);
       setPics([]);
       return send(v);
     }
@@ -764,12 +767,25 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
       .catch((e) => setErr(String(e)))
       .finally(() => setBringing(null));
   };
+  // Files picked with the paperclip or pasted: kept in the Library, then
+  // shown in the box until the message goes.
+  const giveFiles = (files: File[]) => {
+    if (!files.length || bringing) return;
+    addPictures(() => files.slice(0, 4).map(async (f) => {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      const ext = f.type.split("/")[1]?.replace("jpeg", "jpg") ?? "png";
+      return api.agentLibraryAddFile(agentId, f.name && f.name !== "image.png" ? f.name : `Pasted ${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.${ext}`, btoa(bin));
+    }));
+  };
   const bringIn = (all: string[]) => {
     if (!all.length || bringing) return;
-    // Pictures go to the Library and wait in the box; the rest are clips.
-    const pictures = all.filter(isPicture);
-    if (pictures.length) addPictures(() => pictures.slice(0, 4).map((p) => api.agentLibraryAddPath(agentId, p)));
-    const paths = all.filter((p) => !isPicture(p));
+    // Videos are clips for Edits; pictures and every other file go to the
+    // Library and wait in the box (2026-12-15).
+    const given = all.filter((p) => !isVideo(p));
+    if (given.length) addPictures(() => given.slice(0, 4).map((p) => api.agentLibraryAddPath(agentId, p)));
+    const paths = all.filter(isVideo);
     if (!paths.length) return;
     setErr(null);
     setBringing({ clips: null });
@@ -835,7 +851,7 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
       <div className="cg-thread ag-thread" ref={threadRef}>
         <div className="cg-col">
           {jumpNote && <div className="ag-jump-note">{jumpNote}</div>}
-          {turns.length === 0 && agent && loaded === "none" && <JellyBusy mark={agent.mark} word="Opening the chat" />}
+          {turns.length === 0 && agent && loaded === "none" && <JellyBusy mark={agent.mark} logo={agent.is_default} word="Opening the chat" />}
           {turns.length === 0 && agent && loaded !== "none" && (
             <div className="ag-empty">
               <AgentJelly mark={agent.mark} logo={agent.is_default} size={72} state="idle" />
@@ -882,7 +898,7 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
                         {showText && t.text && <p>{inline(t.text)}</p>}
                         {t.image && <ShotImage agentId={agentId} image={t.image} onOpen={() => setPanel("computer")} />}
                         {card?.kind === "computer" && <ComputerCard card={card} live={t.id === lastCardId ? task : "ended"} onOpen={() => setPanel("computer")} site={t.id === lastCardId ? task?.site ?? null : null} />}
-                        {card?.kind === "question" && <QuestionCard card={card} chips={chips} answered={answerClips ? clipsAnswer(answerClips) : answer?.text ?? null} answeredAt={answer ? clock(answer.at) : null} disabled={thinking} onAnswer={send} />}
+                        {card?.kind === "question" && <QuestionCard card={card} chips={chips} answered={answerClips ? clipsAnswer(answerClips) : answer?.text ?? card.answered ?? null} answeredAt={answer ? clock(answer.at) : null} answeredBy={!answer && card.answered_by === "page" ? "the page" : "you"} disabled={thinking} onAnswer={send} />}
                         {card?.kind === "secure_form" && <FormCard agentId={agentId} card={card} />}
                         {card?.kind === "identity" && <IdentityCard card={card} />}
                         {card?.kind === "result" && <ResultCard card={card} summary={t.text} />}
@@ -906,8 +922,8 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
               </div>
             );
           })}
-          {working && !task?.awaiting && !thinking && agent && <JellyBusy mark={agent.mark} word="Doing things" drift />}
-          {thinking && <JellyBusy mark={agent?.mark} word={since !== null && now - since > 60_000 ? `Still working · ${Math.round((now - since) / 60_000)} min` : "Thinking"} />}
+          {working && !task?.awaiting && !thinking && agent && <JellyBusy mark={agent.mark} logo={agent.is_default} word="Doing things" drift />}
+          {thinking && <JellyBusy mark={agent?.mark} logo={agent?.is_default} word={since !== null && now - since > 60_000 ? `Still working · ${Math.round((now - since) / 60_000)} min` : "Thinking"} />}
           {quiet && !busy && (
             <div className="cg-jelly"><p className="ag-quiet">No answer yet to your last message. {agent?.name ?? "The agent"} may still be working on it; its answer shows here when it is done, or send it a message to ask how it’s going.</p></div>
           )}
@@ -920,8 +936,8 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
       {veil && (
         <div className="ag-drop" style={veil} aria-hidden="true">
           <span className="ag-drop-ring"><Icon name="video" size={26} /></span>
-          <b>Drop your clips or pictures here</b>
-          <span>Videos or the folder that holds them, or pictures for the agent to look at. Your own files stay where they are.</span>
+          <b>Drop your clips, pictures or files here</b>
+          <span>Videos or the folder that holds them, or pictures and files for the agent to use. Your own files stay where they are.</span>
         </div>
       )}
       <div className="cg-bottom">
@@ -965,17 +981,11 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
             value={text}
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {
-              // A copied picture (a screenshot) is given like a dropped one.
-              const files = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
+              // A copied picture (a screenshot) or file is given like a dropped one.
+              const files = Array.from(e.clipboardData.files);
               if (!files.length) return;
               e.preventDefault();
-              addPictures(() => files.slice(0, 4).map(async (f) => {
-                const bytes = new Uint8Array(await f.arrayBuffer());
-                let bin = "";
-                for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-                const ext = f.type.split("/")[1]?.replace("jpeg", "jpg") ?? "png";
-                return api.agentLibraryAddFile(agentId, f.name && f.name !== "image.png" ? f.name : `Pasted ${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.${ext}`, btoa(bin));
-              }));
+              giveFiles(files);
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -986,9 +996,10 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
           />
           <div className="cg-composer-row">
             <div className="cg-composer-tools">
-              <button type="button" className="cg-round" aria-label="Library" title="Add to the library" onClick={() => setPanel("library")}>
+              <button type="button" className="cg-round" aria-label="Attach a file" title="Attach a file" onClick={() => picker.current?.click()}>
                 <Icon name="paperclip" size={16} />
               </button>
+              <input ref={picker} type="file" multiple hidden onChange={(e) => { giveFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
             </div>
             <div className="cg-composer-send">
               <button type="submit" className="cg-round is-send" aria-label="Send" disabled={busy || (!text.trim() && !held && !pics.length)}>

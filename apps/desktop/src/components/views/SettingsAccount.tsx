@@ -47,7 +47,9 @@ export function SettingsAccount({ onOpenLogs }: { onOpenLogs: () => void }) {
 
   return (
     <>
-      <SettingCard title="Signed in">
+      {/* The open build has no account to sign in to: How Jelly thinks
+          names Smart Jelly, the hosted app, instead (owner, 2026-12-13). */}
+      {(email || !OPEN_BUILD) && <SettingCard title="Signed in">
         <SettingRow
           label={email ?? "Not signed in"}
           desc={email ? `Signed in with Google. Your memory stays on this ${OS.computer}; the account is for the relay and your plan.` : ownAi ? `Jelly thinks with your own AI. Sign in to add ${PRO_ACCOUNT}, for your phone, your other devices and cloud agents.` : "Sign in to let Jelly think through the relay."}
@@ -57,7 +59,7 @@ export function SettingsAccount({ onOpenLogs }: { onOpenLogs: () => void }) {
               : <RowButton onClick={signIn}>{signingIn ? "Signing in…" : "Sign in with Google"}</RowButton>
           }
         />
-      </SettingCard>
+      </SettingCard>}
 
       {invites.length > 0 && (
         <SettingCard title="Invites">

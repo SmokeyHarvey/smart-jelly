@@ -1,4 +1,5 @@
-import { JellySwim } from "./JellySwim";
+import { AgentJelly } from "./AgentJelly";
+import { YesCard, isYesCard } from "./YesCard";
 import { APP_NAME } from "../lib/appName";
 import { onOs } from "../lib/os";
 import { useEffect, useRef, useState } from "react";
@@ -7,7 +8,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { api } from "../lib/tauri";
 import { Icon } from "./Icon";
-import type { RoutedAnswer } from "../types";
+import type { PendingAction, RoutedAnswer } from "../types";
 
 /// Quick ask (⌥Space, the chat-first redesign 2026-10-06): one line over
 /// any app. Every question is a real chat, so "Continue in Smart Jelly"
@@ -19,7 +20,10 @@ export function QuickAsk() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [chatId, setChatId] = useState<string | null>(null);
+  /// What this answer proposed: its yes cards, under it.
+  const [cards, setCards] = useState<PendingAction[]>([]);
   const input = useRef<HTMLInputElement>(null);
+  const update = (a: PendingAction) => setCards((prev) => prev.map((x) => (x.id === a.id ? a : x)));
 
   const hide = () => void invoke("hide_quick_ask").catch(() => {});
 
@@ -30,8 +34,11 @@ export function QuickAsk() {
       setAnswer(null);
       setError(null);
       setChatId(null);
+      setCards([]);
       setTimeout(() => input.current?.focus(), 30);
     });
+    // A card pressed or put away in another window follows here.
+    const changed = listen<PendingAction>("action-changed", (e) => update(e.payload));
     // Clicking anywhere else puts it away, as a panel should.
     const blur = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
       if (!focused) hide();
@@ -39,6 +46,7 @@ export function QuickAsk() {
     return () => {
       void opened.then((f) => f());
       void blur.then((f) => f());
+      void changed.then((f) => f());
     };
   }, []);
 
@@ -49,11 +57,17 @@ export function QuickAsk() {
     setAsked(q);
     setAnswer(null);
     setError(null);
+    setCards([]);
     setQuestion("");
     try {
       const id = chatId ?? (await api.startChat());
       setChatId(id);
-      setAnswer(await api.sendChat(id, q));
+      const at = Date.now();
+      const got = await api.sendChat(id, q);
+      // Anything Jelly proposed while answering, as yes cards.
+      const made = (await api.pendingActions(id).catch(() => [] as PendingAction[])).filter((a) => a.created_at >= at - 1000 && isYesCard(a));
+      setCards(made);
+      setAnswer(got);
     } catch (e) {
       setError(`That didn't go through: ${String(e)}`);
     } finally {
@@ -85,7 +99,7 @@ export function QuickAsk() {
           {error ? (
             <p className="qa-error">{error}</p>
           ) : !answer ? (
-            <span className="qa-thinking"><JellySwim size={26} box={26} drift={0} speed={1.3} className="qa-thinking-jelly" />Thinking</span>
+            <span className="qa-thinking"><span className="qa-thinking-jelly"><AgentJelly mark={null} logo size={22} state="working" glow={false} /></span>Thinking</span>
           ) : (
             <>
               {answer.answer && <p className="qa-answer">{answer.answer}</p>}
@@ -93,6 +107,11 @@ export function QuickAsk() {
                 <p className="qa-answer">
                   {answer.summary.open_count === 0 ? "Nothing is open right now." : `${answer.summary.open_count} open${answer.summary.overdue_count ? `, ${answer.summary.overdue_count} overdue` : ""}.`}
                 </p>
+              )}
+              {cards.length > 0 && (
+                <div className="qa-cards">
+                  {cards.map((c) => <YesCard key={c.id} action={c} onChange={update} />)}
+                </div>
               )}
               {(answer.sources ?? []).length > 0 && (
                 <p className="qa-sources">

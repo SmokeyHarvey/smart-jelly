@@ -349,7 +349,7 @@ pub fn pick_person(storage: &Storage, name: &str) -> Option<(String, String, Str
     Some((chosen.shown.clone(), email, why))
 }
 
-const PICK_SYSTEM: &str = crate::named_prompt!("google_sync.pick_system", r#"The user named someone for a meeting or an email. You may get what is known about the user, then THE NAME THEY USED and EVERYONE UNDER THAT NAME, numbered, with where each was seen and whether it has an email address. Entries may be one person under different names. Pick an entry with an email address only when the evidence settles who is meant, else null. Respond with JSON only: {"pick": <number or null>, "why": "<one short reason>"}"#);
+const PICK_SYSTEM: &str = crate::named_prompt!("google_sync.pick_system", "You decide which person the user means by a name they used when asking for a meeting or an email. You may get what is known about the user (who their family, colleagues and friends are), then THE NAME THEY USED and EVERYONE UNDER THAT NAME: a numbered list of everyone their computer holds under that name, with where each was seen and whether it has an email address. Entries can be the same person under different names: a contact saved as a relation (\"Sam Brother\") and a sender with the user's surname are one person when the profile says so. Pick a numbered entry that HAS an email address. Pick only when the evidence settles it; when two people with addresses fit equally, answer null. Respond with JSON only: {\"pick\": <number or null>, \"why\": \"<one short reason>\"}");
 
 fn pick_prompt(name: &str, people: &[crate::storage::NamedPerson], about: &str) -> String {
     let mut p = String::new();
@@ -1725,6 +1725,12 @@ pub struct GoogleStatus {
     pub syncing: bool,
     /// Access removed or expired on Google's side.
     pub trouble: Option<String>,
+    /// No client is built in and Google apps are on: the person adds their
+    /// own Google desktop client in Settings (the open build may ship
+    /// without one).
+    pub own_client: bool,
+    /// The client ID they added (not secret); empty when none.
+    pub own_client_id: String,
 }
 
 /// Off the main thread: it reads the Keychain.
@@ -1739,6 +1745,8 @@ pub async fn google_status(app: AppHandle) -> GoogleStatus {
         last_sync: None,
         syncing: false,
         trouble: None,
+        own_client: false,
+        own_client_id: String::new(),
     })
 }
 
@@ -1764,7 +1772,25 @@ fn status_of(storage: &Storage) -> GoogleStatus {
         last_sync: storage.get_string_setting("google_last_sync", "").parse().ok(),
         syncing: SYNCING.load(std::sync::atomic::Ordering::SeqCst),
         trouble: Some(storage.get_string_setting("google_trouble", "")).filter(|t| !t.is_empty()),
+        own_client: !crate::google_auth::built_in() && crate::features::enabled(storage, "google_apps"),
+        own_client_id: if crate::google_auth::built_in() { String::new() } else { storage.get_string_setting(crate::google_auth::OWN_CLIENT_ID, "") },
     }
+}
+
+/// Keeps the person's own Google desktop client, for a build with none
+/// built in. Off the main thread: it writes the Keychain.
+#[tauri::command]
+pub async fn set_google_client(app: AppHandle, id: String, secret: String) -> Result<GoogleStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let storage = app.state::<Storage>();
+        if crate::google_auth::built_in() {
+            return Err("This version of Smart Jelly already has a Google client.".to_string());
+        }
+        crate::google_auth::set_own_client(&storage, &id, &secret)?;
+        Ok(status_of(&storage))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Opens Google's consent screen for every app, waits, then syncs.

@@ -3,7 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api } from "../lib/tauri";
 import { AppMark } from "./AppMark";
 import { Icon } from "./Icon";
-import { JellySwim } from "./JellySwim";
+import { AgentJelly } from "./AgentJelly";
 import type { PendingAction } from "../types";
 
 /// Jelly's work in a side panel (2026-10-09). The
@@ -14,8 +14,8 @@ import type { PendingAction } from "../types";
 
 // ---- what each kind is called ------------------------------------------------------------
 
-const MARK: Record<PendingAction["kind"], string> = { slides: "slides", deck_update: "slides", doc: "docs", sheet: "sheets", event: "calendar", event_move: "calendar", event_cancel: "calendar", email: "gmail", message: "message" };
-const APP: Record<PendingAction["kind"], string> = { slides: "Google Slides", deck_update: "Google Slides", doc: "Google Docs", sheet: "Google Sheets", event: "Google Calendar", event_move: "Google Calendar", event_cancel: "Google Calendar", email: "Gmail", message: "Message" };
+const MARK: Record<PendingAction["kind"], string> = { slides: "slides", deck_update: "slides", doc: "docs", sheet: "sheets", event: "calendar", event_move: "calendar", event_cancel: "calendar", email: "gmail", message: "message", connector: "memory", agent_message: "memory", send_message: "message", make_agent: "memory", stop_agent: "memory" };
+const APP: Record<PendingAction["kind"], string> = { slides: "Google Slides", deck_update: "Google Slides", doc: "Google Docs", sheet: "Google Sheets", event: "Google Calendar", event_move: "Google Calendar", event_cancel: "Google Calendar", email: "Gmail", message: "Message", connector: "Connected app", agent_message: "Your agent", send_message: "Message", make_agent: "Your agent", stop_agent: "Your agent" };
 const VERB: Record<PendingAction["kind"], string> = {
   slides: "Create in Google Slides",
   deck_update: "Update the deck",
@@ -26,6 +26,11 @@ const VERB: Record<PendingAction["kind"], string> = {
   event_cancel: "Cancel the event",
   email: "Send",
   message: "Copy and open",
+  connector: "Do it",
+  agent_message: "Tell the agent",
+  send_message: "Send the message",
+  make_agent: "Make the agent",
+  stop_agent: "Stop the agent",
 };
 
 /// A chat message's app (X, WhatsApp...): its mark and name.
@@ -694,7 +699,7 @@ export function WorkPanel({
         )}
         {a.state === "running" && (
           <span className="wp-working">
-            <JellySwim size={34} box={34} drift={0} speed={1.3} className="wp-jelly" />
+            <span className="wp-jelly"><AgentJelly mark={null} logo size={26} state="working" glow={false} /></span>
             {isDeck && pictures ? "Designing the deck and making the pictures. This takes about a minute…" : "Working on it…"}
           </span>
         )}

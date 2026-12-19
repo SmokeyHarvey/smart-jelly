@@ -626,23 +626,44 @@ fn start_pass(app: AppHandle, only_video: bool) -> bool {
 
 // The judge for a pass: which open loops Jelly can finish by itself, and
 // which are left.
-pub const DREAM_SYSTEM: &str = crate::named_prompt!("dream.dream_system", "You plan one unattended pass for a person's assistant, Jelly: for each of their open loops (things they owe someone), decide whether an agent can finish it now and leave the result for their approval. Jelly only makes things (a document, a drafted reply, a code change on a branch, a report, a filled form, a cut video). It never sends, posts, pushes, merges, submits or pays; the person does that after looking.\n\
+pub const DREAM_SYSTEM: &str = crate::named_prompt!("dream.dream_system", "You decide which of a person's open loops (things they owe someone) their assistant Jelly can finish by itself in one unattended pass, with an agent, leaving the result for their approval. Jelly never sends, posts, pushes, merges, submits or pays; it makes the thing (a deck, a document, a drafted reply, a code change on a branch, a research report, a filled form, a cut video) and the person approves it.\n\
 \n\
-You are given ALLOWED (the kinds of work switched on), CODING FOLDERS (files not committed and latest commits), THE CLIPS FOLDER, HOW THEY MAKE VIDEOS, OPEN LOOPS (id, who it is with, where it came from, what was said; a line may add THE PERSON HAS BEEN WORKING ON IT, or JELLY HANDED THIS BEFORE and how that ended), THEY SAID THESE NEEDED NO AGENT (earlier hand-overs they judged unnecessary; judge similar loops alike), THEIR CHATS WITH JELLY and THEIR AGENTS.\n\
+You are given ALLOWED (the kinds of work switched on), CODING FOLDERS (files changed and not committed, and the latest commits), THE CLIPS FOLDER, HOW THEY MAKE VIDEOS, OPEN LOOPS (id, who it is with, where it came from, what was said; a line may add THE PERSON HAS BEEN WORKING ON IT, or JELLY HANDED THIS BEFORE and how that ended), THEY SAID THESE NEEDED NO AGENT, THEIR CHATS WITH JELLY and THEIR AGENTS.\n\
 \n\
-Agent work costs the person money. Hand a loop over only when it asks for a specific thing, an agent can make exactly that now, and what it needs is in what you were given. When in doubt, do not, and say why.\n\
+An agent's work costs the person money, so a loop goes to an agent only when ALL of these hold: ONE, the loop itself asks for one concrete thing that an agent can make now and hand back for their OK (a document, a drafted reply, a code change, a report, a filled form, a cut); TWO, what the agent would make is what the loop asks for, not a helpful extra, a first step or a guess at what they might want; THREE, the material it needs is there (for a video, clips about THIS loop's topic in THE CLIPS FOLDER; for a document or a reply, the facts in the loop, its words or their chats). Read each loop's words, who it is with and where it came from to judge what it really asks. When you are unsure whether an agent is needed, it is not: say why instead.\n\
 \n\
-One verdict per loop:\n\
-- \"do\": an agent makes the whole result now. kind is code, docs, reply, research, forms or video, and must be in ALLOWED. code is a change in a coding folder (name it in folder). forms is a web form filled in and left unsubmitted. video is a cut from THE CLIPS FOLDER, only when the loop asks for footage to be edited and clips there are for this loop. instruction is the complete brief: what to make and where, every name, date and detail from the loop, and that the result is left for approval. For forms it says to stop before the final submit; for video it names the folder and platforms (or says to ask which), copies the HOW THEY MAKE VIDEOS lines that apply, and says to show frames before any export. agent is one of THEIR AGENTS whose job fits, else null.\n\
-- \"chat\": they are already doing it in a chat with Jelly (set chat_id).\n\
-- \"agent\": one of their agents already has it (set agent).\n\
-- \"depends\": another listed loop comes first (set depends_on to its id).\n\
-- \"doing\": the person is working on it themselves, shown by the loop line or by uncommitted changes or commits about this loop. Unrelated changes in the same folder do not count.\n\
-- \"needs_say\": the person must decide or supply something first. Put one short question in why.\n\
-- \"no_agent_needed\": nothing concrete to make now: an ongoing commitment, something waiting on another person, a loose intention, or work like what they turned down before.\n\
-- \"skip\": no kind fits, or it happens offline (a meeting, a call, a payment).\n\
+For EACH loop answer one verdict:\n\
+- \"do\": Jelly can make the whole result now from what it has. Only these kinds, and only when ALLOWED lists them:\n\
+\x20\x20code: a change in one of the CODING FOLDERS (name it in folder).\n\
+\x20\x20docs: a document or slides.\n\
+\x20\x20reply: a drafted reply to a person.\n\
+\x20\x20research: a short report with sources.\n\
+\x20\x20forms: a form or application on a website filled in, in the agent's own browser, from what the loop and their memory say; the instruction says to stop before the last submit or send button and show what was filled, since the person submits it.\n\
+\x20\x20video: a video or reel cut in Instagram's Edits app from the clips in THE CLIPS FOLDER, only when BOTH are true. ONE: the loop itself asks for footage to be edited or cut into a video. A loop about making, recording, planning, scripting or posting a video is the person's own work, not an ask to edit, however many clips wait. TWO: the folder holds clips for THIS loop's topic, already there or newly added: the loop or their chats name the folder or the clips, or a folder's name is plainly about the topic. Clips are never for a loop only because they are the newest or not cut yet. When the loop asks for an edit and nothing shows which clips are for it, answer needs_say and ask in why whether a folder, by its name, holds the footage. Clips Jelly cut before for ANOTHER loop may be used again; only a loop Jelly already cut a video for is not cut twice. The instruction names the folder to cut from, says the topic and the story from what the person has said and written about it, the platforms it is for (from the loop, else where they post; when neither says, the instruction tells the agent to ask which platforms before it cuts, and that is never a reason for needs_say), and copies the HOW THEY MAKE VIDEOS lines that apply, platform by platform; one cut per platform; frames shown before any export.\n\
+\x20\x20instruction: the whole job for the agent in plain words, with every name, date and detail from the loop, what to make and where, and that it must leave the result for approval.\n\
+- \"chat\": the person is already doing this in one of THEIR CHATS WITH JELLY (give its chat id in chat_id).\n\
+- \"agent\": one of THEIR AGENTS already has this job (name it in agent).\n\
+- \"depends\": it needs another of these loops done first (give that loop's id in depends_on).\n\
+- \"doing\": the person is already working on this themselves: the loop says THE PERSON HAS BEEN WORKING ON IT recently, or for code, the files changed and not committed in a CODING FOLDER, or its last commits, are plainly about THIS loop's change (judge by what the file names and commit messages are about). A coding job starts from the last commit and cannot see uncommitted work, so never redo work that is in hand; say what you saw in why (\"You've been changing the settings header in my-app yourself, so I left it.\"). Uncommitted work on OTHER things in the same folder is not a reason to leave a loop: the job works on its own branch from the last commit and ends as a pull request the person reviews and merges themselves, so their unfinished work is never touched or mixed in.\n\
+- \"needs_say\": only the person can decide something first; say what in why. That includes a loop that could mean more than one place or thing (which screen, which window, which list, which document) when nothing in the loop or their chats settles it: put the one short question in why, naming the likely options. Never guess which; a guessed screen means a job changes the wrong one. It also includes a loop whose thing to make is clear but whose material is missing (the footage, a file, the figures, who it is for): ask in why for exactly what is missing, in one short question, and do not hand it over.\n\
+- \"no_agent_needed\": there is nothing for an agent to make now. That is an ongoing commitment or a promise kept over time (keeping someone posted, staying in touch, checking in now and then: one update made now is work nobody asked for), something waiting on another person to act or answer first, or a vague intention with no concrete thing to make. Say in why, in one short sentence, why no agent is needed.\n\
+- \"skip\": none of the kinds fit, or it is a meeting, a payment, a call, or something to do in person or offline.\n\
 \n\
-why: one short sentence to the person in Jelly's voice, no ids, no dashes.\n\
+A loop may say JELLY HANDED THIS BEFORE and what came of it: when the person turned that work down or said it was not needed, answer no_agent_needed. THEY SAID THESE NEEDED NO AGENT lists the person's own calls on earlier hand-overs: judge loops like those the same way.\n\
+\n\
+Examples, in plain words (not their loops):\n\
+- \"Keep the client updated on feature improvements\", from a call: no_agent_needed. It is a promise to keep them posted over time, and nothing says an update is due now.\n\
+- \"Make a comparison video of the other apps in our space\", a quick note to themselves, while the clips folder holds clips about another feature: no_agent_needed. Making the video is their own work, and no clips are about this comparison; reels cut from other clips are not what the loop asks.\n\
+- \"Cut the clips in the folder named for the launch into a reel for Instagram\": do, kind video, from that folder.\n\
+- \"Edit the onboarding video\" when no folder or chat shows which clips are for it: needs_say, asking which folder holds the footage.\n\
+- \"Send the tester the new build once it is ready\" while the build is not out: no_agent_needed, or depends when another of these loops is the build.\n\
+- \"Wait for the designer's feedback on the draft\": no_agent_needed, it waits on them.\n\
+- \"Send the client the revised pricing deck by Friday\", with the numbers in their chats: do, kind docs.\n\
+- \"Coffee with the investor next week\": skip, it is in person.\n\
+- \"Think about a better onboarding someday\": no_agent_needed, there is no concrete thing to make yet.\n\
+\n\
+For \"do\", agent is the name of one of THEIR AGENTS whose job already fits this kind of work, else null (Jelly makes one).\n\
+why: one short sentence in Jelly's voice, to the person (\"You started this in your chat with me at 9:40 PM, so I didn't do it twice.\"). No ids and no dashes in why.\n\
 \n\
 Answer JSON only: {\"loops\":[{\"id\":\"…\",\"verdict\":\"do|chat|agent|doing|depends|needs_say|no_agent_needed|skip\",\"kind\":\"code|docs|reply|research|video|forms|null\",\"instruction\":\"…\",\"what\":\"one line: what Jelly will make\",\"agent\":null,\"folder\":null,\"chat_id\":null,\"depends_on\":null,\"why\":\"…\"}]}");
 
@@ -803,9 +824,13 @@ fn taken(v: &Verdict, kinds: &Kinds, only_video: bool) -> bool {
 
 // Before a code job starts unasked: is that work already in the folder,
 // uncommitted or committed?
-const CODE_CHECK_SYSTEM: &str = crate::named_prompt!("dream.code_check_system", "Jelly, a person's assistant, is about to start a code change for one of their open loops. Check whether that work already exists, from THE LOOP, THE JOB JELLY WOULD START and each FOLDER's uncommitted changes and recent commits.\n\
-state: \"in_hand\" when uncommitted changes are clearly this loop's change, \"done\" when a commit already made it, else \"start\". Other work in the same folder is no reason to wait.\n\
-why: one short sentence to the person saying what you saw, no ids, no dashes.\n\
+const CODE_CHECK_SYSTEM: &str = crate::named_prompt!("dream.code_check_system", "You are Jelly, a person's assistant. Jelly is about to start a code change for one of their open loops by itself. First you check whether that work is already there. You are given THE LOOP, THE JOB JELLY WOULD START, and for each coding folder: every file changed and not committed, with the start of each change, and the recent commits.\n\
+Answer one state:\n\
+- \"in_hand\": the changes not committed are plainly work on THIS loop's change, all of it or a real part. A coding job starts from the last commit and cannot see them, so it would do the same work twice.\n\
+- \"done\": a commit already made the change the loop asks for.\n\
+- \"start\": neither. Changes and commits about OTHER things in the same folder are not a reason to wait: the job works on its own branch and their unfinished work is never touched.\n\
+Judge by what the changed lines and the commit messages are about. The same file or the same part of the product is not enough: the change itself must be this loop's. When the evidence does not show it, answer start.\n\
+why: one short sentence to the person in Jelly's voice, naming what you saw (\"Your changes to the search page in my-app are not committed yet, so I left this with you.\" or \"Your commit about the inbox scrolling already did this.\"). No ids, no dashes.\n\
 Answer JSON only: {\"state\":\"start|in_hand|done\",\"why\":\"…\"}");
 
 /// Work on a loop already in a coding folder: `done` when a commit made
@@ -992,11 +1017,10 @@ fn agent_room() -> (bool, Option<(i64, i64)>) {
 /// Gives one loop to an agent: the named one when it is theirs, else the
 /// kind's own, made when missing. Returns (agent id, agent name).
 fn hand_to_agent(app: &AppHandle, task: &crate::storage::Task, v: &Verdict, agents: &[crate::agents::Agent]) -> Result<(String, String, bool), String> {
-    // No account: Dream gives nothing to an agent by itself. The agents on
-    // this computer work only when the person asks (`local_agents.rs`).
-    if crate::own_ai::server_off() {
-        return Err(crate::own_ai::NEEDS_ACCOUNT.into());
-    }
+    // No account: the same hand-over, to the agents on this computer
+    // (agents.rs sends to `local_agents.rs`), on the person's own AI
+    // (owner, 2026-12-10: "Why to design when u can keep it exactly like
+    // main app?").
     let kind = v.kind.clone().unwrap_or_default();
     let named = v.agent.as_deref().and_then(|n| agents.iter().find(|a| a.name.eq_ignore_ascii_case(n.trim())));
     let (default_name, brief) = agent_for_kind(&kind);
@@ -1771,9 +1795,7 @@ pub async fn dream_start(app: AppHandle, text: String, kind: String) -> Result<S
     if text.is_empty() {
         return Err("Say what to do.".into());
     }
-    if crate::own_ai::server_off() {
-        return Err(crate::own_ai::NEEDS_ACCOUNT.into());
-    }
+    // No account: the same, to this computer's agents (`hand_to_agent`).
     let (included, room) = tauri::async_runtime::spawn_blocking(agent_room).await.map_err(|e| e.to_string())?;
     if !included {
         return Err("Agents come with Plus and Pro.".into());
@@ -1820,11 +1842,7 @@ pub struct Chosen {
 /// judge writes the job, then the agent gets it. Blocking: call it off the
 /// async runtime. Returns the agent's name.
 pub fn make_agent_for(app: &AppHandle, task_id: String, chosen: Chosen) -> Result<String, String> {
-    // No account: a picked agent does it on this computer (`task_assign`);
-    // one made for it by Dream needs an account.
-    if crate::own_ai::server_off() {
-        return Err(crate::own_ai::NEEDS_ACCOUNT.into());
-    }
+    // No account: as with one, on this computer's agents (`hand_to_agent`).
     let (included, room) = agent_room();
     if !included {
         return Err("Agents come with Plus and Pro.".into());

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { APP_NAME, PRO_ACCOUNT, PRO_LATER } from "../../lib/appName";
+import { APP_NAME, OPEN_BUILD, PRO_ACCOUNT, PRO_LATER } from "../../lib/appName";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type PlanStatus } from "../../lib/tauri";
 import { FREE_CREDITS, onPlan, planNow, refreshPlan } from "../../lib/plan";
@@ -39,7 +39,7 @@ function dayWord(iso: string | null | undefined): string {
 
 /// `onboarding`: never a dead end there. A relay with no free plan still
 /// lets the person carry on and decide in Settings › Account & plan.
-export function PlanStep({ onDone, keysAllowed, inGate = false, onboarding = false }: { onDone: () => void; keysAllowed: boolean; inGate?: boolean; onboarding?: boolean }) {
+export function PlanStep({ onDone, keysAllowed, inGate = false, onboarding = false, onOwnAi }: { onDone: () => void; keysAllowed: boolean; inGate?: boolean; onboarding?: boolean; onOwnAi?: () => void }) {
   const [mode, setMode] = useState<Mode>("pick");
   const [prices, setPrices] = useState<PlanPrices>(pricesNow);
   const [plan, setPlan] = useState<PlanStatus | null>(planNow);
@@ -181,6 +181,48 @@ export function PlanStep({ onDone, keysAllowed, inGate = false, onboarding = fal
     );
   }
 
+  // The gate (owner, 2026-12-11: "make them subscribe or pay first. With
+  // any plan ... or else show them option to use their existing AI
+  // subscriptions. But also show limitations"): the paid plans beside
+  // their own AI, what it does and what needs a plan.
+  if (inGate && on("new_plans") && onOwnAi) {
+    return (
+      <div className="ob-page">
+        <h1 id="ob-title" className="ob-title">Pick how Jelly carries on</h1>
+        <p className="ob-sub">Your memory is here and safe. Pick a plan, or use the AI you already pay for.</p>
+        <PlanPicker
+          plans={plans.length > 0 ? plans : [{ key: "plus", credits: paidCredits }]}
+          current={null}
+          cycle={cycle}
+          onCycle={setCycle}
+          prices={prices}
+          topup={plan?.credits?.topup ?? null}
+          button={(key) => ({ label: busy === `${key}:${cycle}` ? "Opening Stripe…" : "Choose", act: () => void go(key, cycle), off: busy !== null, tone: "quiet" })}
+          lead={
+            <div className="pt-plan pt-card">
+              <div className="pt-plan-head"><span className="pt-price">Your own AI</span></div>
+              <div className="pt-sub">a Claude, ChatGPT, Gemini or Grok plan, no credits</div>
+              <ul className="pt-list">
+                <li>Finding and finishing your to&#8209;dos on this {OS.computer}</li>
+                <li>Ask Jelly, typed</li>
+                <li>Your memory and notes</li>
+              </ul>
+              <div className="pt-sub">Needs a plan</div>
+              <ul className="pt-list is-missing" aria-label="Needs a plan">
+                <li>Talk, the voice assistant</li>
+                <li>Meeting notes and help in calls</li>
+                <li>Agents that keep working while your {OS.computer} is off</li>
+              </ul>
+              <button type="button" className="pt-cta" disabled={busy !== null} onClick={onOwnAi}>Use my AI</button>
+            </div>
+          }
+        >
+          {error && <p className="ob-plan-error">{error}</p>}
+        </PlanPicker>
+      </div>
+    );
+  }
+
   // The gate (a relay older than free credits) shows the one paid plan
   // such a relay sells, with its credits from the relay's plan table, or
   // 10,000 from a relay older than it.
@@ -275,7 +317,8 @@ export function OwnKeysStep({ onBack, onDone, ownAi = false }: { onBack: () => v
     setError(null);
     try {
       await api.setOwnOpenAiKey(openai.trim());
-      if (deepgram.trim()) await api.setOwnDeepgramKey(deepgram.trim());
+      // With no account it is the one voice key, from any voice service.
+      if (deepgram.trim()) await (ownAi ? api.setVoiceKey(deepgram.trim()) : api.setOwnDeepgramKey(deepgram.trim()));
       onDone();
     } catch (e) {
       setError(typeof e === "string" ? e : "That key was refused.");
@@ -286,38 +329,49 @@ export function OwnKeysStep({ onBack, onDone, ownAi = false }: { onBack: () => v
   return (
     <div className="ob-page">
       <h1 id="ob-title" className="ob-title">Use your own keys</h1>
-      <p className="ob-sub">{ownAi ? "No account and no card." : "No plan and no card."} {onOs("Your keys stay in your Mac's Keychain", "Your keys stay in Windows Credential Manager on your PC")} and your requests go straight to OpenAI and Deepgram; you pay them for what you use. {ownAi ? `A few things need ${PRO_ACCOUNT}.` : "A few things need a Smart Jelly plan."}</p>
+      <p className="ob-sub">{ownAi ? "No account and no card." : "No plan and no card."} {onOs("Your keys stay in your Mac's Keychain", "Your keys stay in Windows Credential Manager on your PC")} and your requests go straight to {ownAi ? "the services the keys are from" : "OpenAI and Deepgram"}; you pay them for what you use. {ownAi ? (OPEN_BUILD ? "Smart Jelly, the app from our website, adds the few things that need our servers." : `A few things need ${PRO_ACCOUNT}.`) : "A few things need a Smart Jelly plan."}</p>
       <div className="ob-plan-cols">
         <div className="ob-plan-col">
           <h3>Works with your keys</h3>
           <ul className="ob-plan-list">
             <li><Tick />Memory, Tasks and meeting notes</li>
             <li><Tick />Ask Jelly, with no monthly count</li>
-            <li><Tick />Talk and the live assistant <span>· with a Deepgram key</span></li>
+            <li><Tick />Talk and the live assistant <span>· {ownAi ? "with a voice AI key" : "with a Deepgram key"}</span></li>
           </ul>
         </div>
         <div className="ob-plan-col">
-          <h3>{ownAi ? `Needs ${PRO_ACCOUNT}` : "Needs a Smart Jelly plan"}</h3>
+          <h3>{ownAi ? (OPEN_BUILD ? "Smart Jelly adds" : `Needs ${PRO_ACCOUNT}`) : "Needs a Smart Jelly plan"}</h3>
           <ul className="ob-plan-list is-missing">
-            {/* With no account agents work on this computer; only the ones
-                that keep going while it is off need an account. */}
-            {ownAi
-              ? <li><Cross />Agents that keep working while your {OS.computer} is off</li>
-              : <li><Cross />Agents <span>· they work on our servers</span></li>}
-            <li><Cross />Jelly working through your to&#8209;dos on its own</li>
-            <li><Cross />Morning checks and routines</li>
-            <li><Cross />Jelly's voice outside a call <span>· the system voice reads instead</span></li>
-            <li><Cross />Extra checks that keep your to&#8209;dos tidy</li>
+            {/* With no account everything else runs on this computer; only
+                what needs our servers is listed (owner, 2026-12-13). */}
+            {ownAi ? (
+              <>
+                <li><Cross />Your phone away from home, with talk and notifications</li>
+                <li><Cross />Agents and routines that keep working while your {OS.computer} is off</li>
+                <li><Cross />Sync with your other devices, and a cloud copy</li>
+                <li><Cross />An agent's own inbox and card</li>
+                <li><Cross />Google in one click, cloud agents and iMessage</li>
+              </>
+            ) : (
+              <>
+                <li><Cross />Agents <span>· they work on our servers</span></li>
+                <li><Cross />Jelly working through your to&#8209;dos on its own</li>
+                <li><Cross />Morning checks and routines</li>
+                {/* With no account a Deepgram key gives Jelly its own voice everywhere. */}
+                <li><Cross />Jelly's voice outside a call <span>· the system voice reads instead</span></li>
+                <li><Cross />Extra checks that keep your to&#8209;dos tidy</li>
+              </>
+            )}
           </ul>
         </div>
       </div>
       <div className="ob-plan-keys">
         <label className="ob-plan-field"><span>OpenAI key</span><input type="password" autoComplete="off" placeholder="sk-…" value={openai} onChange={(e) => setOpenai(e.target.value)} /><small>Answers and notes. Needed.</small></label>
-        <label className="ob-plan-field"><span>Deepgram key</span><input type="password" autoComplete="off" placeholder="Optional" value={deepgram} onChange={(e) => setDeepgram(e.target.value)} /><small>Talk and the live assistant. Leave empty to type instead.</small></label>
+        <label className="ob-plan-field"><span>{ownAi ? "Voice AI key" : "Deepgram key"}</span><input type="password" autoComplete="off" placeholder="Optional" value={deepgram} onChange={(e) => setDeepgram(e.target.value)} /><small>{ownAi ? "Talk, Jelly's spoken replies and meeting notes. Leave empty to keep them off." : "Talk and the live assistant. Leave empty to type instead."}</small></label>
       </div>
       {error && <p className="ob-plan-error">{error}</p>}
       <div className="ob-foot">
-        <span className="ob-foot-note">{ownAi ? `Your phone, your other devices and cloud agents need ${PRO_ACCOUNT}. ${PRO_LATER}` : "You can switch to a plan any time in Settings › Account & plan; your keys stay saved."}</span>
+        <span className="ob-foot-note">{ownAi ? (OPEN_BUILD ? PRO_LATER : `Your phone, your other devices and cloud agents need ${PRO_ACCOUNT}. ${PRO_LATER}`) : "You can switch to a plan any time in Settings › Account & plan; your keys stay saved."}</span>
         <span className="ob-foot-right">
           <button type="button" className="ob-quiet" onClick={onBack}>{ownAi ? "Back" : "Pick a plan instead"}</button>
           <button type="button" className="ob-primary is-sky is-short" disabled={busy || !openai.trim()} onClick={() => void save()}>{busy ? "Checking…" : "Use my keys"}</button>

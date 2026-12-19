@@ -231,7 +231,14 @@ impl VoiceListener {
         let finalize = self.finalize.clone();
         let joined =
             std::thread::spawn(move || {
-                listen_loop(app, running, generation_counter, generation, contextual_terms, mode, finalize);
+                // With no account the computer's own recogniser is never
+                // used: the voice key hears, or nothing does (owner,
+                // 2026-12-12).
+                if crate::own_ai::server_off() {
+                    cloud_turn_loop(app, running, generation_counter, generation, mode, finalize);
+                } else {
+                    listen_loop(app, running, generation_counter, generation, contextual_terms, mode, finalize);
+                }
                 // Idle again, whatever ended it. The supervisor reads this
                 // to decide whether the microphone is free.
                 let mut slot = mode_slot.lock().unwrap();
@@ -1152,6 +1159,252 @@ fn listen_loop(
             let _ = app.emit("voice-transcript", VoiceTranscriptEvent { text, is_final: true });
         }
         ListenMode::Wake => {}
+    }
+}
+
+// ---- turns heard on the voice key, with no account ---------------------------
+//
+// The open app never uses the computer's own recogniser (owner,
+// 2026-12-12). On a voice key whose Talk takes turns (ElevenLabs or Fish Audio,
+// `voice_key::VoiceService::talks_in_real_time`) each turn is recorded
+// here, ended by a pause, and written down by that service; the overlay
+// then asks it as typed, and the answer is spoken in that service's voice.
+
+/// Whether the overlay can listen with no account: a voice key whose Talk
+/// takes turns.
+pub fn cloud_turns_available() -> bool {
+    crate::own_ai::server_off() && crate::backend::active_voice().is_some_and(|(s, _)| !s.talks_in_real_time())
+}
+
+/// Loud enough to be someone speaking.
+const TURN_SPEECH_RMS: f32 = 0.015;
+/// The pause that ends a turn.
+const TURN_END_QUIET: Duration = Duration::from_millis(900);
+/// The longest one turn records.
+const TURN_MAX: Duration = Duration::from_secs(30);
+/// A turn nobody speaks in ends after this long.
+const TURN_NOTHING_HEARD: Duration = Duration::from_secs(90);
+/// Kept from just before the first loud moment, so the first word is whole.
+const TURN_PRE_ROLL: Duration = Duration::from_millis(300);
+
+/// When a turn is over, from what the microphone did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TurnEnd {
+    Spoken,
+    NothingHeard,
+}
+
+fn turn_over(heard_for: Option<Duration>, quiet_for: Option<Duration>, released: bool, waited: Duration) -> Option<TurnEnd> {
+    match heard_for {
+        Some(h) if released || h >= TURN_MAX || quiet_for.is_some_and(|q| q >= TURN_END_QUIET) => Some(TurnEnd::Spoken),
+        None if waited >= TURN_NOTHING_HEARD => Some(TurnEnd::NothingHeard),
+        _ => None,
+    }
+}
+
+/// Records one turn from `sink` until it is over. `None` when stopped.
+fn record_turn(app: &AppHandle, running: &AtomicBool, finalize_flag: &AtomicBool, sink: &crate::system_audio::AudioSink, energy: &AtomicU32, rate: f64) -> Option<Vec<f32>> {
+    let started = Instant::now();
+    let mut pre: Vec<f32> = Vec::new();
+    let mut audio: Vec<f32> = Vec::new();
+    let mut heard_at: Option<Instant> = None;
+    let mut quiet_since: Option<Instant> = None;
+    let pre_max = (rate * TURN_PRE_ROLL.as_secs_f64()) as usize;
+    while running.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(60));
+        let chunk = sink.drain();
+        let rms = f32::from_bits(energy.load(Ordering::Relaxed));
+        // Jelly audible, or just was: its own voice is not the person.
+        if crate::voice_out::spoke_recently() && heard_at.is_none() {
+            pre.clear();
+            continue;
+        }
+        let _ = app.emit("voice-level", (rms * 10.0).clamp(0.0, 1.0).sqrt());
+        if rms >= TURN_SPEECH_RMS {
+            if heard_at.is_none() {
+                heard_at = Some(Instant::now());
+                audio.append(&mut pre);
+            }
+            quiet_since = None;
+        } else if heard_at.is_some() {
+            quiet_since.get_or_insert_with(Instant::now);
+        }
+        if heard_at.is_some() {
+            audio.extend_from_slice(&chunk);
+        } else {
+            pre.extend_from_slice(&chunk);
+            let extra = pre.len().saturating_sub(pre_max);
+            pre.drain(..extra);
+        }
+        let released = finalize_flag.swap(false, Ordering::SeqCst);
+        match turn_over(heard_at.map(|t| t.elapsed()), quiet_since.map(|t| t.elapsed()), released, started.elapsed()) {
+            Some(TurnEnd::Spoken) => return Some(audio),
+            Some(TurnEnd::NothingHeard) => {
+                emit_error(app, "I did not hear anything, so I stopped listening.");
+                running.store(false, Ordering::SeqCst);
+                return None;
+            }
+            None => {}
+        }
+    }
+    None
+}
+
+/// The microphone, for as long as it is held: echo cancellation on, so
+/// Jelly's own voice is mostly kept out.
+#[cfg(target_os = "macos")]
+fn record_turn_from_mic(app: &AppHandle, running: &AtomicBool, finalize_flag: &AtomicBool) -> Result<Option<(Vec<f32>, f64)>, ()> {
+    let sink = Arc::new(crate::system_audio::AudioSink::new());
+    let energy = Arc::new(AtomicU32::new(0));
+    let engine = unsafe { AVAudioEngine::new() };
+    let input = unsafe { engine.inputNode() };
+    let _ = crate::agent::guarded("enabling echo cancellation", || unsafe {
+        if input.setVoiceProcessingEnabled_error(true).is_ok() {
+            input.setVoiceProcessingOtherAudioDuckingConfiguration(objc2_avf_audio::AVAudioVoiceProcessingOtherAudioDuckingConfiguration {
+                enableAdvancedDucking: objc2::runtime::Bool::NO,
+                duckingLevel: objc2_avf_audio::AVAudioVoiceProcessingOtherAudioDuckingLevel::Min,
+            });
+        }
+    });
+    let format = unsafe { input.outputFormatForBus(0) };
+    let rate = unsafe { format.sampleRate() };
+    let (tap_sink, tap_energy) = (sink.clone(), energy.clone());
+    let block = block2::RcBlock::new(move |buffer: NonNull<AVAudioPCMBuffer>, _when: NonNull<AVAudioTime>| {
+        let buffer = unsafe { buffer.as_ref() };
+        let frames = unsafe { buffer.frameLength() } as usize;
+        let data = unsafe { buffer.floatChannelData() };
+        if frames == 0 || data.is_null() {
+            return;
+        }
+        let ch0 = unsafe { (*data).as_ptr() };
+        let samples: Vec<f32> = (0..frames).map(|i| unsafe { *ch0.add(i) }).collect();
+        tap_energy.store(buffer_rms(buffer).to_bits(), Ordering::Relaxed);
+        tap_sink.push(&samples);
+    });
+    let started = crate::agent::guarded("starting the microphone", || unsafe {
+        input.installTapOnBus_bufferSize_format_block(0, 1024, Some(&format), block2::RcBlock::as_ptr(&block));
+        engine.prepare();
+        engine.startAndReturnError().is_ok()
+    });
+    if started != Some(true) {
+        let _ = crate::agent::guarded("stopping the microphone", || unsafe { input.removeTapOnBus(0) });
+        return Err(());
+    }
+    let audio = record_turn(app, running, finalize_flag, &sink, &energy, rate);
+    let _ = crate::agent::guarded("stopping the microphone", || unsafe {
+        input.removeTapOnBus(0);
+        engine.stop();
+    });
+    drop(block);
+    Ok(audio.map(|a| (a, rate)))
+}
+
+#[cfg(windows)]
+fn record_turn_from_mic(app: &AppHandle, running: &AtomicBool, finalize_flag: &AtomicBool) -> Result<Option<(Vec<f32>, f64)>, ()> {
+    use crate::system_audio::win_audio::{Capture, Source};
+    let sink = Arc::new(crate::system_audio::AudioSink::new());
+    let energy = Arc::new(AtomicU32::new(0));
+    let pending = Capture::open(Source::Microphone).map_err(|e| println!("[speech] microphone: {e}"))?;
+    let rate = pending.sample_rate;
+    let (tap_sink, tap_energy) = (sink.clone(), energy.clone());
+    let capture = pending
+        .start(move |mono: &[f32]| {
+            if mono.is_empty() {
+                return;
+            }
+            let rms = (mono.iter().map(|v| (*v as f64) * (*v as f64)).sum::<f64>() / mono.len() as f64).sqrt() as f32;
+            tap_energy.store(rms.to_bits(), Ordering::Relaxed);
+            tap_sink.push(mono);
+        })
+        .map_err(|e| println!("[speech] microphone: {e}"))?;
+    let audio = record_turn(app, running, finalize_flag, &sink, &energy, rate);
+    drop(capture);
+    Ok(audio.map(|a| (a, rate)))
+}
+
+/// One turn: recorded here, written down by the voice key's service.
+fn cloud_turn_loop(
+    app: AppHandle,
+    running: Arc<AtomicBool>,
+    generation_counter: Arc<AtomicU64>,
+    my_generation: u64,
+    mode: ListenMode,
+    finalize_flag: Arc<AtomicBool>,
+) {
+    // "Hey Jelly" would need the microphone streamed off the computer all
+    // day: not offered with no account.
+    if mode == ListenMode::Wake {
+        running.store(false, Ordering::SeqCst);
+        return;
+    }
+    let Some((service, key)) = crate::backend::active_voice().filter(|(s, _)| !s.talks_in_real_time()) else {
+        emit_error(&app, crate::backend::VOICE_NEEDS_A_KEY);
+        running.store(false, Ordering::SeqCst);
+        return;
+    };
+    let (audio, rate) = match record_turn_from_mic(&app, &running, &finalize_flag) {
+        Ok(Some(turn)) => turn,
+        Ok(None) => return,
+        Err(()) => {
+            emit_error(&app, "The microphone could not start. Check that it is allowed in your privacy settings.");
+            running.store(false, Ordering::SeqCst);
+            return;
+        }
+    };
+    let heard = crate::meeting_transcribe::wav_for_cloud(&audio, rate)
+        .ok_or_else(|| crate::deliberation::DeliberationError("no audio".into()))
+        .and_then(|wav| crate::voice_key::transcribe(service, &key, wav, None, None, None));
+    // A newer turn, or a stop while it was written down: this one is over.
+    if generation_counter.load(Ordering::SeqCst) != my_generation || !running.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    match heard {
+        Ok(text) => {
+            crate::scrub::log_content("[speech]   heard", &text);
+            let _ = app.emit("voice-transcript", VoiceTranscriptEvent { text, is_final: true });
+        }
+        Err(e) => {
+            println!("[speech] the voice service could not write the turn down: {}", e.0);
+            emit_error(&app, "Jelly couldn't hear that just now. Try again in a moment.");
+        }
+    }
+}
+
+#[cfg(test)]
+mod cloud_turn_tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_ends_on_a_pause_a_release_or_its_length_and_silence_stops_listening() {
+        let s = Duration::from_millis;
+        assert_eq!(turn_over(None, None, false, s(1_000)), None, "waiting to be spoken to");
+        assert_eq!(turn_over(None, None, true, s(1_000)), None, "a release with nothing said is nothing");
+        assert_eq!(turn_over(Some(s(2_000)), Some(s(400)), false, s(3_000)), None, "a breath is not the end");
+        assert_eq!(turn_over(Some(s(2_000)), Some(TURN_END_QUIET), false, s(3_000)), Some(TurnEnd::Spoken));
+        assert_eq!(turn_over(Some(s(500)), None, true, s(600)), Some(TurnEnd::Spoken));
+        assert_eq!(turn_over(Some(TURN_MAX), None, false, TURN_MAX), Some(TurnEnd::Spoken));
+        assert_eq!(turn_over(None, None, false, TURN_NOTHING_HEARD), Some(TurnEnd::NothingHeard));
+    }
+
+    #[test]
+    fn with_no_account_only_a_turn_taking_voice_key_listens() {
+        use crate::voice_key::VoiceService;
+        let _g = crate::backend::test_lock();
+        crate::backend::set_session_token(None);
+        crate::own_ai::test_mode(Some(Some(crate::own_ai::ThinksWith::Claude)));
+        crate::backend::set_own_voice_key(None);
+        assert!(!cloud_turns_available(), "no key: nothing listens");
+        for turns in [VoiceService::ElevenLabs, VoiceService::FishAudio] {
+            crate::backend::set_own_voice_key(Some((turns, "sk_v".into())));
+            assert!(cloud_turns_available(), "{turns:?}");
+        }
+        for real_time in [VoiceService::Deepgram, VoiceService::OpenAi] {
+            crate::backend::set_own_voice_key(Some((real_time, "k".into())));
+            assert!(!cloud_turns_available(), "{real_time:?} talks in real time instead");
+        }
+        crate::backend::set_own_voice_key(None);
+        crate::own_ai::test_mode(None);
+        assert!(!cloud_turns_available(), "signed in or hosted: as it was");
     }
 }
 

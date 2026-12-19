@@ -468,13 +468,30 @@ fn fetch(app: &AppHandle, ids: Vec<String>) -> HashMap<String, Vec<AgentSkill>> 
                 out.insert(id, list);
             }
             Ok(None) => {
-                let list = from_chat(&app.state::<Storage>(), &id);
+                // No account: the skills it wrote on this computer
+                // (local_skills.rs), then any its chat holds.
+                let storage = app.state::<Storage>();
+                let mut list = crate::local_skills::of(&storage, &id);
+                for s in from_chat(&storage, &id) {
+                    if !list.iter().any(|l| l.title.eq_ignore_ascii_case(&s.title)) {
+                        list.push(s);
+                    }
+                }
                 out.insert(id, list);
             }
             Err(e) => println!("[skills_view] skills of {id}: {e}"),
         }
     }
     out
+}
+
+/// An agent wrote or rewrote a skill on this computer: its kept copy is
+/// dropped and the screens read again.
+pub(crate) fn changed(app: &AppHandle, agent_id: &str) {
+    if let Some(map) = KEPT.lock().unwrap().as_mut() {
+        map.remove(agent_id);
+    }
+    let _ = app.emit("skills-changed", serde_json::json!({ "id": agent_id, "ok": true }));
 }
 
 /// Kept for the next screen; returns whether anything differs from before.

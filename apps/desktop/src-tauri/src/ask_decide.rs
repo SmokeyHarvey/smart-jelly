@@ -35,6 +35,20 @@ use crate::typesafe::{choice, judge, noul, score, Answer};
 /// Longest a question waits for Jev before going on as before.
 pub const WAIT: Duration = Duration::from_secs(3);
 
+/// The same for the person's own AI app, which starts afresh for each
+/// request: its smallest model still answers before the written plan,
+/// which starts beside it on a larger one.
+const APP_WAIT: Duration = Duration::from_secs(8);
+
+/// How long this decision may take: Jev's wait, or their AI app's.
+fn wait() -> Duration {
+    if !crate::backend::relay_thinks() && crate::own_engine::chosen().is_some() {
+        APP_WAIT
+    } else {
+        WAIT
+    }
+}
+
 /// Memory is skipped only when Jev is this sure the conversation and
 /// general knowledge answer it: reading memory costs no time here (it is
 /// already under way), and an answer missing what the person said costs
@@ -70,10 +84,10 @@ pub fn path(storage: &crate::storage::Storage) -> Path {
     match std::env::var("JELLY_ASK_DECIDE").ok().as_deref().map(str::trim) {
         Some("plan") => Path::Plan,
         Some("jev") => Path::Jev,
-        // Typed judgements exist only on the server: with no session the
-        // written plan decides, without a doomed attempt first.
-        // Their own AI chosen: the server's judgements are not used.
-        _ if !crate::backend::relay_thinks() => Path::Plan,
+        // With no session the person's own AI makes the same judgements
+        // (typesafe.rs `judge_own`); with nothing to think, the written
+        // plan decides, without a doomed attempt first.
+        _ if !crate::backend::relay_thinks() && !crate::typesafe::own_can_judge() => Path::Plan,
         _ if crate::features::enabled(storage, "ask_decide") => Path::Jev,
         _ => Path::Plan,
     }
@@ -300,14 +314,15 @@ pub fn decide(question: &str, last_exchange: &str, google_connected: bool) -> Op
     std::thread::spawn(move || {
         let _ = tx.send(judge(&st, &qs, "ask_decide"));
     });
-    let out = match rx.recv_timeout(WAIT) {
+    let wait = wait();
+    let out = match rx.recv_timeout(wait) {
         Ok(Ok(answers)) => read(&answers, google_connected, started.elapsed().as_millis()),
         Ok(Err(e)) => {
             println!("[ask-decide] Jev failed: {}", e.0);
             None
         }
         Err(_) => {
-            println!("[ask-decide] no decision within {} s; going on as before", WAIT.as_secs());
+            println!("[ask-decide] no decision within {} s; going on as before", wait.as_secs());
             None
         }
     };

@@ -118,9 +118,14 @@ export function TryPro({ blocked }: { blocked: boolean }) {
           <p className="tp-eyebrow">Smart Jelly</p>
           <h2 id="tp-title" className="tp-title">Let Jelly keep working when you don't</h2>
           <ul className="tp-list">
-            <li><Icon name="phone" size={17} />Approve and run your to-dos from your phone.</li>
-            <li><Icon name="bot" size={17} />Agents keep working while your computer is off.</li>
-            <li><Icon name="retry" size={17} />Your memory and to-dos on every device, in sync.</li>
+            {/* Only what needs our servers: everything else works in this
+                app (owner, 2026-12-13: "keep this gap ... let them know that
+                main smart jelly is the app with the solution"). */}
+            <li><Icon name="phone" size={17} />Use your phone away from home, talk to Jelly on it and get notifications.</li>
+            <li><Icon name="bot" size={17} />Agents and routines keep working while your computer is off.</li>
+            <li><Icon name="retry" size={17} />Your memory and to-dos on every device, in sync, with a copy in the cloud.</li>
+            <li><Icon name="compose" size={17} />Give an agent its own email inbox and card.</li>
+            <li><Icon name="plus" size={17} />Connect Google in one click, plus cloud agents and iMessage.</li>
           </ul>
           <p className="tp-fine">Start free with {FREE_CREDITS.toLocaleString()} credits, no card needed. Plans from $16 a month.</p>
           <div className="aa-df tp-foot">

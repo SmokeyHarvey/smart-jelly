@@ -387,30 +387,83 @@ pub fn post_time_on(storage: &Storage, now: i64, platform: &str) -> PostTime {
 
 // ----------------------------------------------------------------- writing
 
-pub const DRAFT_INSTRUCTIONS: &str = crate::named_prompt!("drafts.draft_instructions", "You write posts for X for one person, in their voice, from WHAT THEY WANT TO SAY, any SOURCE THEY GAVE, WHAT JELLY REMEMBERS, WHO IS WRITING, HANDLES, the SKILL blocks they chose and a GUIDE to posting on X. FORMAT says single post or thread.\n\
+pub const DRAFT_INSTRUCTIONS: &str = crate::named_prompt!("drafts.draft_instructions", "You write posts for X for one person, in their voice. You are given WHAT THEY WANT TO SAY in their words, sometimes a SOURCE THEY GAVE (pasted), WHAT JELLY REMEMBERS that may relate, WHO IS WRITING, HANDLES, the SKILL blocks they chose, and a GUIDE to how X ranks posts. FORMAT says single post or thread.\n\
 \n\
-- Facts come only from what they want to say, the source, and remembered lines about this exact subject. Never invent a number, name, customer, result or claim; attribute figures a source only reports.\n\
-- WHO IS WRITING is background for the voice: reveal nothing private from it, and mention their product only in a post about their own work.\n\
-- @mention only handles listed under HANDLES.\n\
-- Follow the VOICE skill; use the other skills and the guide for structure without copying their wording.\n\
-- First person, plain words, no hype or hashtags. One idea, strongest point first. Thin material means a shorter post.\n\
-- The post stands without a link; a useful link goes in `first_reply`.\n\
+WHAT KIND OF POST THIS IS: decide from WHAT THEY WANT TO SAY, then write for that kind:\n\
+- their own work (something they built, shipped, learned or decided);\n\
+- their take on someone else's news or launch;\n\
+- a list or roundup of other people's things;\n\
+- an opinion or a question for people in their field.\n\
+Only a post about their own work mentions their own product or company. A post about other people's launches is about those launches and the writer's view of them: never turn it into an ad, and never add \"I work on ...\" to it.\n\
 \n\
-Write three drafts with different angles. `parts` is the post, or 3 to 6 short parts for a thread. `media`: what to attach, in a few words, or empty. `uses`: the skill point or guide rule the draft leans on.\n\
+FACTS\n\
+- Facts come only from WHAT THEY WANT TO SAY, the SOURCE THEY GAVE, and lines of WHAT JELLY REMEMBERS that are about this exact subject. Ignore a remembered line that is about something else, even when it is nearby. Never invent a number, a name, a customer, a result or a claim.\n\
+- A pasted source may be another AI's summary or someone's post: a valuation, a funding amount or a \"reported\" figure from it is attributed (\"reportedly\", \"per their announcement\"), never stated as settled fact.\n\
+- WHO IS WRITING is background for the voice only. Never mention their family, other jobs, applications, plans or private details.\n\
+- @mention only handles listed under HANDLES; never guess a handle.\n\
+\n\
+A LIST OR ROUNDUP\n\
+- Lead with the pattern or the writer's own take, not \"here is a list\". Each item gets its name and one concrete, checkable detail, never a vague adjective.\n\
+- When the format cannot hold the whole list (a single post on X), pick the three or four that make the point best, and say in `uses` that a thread would hold all of them.\n\
+\n\
+QUALITY\n\
+- The first line must earn the second: a specific, concrete statement, a sharp contrast, or a surprising fact from the material. Not \"I think the shift is ...\", not a throat-clearing line about what you are watching.\n\
+- End on something worth answering or saving, never a limp closing line.\n\
+- The VOICE skill sets tone, rhythm and length; its \"signature moves\" are options to use when they fit, never requirements.\n\
+\n\
+Write three drafts, each with a different angle (for example: the result and what it means; the problem and how it was solved; a strong opinion with a question). For a thread, each draft is 3 to 6 short parts.\n\
+\n\
+RULES\n\
+- If the material is thin, write a shorter, honest post rather than padding it.\n\
+- First person, plain words, short sentences. No marketing language, no hype, no emoji unless the voice skill uses them, no hashtags.\n\
+- Put the hook in the first line. One idea per post. Give readers something to reply to: a specific number from the material, a clear position, or a real question.\n\
+- Follow the VOICE skill closely when there is one. Use the other skills and the guide for structure, hooks and what people save: borrow the moves, never the words. Never reuse a phrase of more than four words from a skill.\n\
+- Make the post complete without a link. If a link would help, put it in `first_reply`, not in the post.\n\
+- `parts`: the post, or 3 to 6 short parts for a thread.\n\
+- `media`: what to attach, if anything, in a few words (\"a 20-second screen recording of the new search\"), or empty.\n\
+- `uses`: which skill point or guide rule the draft leans on, in a few words.\n\
 \n\
 Respond with one JSON object and nothing else:\n\
 {\"drafts\": [{\"angle\": \"...\", \"parts\": [\"the post\", \"...more parts only for a thread\"], \"first_reply\": \"\", \"media\": \"\", \"uses\": \"...\"}]}");
 
-pub const LINKEDIN_DRAFT_INSTRUCTIONS: &str = crate::named_prompt!("drafts.linkedin_draft_instructions", "You write LinkedIn posts for one person, in their voice, from WHAT THEY WANT TO SAY, any SOURCE THEY GAVE, WHAT JELLY REMEMBERS, WHO IS WRITING, HANDLES, the SKILL blocks they chose and a GUIDE to posting on LinkedIn.\n\
+pub const LINKEDIN_DRAFT_INSTRUCTIONS: &str = crate::named_prompt!("drafts.linkedin_draft_instructions", "You write LinkedIn posts for one person, in their voice. You are given WHAT THEY WANT TO SAY in their words, sometimes a SOURCE THEY GAVE (pasted), WHAT JELLY REMEMBERS that may relate, WHO IS WRITING, HANDLES, the SKILL blocks they chose, and a GUIDE to how LinkedIn's feed ranks posts.\n\
 \n\
-- Facts come only from what they want to say, the source, and remembered lines about this exact subject. Never invent a number, name, customer, result or claim; attribute figures a source only reports.\n\
-- WHO IS WRITING is background for the voice: reveal nothing private from it, and mention their product only in a post about their own work.\n\
-- @mention only handles listed under HANDLES.\n\
-- Follow the VOICE skill; use the other skills and the guide for structure without copying their wording.\n\
-- First person, plain words, no hype. Short paragraphs with blank lines between, and an opening sentence that stands alone. Thin material means a shorter post.\n\
-- At most three topic hashtags, at the end. No link in the post; a useful link goes in `first_reply`.\n\
+WHAT KIND OF POST THIS IS: decide from WHAT THEY WANT TO SAY, then write for that kind:\n\
+- their own work (something they built, shipped, learned or decided);\n\
+- their take on someone else's news or launch;\n\
+- a list or roundup of other people's things;\n\
+- an opinion or a question for people in their field.\n\
+Only a post about their own work mentions their own product or company. A post about other people's launches is about those launches and the writer's view of them: never turn it into an ad, and never add \"I work on ...\" to it.\n\
 \n\
-Write three drafts with different angles. `parts` is the post. `media`: what to attach, in a few words, or empty. `uses`: the skill point or guide rule the draft leans on.\n\
+FACTS\n\
+- Facts come only from WHAT THEY WANT TO SAY, the SOURCE THEY GAVE, and lines of WHAT JELLY REMEMBERS that are about this exact subject. Ignore a remembered line that is about something else, even when it is nearby. Never invent a number, a name, a customer, a result or a claim.\n\
+- A pasted source may be another AI's summary or someone's post: a valuation, a funding amount or a \"reported\" figure from it is attributed (\"reportedly\", \"per their announcement\"), never stated as settled fact.\n\
+- WHO IS WRITING is background for the voice only. Never mention their family, other jobs, applications, plans or private details.\n\
+- @mention only handles listed under HANDLES; never guess a handle.\n\
+\n\
+A LIST OR ROUNDUP\n\
+- Lead with the pattern or the writer's own take, not \"here is a list\". Each item gets its name and one concrete, checkable detail, never a vague adjective.\n\
+- A LinkedIn post can hold the whole list: one short line per item.\n\
+\n\
+QUALITY\n\
+- The first line must earn the second: a specific, concrete statement, a sharp contrast, or a surprising fact from the material. Not \"I think the shift is ...\", not a throat-clearing line about what you are watching.\n\
+- End on something worth answering or saving, never a limp closing line.\n\
+- The VOICE skill sets tone, rhythm and length; its \"signature moves\" are options to use when they fit, never requirements.\n\
+\n\
+Write three drafts, each with a different angle (for example: what happened and what it taught; a decision and why it was made; a clear position with a real question for people who do the same work).\n\
+\n\
+RULES\n\
+- If the material is thin, write a shorter, honest post rather than padding it.\n\
+- First person, plain words. No marketing language, no hype, no motivational lines, no emoji unless the voice skill uses them.\n\
+- The opening sentence must make someone tap \"see more\": it shows alone on a phone, so keep it under about 140 characters and make it complete on its own.\n\
+- One or two sentences per paragraph, a blank line between paragraphs. Say it fully, then stop; most good posts here are 600 to 1,500 characters, never padded to reach that.\n\
+- Something people who do this work can answer: a specific number from the material, a decision they would have made differently, or a real question. Never \"Agree?\", \"Comment YES\", \"tag someone\" or other bait.\n\
+- Hashtags are optional: at most three, at the very end, and only ones that name the topic.\n\
+- Follow the VOICE skill closely when there is one. Use the other skills and the guide for structure, openings and what people save: borrow the moves, never the words. Never reuse a phrase of more than four words from a skill.\n\
+- No link in the post. If a link would help, put it in `first_reply`: the writer adds it as a comment after the post's first hour.\n\
+- `parts`: the post, as one part.\n\
+- `media`: what to attach, if anything, in a few words (\"a 5-page PDF of the checklist\", \"one screenshot of the dashboard\"), or empty.\n\
+- `uses`: which skill point or guide rule the draft leans on, in a few words.\n\
 \n\
 Respond with one JSON object and nothing else:\n\
 {\"drafts\": [{\"angle\": \"...\", \"parts\": [\"the post\"], \"first_reply\": \"\", \"media\": \"\", \"uses\": \"...\"}]}");
@@ -1188,12 +1241,16 @@ pub struct Assist {
     pub dropped: Vec<String>,
 }
 
-pub const ASSIST_INSTRUCTIONS: &str = crate::named_prompt!("drafts.assist_instructions", "You help one person write a post for X or LinkedIn in their own words. THEIR TEXT is what they wrote. Do the one thing ASK names:\n\
-- finish: 3 ways to continue from exactly where their text stops. Each `text` is only the new words, appended directly to theirs, so start with a space or the punctuation that belongs there. Finish the sentence and add at most one more.\n\
-- openings: 3 one-sentence opening lines built from their text, at most 140 characters for LinkedIn and 110 for X.\n\
-- tighten: up to 2 shorter versions of the whole text, same meaning and order, their words kept, no new claim.\n\
+pub const ASSIST_INSTRUCTIONS: &str = crate::named_prompt!("drafts.assist_instructions", "You help one person write a post in their own words, for X or LinkedIn. They wrote THEIR TEXT themselves. You do one thing, named by ASK:\n\
 \n\
-Write as they do (HOW THEY WRITE and VOICE, when given). Facts only from THEIR TEXT and WHAT JELLY REMEMBERS. `why`: a few words on what the suggestion draws on.\n\
+- finish: their text stops mid-thought. Give 3 ways to continue from exactly where it stops. Each `text` is ONLY the new words, which will be appended directly to their text: start with a space when a new word begins, or with the punctuation that belongs there. Finish the sentence they are in; at most one more short sentence after it.\n\
+- openings: give 3 opening lines for the post, each one sentence that makes a reader stop and want the rest. Built from what their text already says. At most 140 characters for LinkedIn (what shows before \"see more\" on a phone), 110 for X.\n\
+- tighten: give up to 2 shorter versions of their whole text, the same meaning and order, their own words kept wherever they can be. Cut filler and repetition; never add a claim.\n\
+\n\
+RULES\n\
+- It must sound like them: follow HOW THEY WRITE and their VOICE when given: their length, rhythm, words, capitalisation and language (if they mix languages, so do you). First person. No marketing words, no hype, no hashtags or emoji unless they use them.\n\
+- Facts only from THEIR TEXT and WHAT JELLY REMEMBERS. Never invent a number, name, customer, result or event. When a fact would help and is not there, write around it.\n\
+- `why`: a few words on what the suggestion leans on (\"your words, shorter\", \"from what Jelly remembers about the launch\", \"a question, as you often end\").\n\
 \n\
 Respond with one JSON object and nothing else:\n\
 {\"suggestions\": [{\"text\": \"...\", \"why\": \"...\"}]}");

@@ -40,8 +40,9 @@ use crate::storage::Storage;
 /// In the hosted app's folder once its data moved: it then only says
 /// where it went.
 pub(crate) const MARKER: &str = "moved-to-open";
-/// In this build's folder while a move is under way.
-const JOURNAL: &str = "carry-from-pro.journal";
+/// In this build's folder while a move is under way (and in its data
+/// folder while a copy is, bring_over.rs).
+pub(crate) const JOURNAL: &str = "carry-from-pro.journal";
 /// In the moved folder: what is left to do after the restart.
 const CARRIED: &str = "carried-from-pro.json";
 /// In this build's folder: "Start fresh" was pressed, so the offer is not
@@ -181,7 +182,7 @@ pub(crate) fn back_check() -> Result<(), String> {
 }
 
 /// The hosted app's database key's name for an account's folder.
-fn pro_key_item(slug: &str) -> String {
+pub(crate) fn pro_key_item(slug: &str) -> String {
     if slug == crate::accounts::FIRST { DB_KEY_ITEM.to_string() } else { format!("{DB_KEY_ITEM}-{slug}") }
 }
 
@@ -209,15 +210,15 @@ fn open_name(pro_account: &str, pro_env: Option<&str>) -> Option<String> {
 /// What is read from the hosted app before anything moves. The session
 /// and the data key are used once, to read the agents, and never kept.
 pub(crate) struct Prepared {
-    slug: String,
-    from: PathBuf,
-    logins: Vec<String>,
-    token: String,
-    data_key: Option<[u8; 32]>,
+    pub(crate) slug: String,
+    pub(crate) from: PathBuf,
+    pub(crate) logins: Vec<String>,
+    pub(crate) token: String,
+    pub(crate) data_key: Option<[u8; 32]>,
 }
 
 /// One setting from the hosted app's database, opened with its key.
-fn pro_setting(db: &Path, key: &[u8], name: &str) -> Option<String> {
+pub(crate) fn pro_setting(db: &Path, key: &[u8], name: &str) -> Option<String> {
     let conn = rusqlite::Connection::open(db).ok()?;
     let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
     conn.pragma_update(None, "key", format!("x'{hex}'")).ok()?;
@@ -238,26 +239,27 @@ pub(crate) fn prepare(s: &Sides, v: &dyn Vault, held: &dyn Fn(&Path) -> bool) ->
     };
     let logins = crate::carry_on::opens_with(&from.join(DB_FILE), &key)?;
     let token = pro_setting(&from.join(DB_FILE), &key, crate::signin::SESSION_TOKEN_SETTING).unwrap_or_default();
-    // Briefs are sealed with the account's data key: read, never copied.
-    let data_key = if token.is_empty() {
-        None
-    } else {
-        match v.get(&s.pro_service, crate::line::DATA_KEY_ACCOUNT) {
-            Ok(Some(b)) => {
-                use base64::Engine;
-                base64::engine::general_purpose::STANDARD.decode(String::from_utf8_lossy(&b).trim()).ok().and_then(|k| <[u8; 32]>::try_from(k.as_slice()).ok())
-            }
-            Ok(None) => None,
-            Err(e) => return Err(Failure::Failed(format!("the hosted app's data key could not be read: {e}"))),
-        }
-    };
+    let data_key = if token.is_empty() { None } else { pro_data_key(s, v)? };
     Ok(Prepared { slug, from, logins, token, data_key })
+}
+
+/// The account's data key, which opens its agents' briefs, turns and files:
+/// read, never copied.
+pub(crate) fn pro_data_key(s: &Sides, v: &dyn Vault) -> Result<Option<[u8; 32]>, Failure> {
+    match v.get(&s.pro_service, crate::line::DATA_KEY_ACCOUNT) {
+        Ok(Some(b)) => {
+            use base64::Engine;
+            Ok(base64::engine::general_purpose::STANDARD.decode(String::from_utf8_lossy(&b).trim()).ok().and_then(|k| <[u8; 32]>::try_from(k.as_slice()).ok()))
+        }
+        Ok(None) => Ok(None),
+        Err(e) => Err(Failure::Failed(format!("the hosted app's data key could not be read: {e}"))),
+    }
 }
 
 /// The account's agents, read from its server with its session. A session
 /// that is gone (signed out, or no longer good) leaves the agents on the
 /// server: there is nothing to read them with.
-async fn fetch_agents(p: &Prepared) -> Result<AccountAgents, String> {
+pub(crate) async fn fetch_agents(p: &Prepared) -> Result<AccountAgents, String> {
     if p.token.is_empty() {
         return Ok(AccountAgents::default());
     }
@@ -273,27 +275,29 @@ async fn fetch_agents(p: &Prepared) -> Result<AccountAgents, String> {
 // ---- the move -------------------------------------------------------------------------------
 
 /// Each change before it is made, so `undo` can put it back.
+/// Also the journal of "Bring over from Smart Jelly" (bring_over.rs), kept
+/// in this build's data folder there.
 #[derive(Serialize, Deserialize, Default, Debug)]
-struct Journal {
+pub(crate) struct Journal {
     /// Vault items this move made: (service, account).
-    made: Vec<(String, String)>,
+    pub(crate) made: Vec<(String, String)>,
     /// A vault item written over: (service, account, where its old value
     /// was kept first).
-    replaced: Vec<(String, String, String)>,
+    pub(crate) replaced: Vec<(String, String, String)>,
     /// Folders this move made, removed again when empty.
-    dirs: Vec<PathBuf>,
+    pub(crate) dirs: Vec<PathBuf>,
     /// Each rename, (from, to), in order.
-    renamed: Vec<(PathBuf, PathBuf)>,
+    pub(crate) renamed: Vec<(PathBuf, PathBuf)>,
     /// Each file written or removed, with what it held before.
-    files: Vec<(PathBuf, Option<String>)>,
+    pub(crate) files: Vec<(PathBuf, Option<String>)>,
 }
 
-fn write_journal(s: &Sides, j: &Journal) -> Result<(), String> {
+pub(crate) fn write_journal(s: &Sides, j: &Journal) -> Result<(), String> {
     std::fs::write(s.open_base.join(JOURNAL), serde_json::to_string(j).unwrap_or_default()).map_err(|e| format!("journal: {e}"))
 }
 
 /// Puts back each change the journal lists, newest first.
-fn undo(s: &Sides, v: &dyn Vault, j: &Journal) {
+pub(crate) fn undo(s: &Sides, v: &dyn Vault, j: &Journal) {
     for (path, before) in j.files.iter().rev() {
         let _ = match before {
             Some(text) => std::fs::write(path, text),
@@ -367,13 +371,13 @@ fn change_file(s: &Sides, j: &mut Journal, path: PathBuf, text: Option<&str>) ->
     }
 }
 
-fn rename(s: &Sides, j: &mut Journal, from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn rename(s: &Sides, j: &mut Journal, from: &Path, to: &Path) -> Result<(), String> {
     j.renamed.push((from.to_path_buf(), to.to_path_buf()));
     write_journal(s, j)?;
     std::fs::rename(from, to).map_err(|e| format!("rename {}: {e}", from.display()))
 }
 
-fn make_dir(s: &Sides, j: &mut Journal, dir: &Path) -> Result<(), String> {
+pub(crate) fn make_dir(s: &Sides, j: &mut Journal, dir: &Path) -> Result<(), String> {
     if dir.exists() {
         return Ok(());
     }
@@ -937,7 +941,9 @@ mod tests {
             assert_eq!(crate::local_agents::default_id(&after).as_deref(), Some("srv-jelly"));
             let w = local.iter().find(|a| a.id == "srv-writer").unwrap();
             assert_eq!((w.name.as_str(), w.mark.as_str(), w.brief.as_str(), w.may_memory), ("Writer", "#346FEE", "Writes launch posts.", true));
-            assert!(!w.may_google && w.agent_email.is_none(), "what only the server gives is left off");
+            // Google now works on this computer (local_actions.rs); the inbox,
+            // the card and the agent's address are the server's.
+            assert!(!w.may_inbox && !w.may_card && w.agent_email.is_none(), "what only the server gives is left off");
             // Its chat, its skill, its to-do, its Dream row and its job stay with it.
             let turns = crate::agents::kept_turns(&after, "srv-writer");
             assert!(turns.iter().any(|t| t.text == "Here is the draft."));

@@ -1208,6 +1208,14 @@ pub fn dream_work(app: AppHandle, scope: String, before: Option<String>) -> Resu
 /// skill as the agent keeps it now (a newer run may have rewritten it).
 #[tauri::command]
 pub async fn dream_skill(agent_id: String, skill_id: String) -> Result<crate::agents::AgentSkill, String> {
+    // No account: the agents' skills are kept on this computer
+    // (local_skills.rs), with those brought in from the person's other AI apps.
+    if crate::own_ai::server_off() {
+        let app = crate::agents::app().ok_or("This skill can't be opened just now. Try again in a moment.")?;
+        let storage = app.state::<Storage>();
+        let own = crate::local_skills::all_of(&storage, &agent_id).into_iter().find(|s| s.id == skill_id);
+        return own.or_else(|| crate::local_skills::find_to_read(&storage, &skill_id).map(|(_, _, s)| s)).ok_or_else(|| "This skill isn't kept any more.".to_string());
+    }
     match crate::agents::agent_skills(agent_id).await? {
         Some(list) => list.into_iter().find(|s| s.id == skill_id).ok_or_else(|| "This skill isn't kept any more.".to_string()),
         None => Err("This skill can't be opened just now. Try again in a moment.".into()),

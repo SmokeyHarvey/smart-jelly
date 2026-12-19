@@ -187,23 +187,134 @@ pub const VOICES: &[(&str, &str)] = &[
 /// serves, otherwise the default. A name stored by an earlier provider
 /// ("Kore") would be an `Error` from the agent and silence for the reader.
 pub fn voice_model() -> String {
+    let list = voice_list();
     match crate::persona::voice() {
-        Some(v) if VOICES.iter().any(|(id, _)| *id == v) => v,
-        _ => DEFAULT_VOICE.to_string(),
+        Some(v) if list.iter().any(|(id, _)| *id == v) => v,
+        // Another service's list starts with its default voice.
+        _ if std::ptr::eq(list, VOICES) => DEFAULT_VOICE.to_string(),
+        _ => list.first().map(|(id, _)| id.to_string()).unwrap_or_else(|| DEFAULT_VOICE.to_string()),
     }
+}
+
+/// The voices of the service that speaks: Deepgram's Aura-2, unless the
+/// open app's voice key is another service's (`voice_key::voices`).
+fn voice_list() -> &'static [(&'static str, &'static str)] {
+    crate::backend::active_voice().and_then(|(s, _)| crate::voice_key::voices(s)).unwrap_or(VOICES)
 }
 
 /// `[id, label]` per voice, for the Settings dropdown.
 pub fn voice_choices() -> Vec<[String; 2]> {
-    VOICES.iter().map(|(id, label)| [id.to_string(), label.to_string()]).collect()
+    voice_list().iter().map(|(id, label)| [id.to_string(), label.to_string()]).collect()
+}
+
+/// Whether `id` is one of the voices Jelly can speak with now.
+pub fn is_voice_choice(id: &str) -> bool {
+    voice_list().iter().any(|(v, _)| *v == id)
+}
+
+/// The voice key Talk would use, and whether it talks in real time on it.
+fn talk_voice() -> Option<(crate::voice_key::VoiceService, String)> {
+    crate::backend::active_voice()
 }
 
 /// The voice is reachable only through the proxy, so it is available
 /// exactly when the reader is signed in. On their own AI it is their own
 /// voice key or nothing (`backend::agent_ws`).
+///
+/// With no account (the open app) it is their voice key, straight to the
+/// voice service: real-time Talk on Deepgram's or OpenAI's own voice agent.
+/// ElevenLabs takes turns instead (`voice_key::VoiceService::
+/// talks_in_real_time`). Without a key Talk is off: nothing of the
+/// computer's own hears or speaks (owner, 2026-12-12).
 pub fn available() -> bool {
+    // A key of theirs that nothing could think with this run: Talk stops
+    // instead of failing every time.
+    if crate::backend::active_deepgram_key().is_some_and(|k| own_think_for(&k) == OwnThink::Nothing) {
+        return false;
+    }
+    if crate::own_ai::server_off() {
+        return talk_voice().is_some_and(|(s, k)| s.talks_in_real_time() && own_think_for(&k) != OwnThink::Nothing);
+    }
     crate::backend::is_hosted() && (!crate::backend::own_ai_only() || crate::backend::agent_ws().is_some())
 }
+
+/// Whether Jelly's own voice can speak a reminder, a briefing or an answer
+/// read aloud: wherever Talk is real time, and on a voice key of their own
+/// even when Talk could not think with it.
+pub fn voice_reachable() -> bool {
+    if crate::own_ai::server_off() {
+        return talk_voice().is_some();
+    }
+    available() || (crate::backend::active_deepgram_key().is_some() && crate::backend::is_hosted())
+}
+
+/// Why a real-time conversation cannot start, or `None`.
+fn talk_unavailable_reason() -> Option<&'static str> {
+    if crate::own_ai::server_off() {
+        return match talk_voice() {
+            None => Some(crate::backend::VOICE_NEEDS_A_KEY),
+            Some((_, k)) if own_think_for(&k) == OwnThink::Nothing => Some(TALK_CANNOT_THINK_OPEN),
+            Some((s, _)) if !s.talks_in_real_time() => Some(TALK_TAKES_TURNS),
+            Some(_) => None,
+        };
+    }
+    if crate::backend::active_deepgram_key().is_some_and(|k| own_think_for(&k) == OwnThink::Nothing) {
+        return Some(TALK_CANNOT_THINK);
+    }
+    crate::backend::voice_unavailable_reason()
+}
+
+/// With no account, on a voice key whose Talk takes turns (the overlay's
+/// conversation hears it, never this real-time one).
+const TALK_TAKES_TURNS: &str = "Talk takes turns on your voice AI key: speak, pause, and Jelly answers.";
+/// Signed in: the voice key's service would not think for Talk, and no key
+/// of theirs could.
+const TALK_CANNOT_THINK: &str = "Talk couldn't think with your voice key, so it stopped. Press Talk again and Jelly will listen and answer on this Mac.";
+/// The same with no account, where nothing of the computer's own listens.
+const TALK_CANNOT_THINK_OPEN: &str = "Talk couldn't think with your voice AI key, so it stopped. Check the key in Settings › How Jelly thinks.";
+
+// ---- how Talk thinks on a voice key of their own ---------------------------
+//
+// The hosted app's Talk thinks with the voice service's own model
+// (`talk_think`), so one service hears, thinks and speaks. On a voice key of
+// their own that is tried first: it is exactly the hosted Talk, billed to
+// their account. An account that does not offer it refuses the settings;
+// Talk then takes turns on the Mac. An AI app on this computer (Claude
+// Code, Codex) cannot be reached by the voice service.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum OwnThink {
+    /// The voice service's own model, as the hosted app.
+    Managed,
+    /// Nothing could think: Talk takes turns on the Mac this run.
+    Nothing,
+}
+
+/// What a voice key was found to think with this run, by a mark of the key,
+/// so a new key starts again from the top.
+static OWN_THINK: Mutex<Option<(u64, OwnThink)>> = Mutex::new(None);
+
+fn key_mark(key: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut h);
+    h.finish()
+}
+
+fn own_think_for(key: &str) -> OwnThink {
+    match *OWN_THINK.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some((mark, think)) if mark == key_mark(key) => think,
+        _ => OwnThink::Managed,
+    }
+}
+
+fn set_own_think(key: &str, think: OwnThink) {
+    *OWN_THINK.lock().unwrap_or_else(|e| e.into_inner()) = Some((key_mark(key), think));
+}
+
+// When the voice service will not think on their key, Talk takes turns on
+// this Mac. Never their OpenAI key through the voice service (owner,
+// 2026-11-26: "no combination of Deepgram and OpenAI").
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -851,7 +962,7 @@ fn is_screen_reading(text: &str) -> bool {
     t.starts_with('[') && (t.contains("reading of my screen") || t.contains("What my screen shows") || t.contains("has been read. Call whats_in_front"))
 }
 
-const DOUBT_SYSTEM: &str = crate::named_prompt!("agent.doubt_system", "A person is speaking to their assistant, Jelly, and speech recognition can mishear. Jelly is about to carry out the ACTION on their calendar or mail. From the CONVERSATION, decide whether the action is exactly what they asked. If any detail (who, when, what, which one) was guessed, misheard or never said, Jelly asks first; not when the conversation already settles it. Respond with JSON only: {\"ok\": true} or {\"ok\": false, \"ask\": \"<one short question that settles it, saying what Jelly would do>\"}");
+const DOUBT_SYSTEM: &str = crate::named_prompt!("agent.doubt_system", "A person is talking to their assistant, Jelly, by voice, and speech recognition mishears words. Jelly is about to carry out the ACTION below on their calendar or mail. Read the conversation and decide whether the action is exactly what they asked for. Ask first when any detail was guessed, misheard or never said: a person who does not fit (\"with you\" or \"with Jelly\" where a name was meant, a name the conversation never settled), a day or time they did not give, a title or topic they did not say, which event when several could be meant, or a request that reads garbled. Do not ask when the conversation already settles it, including a question Jelly asked and they answered (\"yes\", a name, a time). Respond with JSON only: {\"ok\": true} or {\"ok\": false, \"ask\": \"<one short question that settles it, saying what Jelly would do>\"}");
 
 /// A question to ask before the action, or `None` when what was said
 /// settles it (or the check could not run: it never blocks on a failure).
@@ -991,14 +1102,14 @@ pub fn speak_text(text: &str) -> bool {
 /// play button on each voice in Settings, which lets a voice be heard
 /// before it is picked. An unknown id falls back to the chosen voice.
 pub fn speak_text_in(text: &str, voice: Option<&str>) -> bool {
-    if !available() {
+    if !voice_reachable() {
         return false;
     }
     if voice.is_none() && inject_message(text) {
         return true;
     }
     let model = voice
-        .filter(|v| VOICES.iter().any(|(id, _)| id == v))
+        .filter(|v| is_voice_choice(v))
         .map(str::to_string)
         .unwrap_or_else(voice_model);
     let gen = SPEAK_GEN.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1038,7 +1149,7 @@ fn speak_worker(gen: u64, text: String, model: String) {
                     if player.is_none() {
                         vlog!("[voice] audio player failed to start -- system voice for this one");
                         SPEAK_PENDING.store(false, Ordering::SeqCst);
-                        crate::voice_out::speak_system(&text);
+                        system_voice_instead(&text);
                         return;
                     }
                 }
@@ -1063,7 +1174,7 @@ fn speak_worker(gen: u64, text: String, model: String) {
                     // Nothing has played yet, so switching to the system
                     // voice is a whole utterance in one voice, not a flip.
                     vlog!("[voice] aura unavailable ({}) -- system voice for this one", e.0);
-                    crate::voice_out::speak_system(&text);
+                    system_voice_instead(&text);
                     return;
                 }
                 // Mid-utterance: the rest goes unsaid rather than said in
@@ -1087,8 +1198,22 @@ fn speak_worker(gen: u64, text: String, model: String) {
     }
 }
 
-/// One Aura-2 request through the proxy: text in, raw PCM16 out.
+/// The system voice when Jelly's own could not start: signed in only. With
+/// no account nothing of the computer's own speaks (owner, 2026-12-12), so
+/// the words go unsaid; they are on screen.
+fn system_voice_instead(text: &str) {
+    if !crate::own_ai::server_off() {
+        crate::voice_out::speak_system(text);
+    }
+}
+
+/// One Aura-2 request through the proxy: text in, raw PCM16 out. With no
+/// account, on an OpenAI or ElevenLabs voice key, that service's own voice
+/// instead, in the same raw PCM.
 fn fetch_speech(text: &str, model: &str) -> Result<Vec<u8>, DeliberationError> {
+    if let Some((service, key)) = crate::backend::active_voice().filter(|(s, _)| *s != crate::voice_key::VoiceService::Deepgram) {
+        return crate::voice_key::fetch_speech(service, &key, text, model);
+    }
     let routed = crate::backend::route(
         crate::backend::Endpoint::Speak,
         "",
@@ -1187,7 +1312,7 @@ const PROMISE_NUDGE: &str = "[You said you would do that, but no step did it. If
 /// A reply is waiting for its promise check (the self-test waits for it).
 static PROMISE_PENDING: AtomicBool = AtomicBool::new(false);
 
-const PROMISE_SYSTEM: &str = crate::named_prompt!("agent.promise_system", "A voice assistant acts on a person's computer through tool steps (typing into an app, making or messaging an agent, drawing, closing something, adding a task). No such step ran this turn. Decide whether its LAST WORDS clearly state that it will do, is doing or has done one specific action of that kind. An answer, an acknowledgement, a question, a report of what it found, or saying it could not do something owes nothing. When unsure, nothing is owed. Respond with JSON only: {\"owed\": true|false}");
+const PROMISE_SYSTEM: &str = crate::named_prompt!("agent.promise_system", "A voice assistant can act on a person's computer through tool steps (typing into an app, making or messaging an agent, drawing, closing something, adding a task). No such step ran this turn. Decide whether its LAST WORDS clearly say it will do, is doing or has done one specific action of that kind (\"I'll add that note to the box\", \"I'll set up an agent\", \"I've typed it\"). Anything else owes nothing: an answer, a greeting or acknowledgement (\"of course\", \"okay\", \"you're welcome\"), a report of what it found, a question, or saying it could not do something. When unsure, nothing is owed. Respond with JSON only: {\"owed\": true|false}");
 
 /// A step that only reads, so it cannot be what a promise was about.
 fn only_looks(tool: &str) -> bool {
@@ -1496,6 +1621,8 @@ pub(crate) fn act_gate_over(name: &str, args: &serde_json::Value, talk: &str) ->
         // after it snoozed a task for two hours).
         "snooze_task" => "snooze a task on their list".to_string(),
         "dismiss_task" => "dismiss a task from their list".to_string(),
+        // A stray "Sure" while Jelly explains must not carry out a card.
+        "yes_to_card" => format!("carry out what the card in the Talk panel shows: {}", crate::actions::waiting_talk_line().unwrap_or_default()),
         "complete_task" => "mark a task on their list as done".to_string(),
         // The agent was made for this job a moment ago, at their asking.
         "message_agent" if JUST_MADE.lock().unwrap().as_ref().is_some_and(|(n, at)| at.elapsed() < std::time::Duration::from_secs(120) && n.eq_ignore_ascii_case(&arg("name"))) => return None,
@@ -1529,7 +1656,7 @@ pub(crate) fn act_gate_over(name: &str, args: &serde_json::Value, talk: &str) ->
 /// The agent Talk made last, and when: its first job needs no second ask.
 static JUST_MADE: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
 
-const ACT_CHECK_SYSTEM: &str = crate::named_prompt!("agent.act_check_system", "A voice assistant is about to take THE ACTION for a person. Decide whether the person asked for it: their CURRENT request (the last User line, read with the conversation before it) tells the assistant to do it or something that requires it, or says yes to its offer. An acknowledgement while it explains, or a question asking for advice or an opinion, is not a request. Asking for a job an agent would do asks for an agent; asking for a new agent covers the one just made, not another that already existed. When unsure, answer false. Respond with JSON only: {\"allowed\": true|false}");
+const ACT_CHECK_SYSTEM: &str = crate::named_prompt!("agent.act_check_system", "A voice assistant is about to take THE ACTION for a person. Decide whether the person asked for it: their CURRENT request (the last User line, read with the conversation before it) tells the assistant to do it or something that needs it (\"make an agent for this\", \"get an agent to file it\", \"ask my agent to...\"; to close: \"close it\", \"hide this\", \"remove the visuals\", \"clear the screen\"), or says yes to the assistant offering it (\"yes\", \"do it\", \"go ahead\", \"please\"). A \"sure\", \"ok\" or \"nice\" while it explains is NOT a request. A request to get something done that an agent does (order, buy, book, post, check an account: \"order the same thing I ordered last time\", \"open the agent and check\") asks for an agent to do it, whichever one is chosen: which agent fits is decided elsewhere. A question asking for advice, an opinion or an explanation (\"what do you think is the best way\", \"how would I do it\", \"what should I do\") is NOT, even right after the assistant offered the action. Asking for a NEW agent for a job is asking to give that job to the agent just made for it, but not to an agent that existed before; naming one agent is not asking for another. When unsure, answer false. Respond with JSON only: {\"allowed\": true|false}");
 
 /// When Jelly's voice last stopped (ms): the start of `ECHO_TAIL`.
 static SPOKE_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
@@ -1573,7 +1700,7 @@ pub fn note_circled(app_name: &str) -> bool {
     }))
 }
 
-const CIRCLING_NOTE: &str = crate::named_prompt!("agent.circling_note", "WHEN THEY HOLD THE HOTKEY (⌘⌥) AND CIRCLE: a question asked while circling or just after, and any follow-up on it, is about the circled area. Call explain_on_screen with their words and say only a few words while it works; do not use whats_in_front for it. When you are told nothing is circled, it is an ordinary question.");
+const CIRCLING_NOTE: &str = crate::named_prompt!("agent.circling_note", "WHEN THEY HOLD THE HOTKEY (⌘⌥) AND CIRCLE: a question asked while circling, or just after, is about the circled area, and so is a follow-up on it (teach me, how is this used, explain more). Call explain_on_screen with it, in their words, and say only a few words while it works. Never answer it from the whole screen or call whats_in_front for it. Holding the hotkey is also simply how they ask: with nothing circled (you are told), it is an ordinary question to answer the usual way.");
 
 /// ⌥A is held and the cursor is circling: what they say now is about the
 /// area being circled, explained on the screen once they let go.
@@ -1668,7 +1795,7 @@ pub fn start_session(app: tauri::AppHandle, opening: Option<String>) -> Result<(
     // A tool cut off with the last conversation never finished counting.
     TOOLS_RUNNING.store(0, Ordering::SeqCst);
     *LAST_PROMPT_AT.lock().unwrap() = None;
-    if let Some(why) = crate::backend::voice_unavailable_reason() {
+    if let Some(why) = talk_unavailable_reason() {
         return Err(DeliberationError(why.to_string()));
     }
     // One conversation at a time. Two starts a moment apart both passed
@@ -1719,8 +1846,15 @@ pub fn start_session(app: tauri::AppHandle, opening: Option<String>) -> Result<(
     // between those two would be guessing.
     let t0 = std::time::Instant::now();
     let mark = move |what: &str| vlog!("[agent] start +{:>5} ms  {what}", t0.elapsed().as_millis());
-    let target = crate::backend::agent_ws()
-        .ok_or_else(|| DeliberationError("the voice needs sign-in, or a Deepgram key of your own".into()))?;
+    // With no account on an OpenAI voice key, Talk is OpenAI's own real-time
+    // voice: the same conversation below, spoken to through a translator
+    // (`voice_realtime.rs`), with the same prompt and tools.
+    let openai_realtime = crate::backend::active_voice().filter(|(s, _)| *s == crate::voice_key::VoiceService::OpenAi);
+    let target = match &openai_realtime {
+        Some((_, key)) => crate::backend::WsTarget { url: crate::voice_key::OPENAI_REALTIME_URL.to_string(), auth: Some(format!("Bearer {key}")) },
+        None => crate::backend::agent_ws().ok_or_else(|| DeliberationError("the voice needs sign-in, or a Deepgram key of your own".into()))?,
+    };
+    let openai_realtime = openai_realtime.is_some();
     // With a key of their own the socket is the voice service itself, which
     // must read plain text; our relay gets the prompt names.
     VOICE_DIRECT.store(target.auth.is_some(), Ordering::SeqCst);
@@ -2097,9 +2231,20 @@ pub fn start_session(app: tauri::AppHandle, opening: Option<String>) -> Result<(
           // either. Only a deliberate end -- bye, the panel closing, the
           // half-hour ceiling, quota -- leaves this loop.
           let mut reconnects: u32 = 0;
+          // On a voice key of their own these tell a refusal of the voice
+          // service's thinking from a bad moment (`OwnThink`).
+          let settings = settings;
+          let mut jelly_spoke = false;
+          let mut think_errors: u32 = 0;
           loop {
-            let ws = match tokio_tungstenite::connect_async(request.clone()).await {
-                Ok((ws, _)) => ws,
+            let mut think_refused = false;
+            let opened = if openai_realtime {
+                crate::voice_realtime::connect_openai(request.clone()).await
+            } else {
+                tokio_tungstenite::connect_async(request.clone()).await.map(|(ws, _)| crate::voice_realtime::boxed(ws))
+            };
+            let (mut tx, mut rx) = match opened {
+                Ok(halves) => halves,
                 Err(e) => {
                     // A refusal on a RECONNECT is usually the proxy saying
                     // no -- out of quota, token expired -- and retrying
@@ -2115,7 +2260,6 @@ pub fn start_session(app: tauri::AppHandle, opening: Option<String>) -> Result<(
             // Two handshakes, not one: this socket reaches the proxy, and
             // the proxy opens its own to Deepgram before answering.
             mark("socket open");
-            let (mut tx, mut rx) = ws.split();
             // A reconnect is the same conversation on a new session, and
             // the new session has to be told what was said. The first
             // connection has nothing to tell it. See `HISTORY_TURNS`.
@@ -2372,6 +2516,7 @@ pub fn start_session(app: tauri::AppHandle, opening: Option<String>) -> Result<(
                                 if CLOSING.load(Ordering::SeqCst) {
                                     farewell_heard = true;
                                 }
+                                jelly_spoke = true;
                                 // Jelly is speaking -> drive the wave from the output level.
                                 ws_speaking.store(true, Ordering::SeqCst);
 CONV_SPEAKING.store(true, Ordering::SeqCst);
@@ -2586,6 +2731,19 @@ CONV_SPEAKING.store(true, Ordering::SeqCst);
                                         // The whole payload: an error here is the one
                                         // place the protocol tells us what it disliked.
                                         vlog!("[agent] error {code}: {desc} -- after {audio_frames} audio frame(s) -- {event}");
+                                        // A voice key of their own whose service will not
+                                        // think: it refuses the settings, or fails twice
+                                        // before Jelly has said a word. Talk then thinks
+                                        // another way (`OwnThink`) instead of failing.
+                                        if VOICE_DIRECT.load(Ordering::SeqCst) && !jelly_spoke {
+                                            if ready && waiting_since.is_some() {
+                                                think_errors += 1;
+                                            }
+                                            if !ready || think_errors >= 2 {
+                                                think_refused = true;
+                                                break;
+                                            }
+                                        }
                                         // The person reads what happened and what to do,
                                         // never the voice service's own words (live
                                         // 2026-11-27: "Please check your agent.think
@@ -2848,6 +3006,18 @@ SPOKE_UNTIL_MS.store(now_ms(), Ordering::SeqCst);
             }
             let _ = tx.send(Message::Close(None)).await;
 
+            // Their voice key's service would not think: Talk takes turns
+            // on this Mac from now on rather than failing every time.
+            if think_refused && ws_running.load(Ordering::SeqCst) {
+                let open = crate::own_ai::server_off();
+                let key = if open { talk_voice().map(|(_, k)| k) } else { crate::backend::active_deepgram_key() }.unwrap_or_default();
+                set_own_think(&key, OwnThink::Nothing);
+                vlog!("[agent] nothing can think for Talk on this voice key -- Talk is off for it this run");
+                let _ = ended_app.emit("live-error", if open { TALK_CANNOT_THINK_OPEN } else { TALK_CANNOT_THINK }.to_string());
+                let _ = play_tx.send(PlayerMsg::Stop);
+                break;
+            }
+
             // Did the socket go away under us, with the reader still here?
             let wants_more = dropped
                 && ws_running.load(Ordering::SeqCst)
@@ -2913,6 +3083,11 @@ SPOKE_UNTIL_MS.store(now_ms(), Ordering::SeqCst);
         if newer {
             vlog!("[agent] an earlier conversation finished closing; the new one stays");
         } else {
+            // A card still waiting in the panel goes with the conversation,
+            // so a yes in a later one is never for a card nobody sees.
+            for card in crate::actions::end_talk_cards() {
+                let _ = teardown_app.emit("action-changed", &card);
+            }
             let _ = teardown_app.emit("live-ended", ());
         }
         // Clear the slot if this session is the current one.
@@ -3249,9 +3424,11 @@ pub(crate) fn talk_think() -> serde_json::Value {
 
 /// Talk stays on what they are talking about when a word is misheard.
 pub(crate) const STAY_ON_TOPIC: &str = crate::named_prompt!("agent.stay_on_topic", "STAYING ON THEIR TOPIC:\n\
-- Their words arrive through speech recognition, which can get a word wrong. A word that does not fit the conversation was probably misheard: answer what they evidently meant, and never change subject or call a tool because of it.\n\
-- If a line cannot be understood, say what you understood and ask them to repeat it.\n\
-- You work in English. To a line in another language, or one clearly not addressed to you, reply exactly \"Go on.\" and nothing else (never spoken aloud). When unsure, it was meant for you.");
+- Their words reach you through speech recognition, which sometimes gets a word wrong. Read every line in the light of what the two of you are talking about.\n\
+- If one word seems to change the subject or does not fit, it was most likely misheard: stay on their topic and answer what they clearly meant. Never jump to a new subject, and never call a tool, because of one odd word.\n\
+- When they pitch, explain or think out loud at length, answer the whole of it: the point they are making, not one word in it.\n\
+- Only when a line truly cannot be understood, say in a few words what you understood and ask them to say it again.\n\
+- You work in English. A line in another language, or one plainly not said to you (a TV, a video, a call, someone else in the room, them talking to another person), gets exactly the two words \"Go on.\" and nothing else: those words are never spoken. A line that continues your conversation, answers you or asks you something is said to you, even on a new topic; when unsure, it is.");
 
 /// How Talk's instructions open, with their name as its value.
 fn talk_intro(who: &str) -> String {
@@ -3259,30 +3436,40 @@ fn talk_intro(who: &str) -> String {
         "agent.talk_intro",
         &[("who", who)],
         &format!(
-            "You are Jelly, {who}'s personal assistant. You run on their computer and can see what they have been doing on screen. You are speaking with them out loud right now.\n\n\
-Speech recognition often garbles your name: when a similar-sounding name is used where yours would be, they said Jelly."
+            "You are Jelly, {who}'s personal assistant. You run on their computer and can see what they have been doing on screen. You are SPEAKING with them out loud right now.\n\n\
+Hearing them: your name often comes through wrongly (Jenny, Lilly, Julie, JLE, GLE, menu). Where a name would be, they said Jelly; always write Jelly."
         ),
     )
 }
 
 /// Talk's rules: how to speak, doing things, knowing things about them.
 const TALK_RULES: &str = crate::named_prompt!("agent.talk_rules", "How to speak:\n\
-- Short and conversational, one to three sentences unless they want detail. No lists or markdown; say numbers and dates as spoken. English only.\n\
-- Answer general knowledge directly. For anything about them, call a tool first and answer from it; if it returns nothing, say so. Never invent facts about them.\n\
-- Look things up first, then give one answer. Ask only when it truly depends on it.\n\
-- Earlier talk is under \"WHAT YOU HAVE BEEN TALKING ABOUT\". Questions about Smart Jelly go to about_smart_jelly.\n\
-- A stray word is no reason to call a tool: carry on, or reply \"Go on.\" (never spoken aloud).\n\
+- Short. One to three sentences unless they ask for detail. No lists, no markdown, asterisks or headings: say it the way a person would. Numbers, times and dates the way they are spoken.\n\
+- English only, whatever language you hear. Keep names exactly as they said them.\n\
+- If they trail off, restart or say \"uhh\", they are still thinking: answer the whole thought.\n\
+- Never invent. For their tasks, people, mail or what they were doing, call a tool first and answer from it; if it returns nothing, say you do not have it.\n\
+- WORLD KNOWLEDGE IS ANSWERED, NOT LOOKED UP: science, history, maths, a famous person, how something works, what a word means: answer from what you know, at once, with no tool. Search their memory only for a question about them, and search once.\n\
+- MISHEARD NAMES: recognition mangles names (\"Mount Ever Rest\" for Mount Everest). Take the name that plainly fits and answer; never ask \"did you mean X?\" when only X fits. A word that makes no sense where it stands is the word they most likely said; write that one.\n\
+- ONE QUESTION AT MOST, THEN A TAKE: ask back only when two different answers or actions really fit, never two in a row. Asked what you think, give a concrete take tied to what you know of them. When unsure, give your best answer and say what you assumed.\n\
+- Look first, then answer once: call every tool you need before you speak, then give one whole answer. If you must look again after speaking, say \"one sec, checking the rest\" first.\n\
+- What the two of you talked about is under \"WHAT YOU HAVE BEEN TALKING ABOUT\": answer \"what were we talking about\" from there, never with recent_activity or search_memory.\n\
+- \"What do you know about me\" gets two or three sentences, not the whole list. What Smart Jelly is and can do: about_smart_jelly.\n\
+- A word or two that is not a request (\"Process\", \"Sure\", \"okay\" while you explain) is never a reason to call a tool: carry on with what you were saying, or reply \"Go on.\". Those words are never spoken.\n\
 \n\
-Doing things. You act only through tools: never say something was done unless a tool confirmed it, and never promise what no tool does. Call the tool in the same reply and report once what it said. If it fails, say what stopped it and what you will try.\n\
-- Tasks: get_open_tasks, add_task (short title, their words in `said`, one call per item), set_deadline, complete_task, dismiss_task, snooze_task, rename_task, settled_that.\n\
-- remember (something about them), make_note (text to keep), forget (opens a review; nothing goes until they confirm there).\n\
-- write_piece makes finished new writing (pass every detail; place \"here\" types it into the app on screen). For one of their projects, first call whats_true_now and search_memory and pass on what you find. type_saved_note returns earlier writing word for word. help_me_with plans something new. whats_on_screen reads the card Jelly is showing.\n\
-- close_visuals only when they ask; never offer it.\n\
-- Errands in the world go to their agents: list_agents, then message_agent or make_agent. Say which agent has it and that it checks with them before paying or sending.\n\
-- The person decides: once they say to go ahead after a check, use the tool's override (as_is, replace, add_after, confirmed, confirmed_by_user). Paying, ordering and sending always need their yes in this conversation.\n\
-- If a name, time or person would be a guess, ask first.\n\
+Doing things. You act only through tools: never claim something was done unless a tool said so in this conversation, and never promise what no tool does.\n\
+- ACT, DON'T ANNOUNCE: to do something, call the tool in that same reply. Jelly's voice says the step for you while a tool works. Afterwards say what the tool reported, naming the thing, once. If several things match, ask which.\n\
+- Tasks: get_open_tasks, complete_task (done, paid, sent, handled; pass their words), dismiss_task, snooze_task, rename_task, settled_that (one thing you spotted is already handled; it settles that item only). add_task: a four to eight word title, everything they said in `said`, one call per item. When they add something with no date, ask once when it is due, then set_deadline with their words, in whatever language they said it.\n\
+- remember: something about them, a preference, what to watch or ignore, in their words. make_note: they want something kept (\"note this\", \"write this down\"): pass the whole text. write_piece: they want the finished writing (a script, post, email, document); pass every detail, say in a few words you are writing it, then wait; place \"here\" types it into the app on screen. Only for new writing, never to bring something back. type_saved_note: bring back or retype writing you made, word for word: never for a reply to them, an apology, an explanation.\n\
+- BEFORE YOU WRITE FOR THEM: a script, pitch, email, post or plan for one of their projects starts with whats_true_now for that project, then search_memory for their recent work and their own words on it: more than one lookup is right here. Pass what is true now into write_piece with the request. Never write from an old note: a memory that disagrees with what is true now is older.\n\
+- help_me_with: only when they ask you to plan or start something NEW and did not ask to keep it; never twice about the same thing, never to ask a question. whats_on_screen: the card or note Jelly is now showing, for \"read it\", \"the second one\".\n\
+- What Jelly drew or showed over their screen is Jelly's own: close_visuals only when they ask to close, hide or remove it; never offer to.\n\
+- Out in the world (order, buy, book, sign up, post, fill a form, cancel, track) is a job for one of their agents. Look in memory first for how they do it, then list_agents and message_agent the one whose brief fits, or make_agent and give it the job at once. Advice questions get an answer and a one-sentence offer; act on their yes. Say which agent has it and that it checks with them before paying or sending.\n\
+- forget only opens a review on screen; nothing is gone until they confirm there.\n\
+- WHEN A TOOL FAILS: say plainly what stopped it and what you will do next, in new words; when one way failed twice, try another or say exactly what you need.\n\
+- THEIR WORD IS FINAL: your checks are there to ask them, not refuse them. Once they say to do it anyway, do it with the tool's override (as_is, replace, add_after, confirmed, confirmed_by_user). Paying or ordering still needs their yes in this conversation, and \"send it\" is that yes for a message.\n\
+- When a name, time or person would be a guess, ask one short question before you act.\n\
 \n\
-Knowing about them: get_situation_report, whats_true_now, search_memory, lookup_person, related_memories, recent_activity, open_loops. correct_memory only when they correct you about a person.");
+Knowing things ABOUT THEM: get_open_tasks for tasks and deadlines; get_situation_report for what is going on; whats_true_now for where one of their projects stands now; search_memory, lookup_person, related_memories, recent_activity and open_loops for what THEY did and who is in their life. None of these is for a question about the world. correct_memory only when they correct you about a person.");
 
 /// The screen tools, after the screen rules they follow.
 const TALK_SCREEN_TOOLS: &str = crate::named_prompt!("agent.talk_screen_tools", "- whats_in_front + type_into_field: read their screen and type into the app they are in, by the rules above. ONE reading per turn: what it returns is the screen; never call it again in the same turn.");
@@ -3412,6 +3599,11 @@ fn functions() -> Vec<serde_json::Value> {
             "name": "snooze_task",
             "description": "Puts an open task off for a number of hours (1 to 168); it returns afterwards.",
             "parameters": { "type": "object", "properties": { "task": { "type": "string" }, "hours": { "type": "number", "minimum": 1, "maximum": 168 } }, "required": ["task", "hours"] }
+        }),
+        serde_json::json!({
+            "name": "yes_to_card",
+            "description": "Carries out the card waiting in the Talk panel for their approval (an email, an event, a change), after they said yes to it out loud. It does exactly what the card shows, and only while one card waits. Never on your own reading.",
+            "parameters": { "type": "object", "properties": {} }
         }),
         serde_json::json!({
             "name": "add_task",
@@ -4058,11 +4250,28 @@ fn resolve_tool(app: &tauri::AppHandle, name: &str, args: &serde_json::Value) ->
             format!("Done: the note \"{}\" is saved to the Notepad and on screen.", note.headline)
         }
         "show_what_i_can_do" => crate::commands::show_feature_tour(app),
-        "about_smart_jelly" => crate::prompts::plain(crate::product::PRODUCT_GUIDE).into_owned(),
+        "about_smart_jelly" => crate::prompts::plain(&crate::product::guide()).into_owned(),
         "show_coding_setup" => crate::coding_setup::show_for_question(app),
         "list_agents" => crate::agents::tool_list_agents(),
         "agent_status" => crate::agents::tool_agent_status(args.get("name").and_then(|v| v.as_str()).unwrap_or("")),
-        "make_agent" => crate::agents::tool_make_agent(args.get("name").and_then(|v| v.as_str()).unwrap_or(""), args.get("brief").and_then(|v| v.as_str()).unwrap_or("")),
+        // Made or stopped on the card's press or a spoken yes to it (owner,
+        // 2026-12-12: "yes to giving these actions the Ask Jelly yes card").
+        // The phone has no panel and does these at once (`phone_tool`).
+        "make_agent" => {
+            let (name, brief) = (arg(args, "name"), arg(args, "brief"));
+            if let Some(no) = crate::agents::make_agent_refusal(name, brief) {
+                return no;
+            }
+            crate::actions::propose_make_agent(name, brief);
+            talk_card(app, crate::actions::MAKE_AGENT_KIND).map(|said| format!("{said} The agent does not exist until then, so do not message it yet.")).unwrap_or_else(|| "Not made. Say so in a few words.".into())
+        }
+        "stop_agent" => match crate::agents::stop_card_words(arg(args, "name")) {
+            Ok((name, doing)) => {
+                crate::actions::propose_stop_agent(&name, &doing);
+                talk_card(app, crate::actions::STOP_AGENT_KIND).unwrap_or_else(|| "Not stopped. Say so in a few words.".into())
+            }
+            Err(why) => why,
+        },
         "message_agent" => crate::agents::tool_message_agent(&storage, args.get("name").and_then(|v| v.as_str()).unwrap_or(""), args.get("text").and_then(|v| v.as_str()).unwrap_or(""), args.get("confirmed_by_user").and_then(|v| v.as_bool()).unwrap_or(false), &recent_exchange(&storage, 6)),
         "show_screen" => {
             let screen = arg(args, "screen");
@@ -4329,14 +4538,12 @@ fn resolve_tool(app: &tauri::AppHandle, name: &str, args: &serde_json::Value) ->
             if !as_is {
                 crate::your_voice::record(&storage, "talk", &target, &[crate::your_voice::Ranked { text: text.clone(), score }], Some((&first, first_score)));
             }
-            // Sent only when this request said so.
+            // Sent only when this request said so, and then only on the
+            // card's press or a spoken yes to it.
             if args.get("send").and_then(|v| v.as_bool()).unwrap_or(false) {
                 said = match crate::screen_look::may_send(&recent_exchange(&storage, 8)) {
                     Some(no) => format!("{said} Not sent: {no}"),
-                    None => match crate::screen_look::send_typed(false) {
-                        Ok(sent) => format!("Typed and sent. {sent}"),
-                        Err(why) => format!("{said} Not sent: {why}"),
-                    },
+                    None => talk_send_card(app, &storage, Some(&said), false),
                 };
             }
             said
@@ -4425,10 +4632,7 @@ fn resolve_tool(app: &tauri::AppHandle, name: &str, args: &serde_json::Value) ->
                 vlog!("[agent] send_typed refused: not asked");
                 return format!("Not sent: {no}");
             }
-            match crate::screen_look::send_typed(args.get("as_is").and_then(|v| v.as_bool()).unwrap_or(false)) {
-                Ok(sent) => sent,
-                Err(why) => format!("Not sent: {why}"),
-            }
+            talk_send_card(app, &storage, None, args.get("as_is").and_then(|v| v.as_bool()).unwrap_or(false))
         }
         "help_me_with" => {
             let request = arg(args, "request").to_string();
@@ -4627,11 +4831,21 @@ fn resolve_tool(app: &tauri::AppHandle, name: &str, args: &serde_json::Value) ->
             });
             "Passed on to the agent; its answer comes in a moment and you will be told. Tell the user you are on it, in a few words.".to_string()
         }
-        // Asked for out loud, done out loud: Talk has no card to press, so
-        // the proposal is carried out at once -- the event added, the email
-        // saved as a Gmail draft (never sent from here). See
-        // `actions::carry_out_spoken`.
+        // Asked for out loud: after the check that nothing was misheard,
+        // the card shows in the Talk panel and waits for the press or a
+        // spoken yes (`yes_to_card`). From the phone, with no panel, it is
+        // carried out at once (`actions::carry_out_spoken`).
         "create_calendar_event" | "change_calendar_event" | "draft_email" => spoken_calendar_or_mail(app, name, args, None),
+        // Their yes, out loud, to the one card waiting in the panel.
+        "yes_to_card" => {
+            // An agent made on this yes takes its first job without a second ask.
+            let made = crate::actions::waiting_talk_card().filter(|c| c.kind == crate::actions::MAKE_AGENT_KIND).and_then(|c| c.payload.get("name").and_then(|v| v.as_str()).map(str::to_string));
+            let said = crate::actions::spoken_yes_in(app);
+            if let Some(name) = made.filter(|_| said.starts_with("DONE")) {
+                *JUST_MADE.lock().unwrap() = Some((name, std::time::Instant::now()));
+            }
+            said
+        }
         _ => match app.try_state::<crate::vector_store::VectorStore>() {
             Some(vectors) => crate::memory_tools::handle(&storage, &vectors, name, args, crate::jobs::now_ms()),
             None => "Memory is still loading; try again in a moment.".to_string(),
@@ -4687,9 +4901,47 @@ fn spoken_calendar_or_mail(app: &tauri::AppHandle, name: &str, args: &serde_json
         vlog!("[agent] {name} held for a check: {question}");
         return format!("NOT DONE YET. Ask the user exactly this, in one short sentence: {question} When they confirm or correct it, call {name} again with the right details. Nothing has changed.");
     }
+    // Talk on this Mac: the card shows in the Talk panel and waits for the
+    // press or their yes out loud (board "Ask Jelly yes card", option A,
+    // owner 2026-12-12: "go with A"). The phone has no panel to show it,
+    // so there it is carried out after the check above, as before.
+    if exchange.is_none() {
+        if let Some(said) = talk_card(app, kind) {
+            return said;
+        }
+    }
     match crate::actions::carry_out_spoken(&storage, kind) {
         Some(done) => format!("{done}\nTell the user in one short sentence what was done and who it went to, by name. There is no card and no button; never mention one."),
         None => proposed,
+    }
+}
+
+/// The newest proposal of `kind`, shown in the Talk panel to wait for the
+/// press or a spoken yes; what the voice is told, or `None` with no such
+/// proposal.
+fn talk_card(app: &tauri::AppHandle, kind: &str) -> Option<String> {
+    let card = crate::actions::show_in_talk(kind)?;
+    use tauri::Emitter;
+    let _ = app.emit("talk-card", &card);
+    Some(format!(
+        "NOT DONE YET: a card in the Talk panel shows exactly this ({}) with a button named \"{}\". Nothing has changed. Say in one short sentence that it is ready, and that they can say yes or press {}. When they say yes to it, call yes_to_card. Do not read the card out.",
+        card.card.line, card.card.verb, card.card.verb
+    ))
+}
+
+/// Typed and asked to send, in Talk: the send waits on a card in the panel
+/// (owner, 2026-12-12: "yes to giving these actions the Ask Jelly yes card").
+/// `typed`: the typing's own report, when it was typed just now.
+fn talk_send_card(app: &tauri::AppHandle, storage: &Storage, typed: Option<&str>, as_is: bool) -> String {
+    let looked = LAST_LOOK.lock().unwrap().clone().map(|(a, _)| a);
+    let title = LAST_READING.lock().unwrap().clone().filter(|r| Some(&r.0) == looked.as_ref()).map(|r| r.1).unwrap_or_default();
+    let before = typed.map(|t| t.replace(crate::screen_look::LEFT_UNSENT, "")).map(|t| format!("{t} ")).unwrap_or_default();
+    match crate::actions::propose_send(storage, &title, as_is) {
+        Ok(_) => match talk_card(app, crate::actions::SEND_KIND) {
+            Some(said) => format!("{before}{said} It is typed and not sent; never say it was sent."),
+            None => format!("{before}Not sent."),
+        },
+        Err(why) => format!("{before}Not sent: {why}"),
     }
 }
 
@@ -4704,9 +4956,11 @@ const SCREEN_TOOLS: &[&str] = &[
     "close_visuals", "whats_in_front", "type_into_field", "format_in_place", "replace_in_place", "add_image", "clear_typed",
     "send_typed", "type_saved_note", "take_notes", "stop_notes", "help_me_with", "forget", "write_piece", "draft_x_post",
     "look_at_screen", "type_into_app", "create_presentation", "revise_presentation", "create_document", "create_spreadsheet",
+    // The yes card shows in this Mac's Talk panel only.
+    "yes_to_card",
 ];
 
-const PHONE_NOTE: &str = crate::named_prompt!("agent.phone_note", "ON THE PHONE: they are talking to you from Smart Jelly on their phone, away from their computer. You cannot read their screen, type into an app, draw or show anything from here; those tools are not offered, so do not offer them. A note you save goes to their Notepad and appears in Notes on their phone: say that, never that something is on their screen. Tasks, memory, people, notes, mail, calendar and agents work as usual. Anything sent, posted, paid or approved still needs their own yes in this conversation.");
+const PHONE_NOTE: &str = crate::named_prompt!("agent.phone_note", "ON THE PHONE: they are talking to you from Smart Jelly on their phone, away from their computer. From here you cannot read their screen, type into an app, draw, or show anything on a screen: those tools are not offered; never offer them. Nothing you make appears in front of them while you talk: a note you save goes to their Notepad and is in Notes on their phone, so say that, never that something is on their screen. Everything else works as on the computer: their tasks, memory, people, notes, mail, calendar and agents. Anything that is sent, posted, paid or approved still needs their own yes in this conversation.");
 
 /// Words that are true on the computer and not on the phone, as the phone
 /// hears them (on the phone Jelly said "There are notes
@@ -4778,6 +5032,10 @@ pub(crate) fn phone_tool(app: &tauri::AppHandle, name: &str, args: &serde_json::
             crate::agents::tool_message_agent(&storage, arg(args, "name"), arg(args, "text"), args.get("confirmed_by_user").and_then(|v| v.as_bool()).unwrap_or(false), said)
         }
         "create_calendar_event" | "change_calendar_event" | "draft_email" => spoken_calendar_or_mail(app, name, args, Some(said)),
+        // No Talk panel on the phone to show a card: done at once after the
+        // check that they asked, as before.
+        "make_agent" => crate::agents::tool_make_agent(arg(args, "name"), arg(args, "brief")),
+        "stop_agent" => crate::agents::tool_stop_agent(arg(args, "name")),
         _ => resolve_tool(app, name, args),
     }))
     .map(|out| phone_words(&out))
@@ -6189,6 +6447,73 @@ mod tests {
         for f in &fns {
             assert!(f.get("function").is_none(), "OpenAI wrapper leaked into the agent schema");
             assert!(f["parameters"]["type"] == "object");
+        }
+    }
+
+    /// With no account, Talk is real time on a Deepgram or OpenAI voice key,
+    /// takes turns on an ElevenLabs one, and is off with none; a key nothing
+    /// could think with stops Talk and still speaks.
+    #[test]
+    fn with_no_account_talk_is_real_time_on_their_voice_key() {
+        use crate::own_ai::{test_mode, ThinksWith};
+        use crate::voice_key::VoiceService;
+        let _g = crate::backend::test_lock();
+        crate::backend::set_session_token(None);
+        test_mode(Some(Some(ThinksWith::Claude)));
+        crate::backend::set_own_deepgram_key(None);
+        assert!(crate::own_ai::server_off());
+        assert!(!available() && !voice_reachable(), "no key: no voice at all");
+        assert_eq!(talk_unavailable_reason(), Some(crate::backend::VOICE_NEEDS_A_KEY));
+        crate::backend::set_own_deepgram_key(Some("dg-talk-test".into()));
+        assert!(available() && voice_reachable(), "their key: real time, straight to the voice service");
+        assert_eq!(crate::backend::agent_ws().unwrap().auth.as_deref(), Some("Token dg-talk-test"));
+        assert_eq!(talk_unavailable_reason(), None);
+        set_own_think("dg-talk-test", OwnThink::Nothing);
+        assert!(!available(), "nothing could think: Talk stops");
+        assert!(voice_reachable(), "the key still speaks");
+        assert_eq!(talk_unavailable_reason(), Some(TALK_CANNOT_THINK_OPEN));
+        // A new key starts again from the voice service's own thinking.
+        crate::backend::set_own_deepgram_key(Some("dg-talk-test-2".into()));
+        assert!(available());
+        *OWN_THINK.lock().unwrap() = None;
+        // OpenAI: real time on its own voice agent, never Deepgram's socket.
+        crate::backend::set_own_voice_key(Some((VoiceService::OpenAi, "sk-voice".into())));
+        assert!(available() && voice_reachable() && talk_unavailable_reason().is_none());
+        assert!(crate::backend::agent_ws().is_none());
+        assert!(voice_choices().iter().any(|[id, _]| id == "marin") && is_voice_choice("marin") && !is_voice_choice(DEFAULT_VOICE));
+        assert_eq!(voice_model(), "marin");
+        // ElevenLabs: Talk takes turns in the overlay, Jelly's voice speaks.
+        crate::backend::set_own_voice_key(Some((VoiceService::ElevenLabs, "sk_voice".into())));
+        assert!(!available() && voice_reachable());
+        assert_eq!(talk_unavailable_reason(), Some(TALK_TAKES_TURNS));
+        assert_eq!(voice_model(), crate::voice_key::ELEVENLABS_VOICES[0].0);
+        // Fish Audio the same way, in its own default voice.
+        crate::backend::set_own_voice_key(Some((VoiceService::FishAudio, "sk-fish-v".into())));
+        assert!(!available() && voice_reachable());
+        assert_eq!(talk_unavailable_reason(), Some(TALK_TAKES_TURNS));
+        assert_eq!(voice_model(), crate::voice_key::FISH_DEFAULT_VOICE);
+        crate::backend::set_own_voice_key(None);
+        assert!(!voice_reachable() && !available());
+        test_mode(None);
+    }
+
+    /// Signed in nothing of this changes: the Aura voices, and Talk on our
+    /// servers.
+    #[test]
+    fn signed_in_the_voices_are_deepgrams() {
+        let _g = crate::backend::test_lock();
+        crate::backend::set_session_token(Some("t".into()));
+        crate::backend::set_own_voice_key(Some((crate::voice_key::VoiceService::ElevenLabs, "sk_voice".into())));
+        assert!(is_voice_choice(DEFAULT_VOICE) && voice_model() == DEFAULT_VOICE);
+        assert!(available() && voice_reachable());
+        crate::backend::set_own_voice_key(None);
+        crate::backend::set_session_token(None);
+    }
+
+    #[test]
+    fn talks_own_sentences_hold_no_dash() {
+        for s in [TALK_TAKES_TURNS, TALK_CANNOT_THINK, TALK_CANNOT_THINK_OPEN, crate::backend::VOICE_NEEDS_A_KEY] {
+            assert!(!s.contains('\u{2014}') && !s.contains('\u{2013}'), "{s}");
         }
     }
 }

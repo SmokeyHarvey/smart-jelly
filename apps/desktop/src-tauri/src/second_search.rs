@@ -112,13 +112,14 @@ fn router_instructions() -> String {
 /// read as a template too.
 fn router_instructions_from(kinds: &str) -> String {
     crate::prompts::named("second_search.router_instructions", &[("kinds", kinds)], &format!(
-        "You judge whether FIRST EVIDENCE, excerpts a memory assistant retrieved from the user's past conversations, \
-is enough to answer the QUESTION, and if it is not, which kind of second search to run. Do not answer the question.\n\n\
-search_type is one of:\n{}\n\n\
-Respond with one JSON object and nothing else:\n\
+        "You decide whether a memory assistant's FIRST EVIDENCE (excerpts it retrieved from the user's past conversations) \
+is enough to answer the user's QUESTION, and if not, what second search to run. You never answer the question.\n\n\
+Reply with one JSON object and nothing else:\n\
 {{\"needs_second_search\": true|false, \"search_type\": \"count|update|contradiction|temporal|broad_recall|none\", \"confidence\": 0.0-1.0, \"query_rewrite\": \"...\"}}\n\n\
-needs_second_search is true only when search_type is not none. confidence is how sure you are. \
-query_rewrite is a few specific search words for what is missing, or empty when search_type is none.",
+search_type:\n{}\n\n\
+needs_second_search is true exactly when search_type is not none. confidence is how sure you are of this decision. \
+query_rewrite is a short search query (a few specific words, the names and things involved) aimed at what the evidence is missing; \
+empty when search_type is none.",
         kinds
     ))
 }

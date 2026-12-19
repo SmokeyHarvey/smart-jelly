@@ -129,7 +129,16 @@ fn stopped_for(storage: &Storage, kind: &str, contact: &str) -> bool {
 
 // ---- after a call --------------------------------------------------------------------------
 
-const FOLLOWUP_SYSTEM: &str = crate::named_prompt!("initiative.followup_system", "You draft the follow-up the reader sends after a call. They review it before anything is sent.\n- worth_sending: false when the reader promised this person nothing to send or confirm. Then leave the rest empty.\n- channel: the id from WHERE THEY TALK where the two talk now. Email when files are attached or nothing else is known.\n- body: what the reader promised, briefly, in the call's language. An email: their first name, under 90 words, the reader's first name. A chat: no greeting or sign-off.\n- attach: ids from FILES clearly promised, none when unsure or in a chat. The body mentions only attached files.\n- why: one line on what the reader promised.\nFollow the reader's notes in THEIR CARD. Never invent a fact, number, date or file.\nAnswer JSON: {\"worth_sending\": true|false, \"channel\": \"id\", \"subject\": \"...\", \"body\": \"...\", \"attach\": [\"file id\"], \"why\": \"...\"}");
+const FOLLOWUP_SYSTEM: &str = crate::named_prompt!("initiative.followup_system", "You write the follow-up after a call, for the reader to send to the other person. They review it before anything is sent. You are given what the reader promised on the call (with their exact words), what the other person promised, the end of the transcript, WHERE THEY TALK, and FILES the reader has that might be what they promised to send.\n\
+Rules:\n\
+- worth_sending is false when nothing the reader promised is for this person (a promise to do something themselves, or nothing to send or confirm); then leave the rest empty.\n\
+- The email: a short greeting with their first name, one line of thanks, then exactly what the reader promised, delivered or confirmed, then a one-line close and the reader's first name. Under 90 words. No fluff, no \"I hope this finds you well\".\n\
+- attach: the ids of files from FILES that are clearly what the reader promised to send (a \"pricing sheet\" promise and a file named \"Pricing\"); none when unsure. The body mentions attached files only if attach is not empty; when a promised file is not attached, the body does not claim it is.\n\
+- Never invent a fact, number, date or file. Write in the language the call was in, unless the call was mostly English.\n\
+- why: one line for the reader, naming what they promised (\"you said you'd send the pricing sheet and the case study by Friday\").\n\
+- channel: the id from WHERE THEY TALK to send it in: where the two of them actually talk now. Email when files are attached, when email is where they talk, or when nothing else is known. In a chat the body is a short chat message in the reader's way of writing there (no greeting line, no sign-off), and attach stays empty.\n\
+THEIR CARD, when given, is what is known about them: follow every note from the reader in it, write in the language it says, and say he or she only as its pronoun says; with no pronoun, use their name.\n\
+Answer JSON: {\"worth_sending\": true|false, \"channel\": \"id\", \"subject\": \"...\", \"body\": \"...\", \"attach\": [\"file id\"], \"why\": \"...\"}");
 
 /// Words worth looking for in Drive: from what was promised.
 fn file_words(text: &str) -> Vec<String> {
@@ -305,7 +314,15 @@ fn sentence(why: &str) -> String {
 
 // ---- someone is late ------------------------------------------------------------------------
 
-const NUDGE_SYSTEM: &str = crate::named_prompt!("initiative.nudge_system", "Someone promised the reader something and it is overdue. Draft a reminder for the reader to review, judging only from the lines in WHERE THEY TALK (each place has an id, newest line last).\n- needed: true only when it is still owed and nothing since settles it, moves the date, already chases it or makes a reminder out of place. When unsure, false.\n- channel: the id of the place where the two talk now.\n- text: in a chat, one or two short sentences the way the reader writes there, no greeting or sign-off. In an email, their first name, under 60 words, the reader's first name. Friendly and plain.\n- subject: for an email.\n- reason: one short line on what you saw.\nFollow the reader's notes in THEIR CARD. Never invent a detail.\nAnswer JSON: {\"needed\": true|false, \"channel\": \"id\", \"text\": \"...\", \"subject\": \"...\", \"reason\": \"...\"}");
+const NUDGE_SYSTEM: &str = crate::named_prompt!("initiative.nudge_system", "Someone promised the reader something and the time they gave has passed (or, with no time given, days have). Draft a reminder for the reader to review. You see the promise and WHERE THEY TALK: every place the reader and this person talk (chats in any app, and email), each with an id and its latest lines, newest last, with dates.\n\
+Decide, from those lines, never from habit:\n\
+- needed: false when anything after the promise settles it or makes a nudge wrong: they delivered it or answered about it, they gave a new time that hasn't passed, the reader already chased it, the two are talking about it right now, or the conversation moved on in a way that makes it stale. true only when it is still owed and nothing since says otherwise. When unsure, false.\n\
+- channel: the id of the place to send it: where the two of them actually talk now (the most recent real back-and-forth), not where the promise happened to be made. Email only when email is where they talk, or the promise sits in an email thread nothing has replaced.\n\
+- text: the nudge. A chat: one or two short sentences, written the way the reader writes in THAT chat (same language and same script: a mix of languages written in Latin letters stays that way), fitting the conversation where it left off, no greeting line and no sign-off. An email: their first name, the nudge in under 60 words, the reader's first name. Warm, never passive-aggressive; name the thing in plain words; ask when it might come or if anything is blocking. Never invent a detail.\n\
+- subject: for an email.\n\
+THEIR CARD, when given, is what is known about them: follow every note from the reader in it (\"use WhatsApp\" decides the channel), write in the language it says, and say he or she only as its pronoun says; with no pronoun, use their name.\n\
+- reason: one short line for the reader on what you saw (\"You talk on WhatsApp now; nothing about the feedback since the call.\" or why no nudge).\n\
+Answer JSON: {\"needed\": true|false, \"channel\": \"id\", \"text\": \"...\", \"subject\": \"...\", \"reason\": \"...\"}");
 
 /// One place the reader and someone talk: a chat in some app, or email.
 #[derive(Clone, Debug)]
@@ -669,7 +686,7 @@ fn lower_first(s: &str) -> String {
 
 // ---- an invite on top of another meeting ---------------------------------------------------------
 
-const CLASH_SYSTEM: &str = crate::named_prompt!("initiative.clash_system", "You draft the reader's reply to THE INVITE, which overlaps a meeting they already have. Thank them, say the time does not work without saying what the other meeting is, offer the FREE TIMES TO OFFER in the order given and ask which suits. Under 70 words, their first name at the start and the reader's at the end. Never invent a time. Answer JSON: {\"subject\": \"...\", \"body\": \"...\"}");
+const CLASH_SYSTEM: &str = crate::named_prompt!("initiative.clash_system", "You write the reader's reply to THE INVITE, a meeting invite or booking that clashes with another meeting they already have. Thank them, say the time doesn't work (never say what the other meeting is), offer the FREE TIMES TO OFFER, in the order given, and ask which suits them. Under 70 words, their first name at the start, the reader's first name at the end. Never invent a time. Answer JSON: {\"subject\": \"...\", \"body\": \"...\"}");
 
 /// Free half-hours near `start`: working hours (10:00 to 18:30), not
 /// before `not_before`, clear of every busy span, an hour apart.

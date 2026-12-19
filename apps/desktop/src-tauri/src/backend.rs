@@ -352,7 +352,12 @@ mod tests {
 #[derive(Default)]
 struct OwnKeys {
     openai: Option<String>,
+    /// The voice key. Signed in it is always a Deepgram key; with no
+    /// account it may be any voice service's (`voice_key.rs`).
     deepgram: Option<String>,
+    /// Whose the voice key is: Deepgram unless the open app's voice key
+    /// said otherwise.
+    voice_service: Option<crate::voice_key::VoiceService>,
     /// The model the reader chose for their own key, leaked once so it
     /// can stand in for the `&'static str` the rest of the app passes
     /// around. A few bytes per change of mind.
@@ -395,13 +400,37 @@ pub fn own_openai_key_saved() -> bool {
 }
 
 pub fn set_own_deepgram_key(key: Option<String>) {
+    set_own_voice_key(key.map(|k| (crate::voice_key::VoiceService::Deepgram, k)));
+}
+
+/// The voice key and whose it is (`voice_key.rs`).
+pub fn set_own_voice_key(key: Option<(crate::voice_key::VoiceService, String)>) {
     let mut k = own_keys().lock().unwrap();
-    k.deepgram = key.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let key = key.map(|(s, v)| (s, v.trim().to_string())).filter(|(_, v)| !v.is_empty());
+    k.voice_service = key.as_ref().map(|(s, _)| *s);
+    k.deepgram = key.map(|(_, v)| v);
     k.refused = None;
 }
 
+/// The saved voice key and its service, in use or not, for Settings.
+pub fn own_voice_key() -> Option<(crate::voice_key::VoiceService, String)> {
+    let k = own_keys().lock().unwrap();
+    k.deepgram.clone().map(|v| (k.voice_service.unwrap_or(crate::voice_key::VoiceService::Deepgram), v))
+}
+
+/// The voice key in use and its service. Another service than Deepgram is
+/// only ever the open app's (no account): signed in, voice is as it was.
+pub fn active_voice() -> Option<(crate::voice_key::VoiceService, String)> {
+    let (service, key) = own_voice_key()?;
+    if service != crate::voice_key::VoiceService::Deepgram {
+        return crate::own_ai::server_off().then_some((service, key));
+    }
+    active_deepgram_key().map(|k| (service, k))
+}
+
+/// The saved Deepgram key, in use or not: another service's voice key is not one.
 pub fn own_deepgram_key() -> Option<String> {
-    own_keys().lock().unwrap().deepgram.clone()
+    own_voice_key().filter(|(s, _)| *s == crate::voice_key::VoiceService::Deepgram).map(|(_, k)| k)
 }
 
 pub fn set_own_model(model: Option<String>) {
@@ -440,6 +469,10 @@ pub(crate) fn active_deepgram_key() -> Option<String> {
     if k.prefer_relay && !own_ai {
         return None;
     }
+    // Another service's voice key is never sent to Deepgram.
+    if k.voice_service.is_some_and(|s| s != crate::voice_key::VoiceService::Deepgram) {
+        return None;
+    }
     k.deepgram.clone()
 }
 
@@ -449,6 +482,13 @@ pub(crate) fn active_deepgram_key() -> Option<String> {
 /// off rather than quietly using the relay. On the
 /// relay it needs the session.
 pub fn voice_available() -> bool {
+    // No account: their voice key, whichever service, or nothing. Nothing
+    // of the computer's own hears or speaks (owner, 2026-12-12: "no need to
+    // use apple in built or any in built voice ... Keep that off by default
+    // unless key added").
+    if crate::own_ai::server_off() {
+        return active_voice().is_some();
+    }
     // Signed in on their own AI: their voice key, never our servers. (With
     // no account it stays as it was: no session, no voice.)
     if using_own_keys() || (own_ai_only() && is_hosted()) {
@@ -457,14 +497,107 @@ pub fn voice_available() -> bool {
     session_token().is_some()
 }
 
+/// Whether meeting notes can be taken. With no account the voice key hears
+/// the call whatever AI app thinks: a Deepgram key streams with the
+/// speakers told apart, an OpenAI, ElevenLabs or Fish Audio key sends it in pieces.
+/// Without one, notes are off (owner, 2026-12-12).
+pub fn meeting_notes_available() -> bool {
+    voice_available()
+}
+
+/// What no account and no voice key says about meeting notes.
+pub const NOTES_NEED_A_KEY: &str = "Meeting notes need a voice AI key. Add yours in Settings › How Jelly thinks.";
+
+/// Why meeting notes cannot be taken, for the person: `None` when they can.
+pub fn meeting_notes_unavailable_reason() -> Option<&'static str> {
+    if meeting_notes_available() {
+        return None;
+    }
+    if crate::own_ai::server_off() {
+        return Some(NOTES_NEED_A_KEY);
+    }
+    voice_unavailable_reason()
+}
+
+/// With no account, a voice key that hears a meeting in pieces (OpenAI or
+/// ElevenLabs or Fish Audio), whatever AI app thinks. The hosted app is as it was
+/// (`None`).
+pub(crate) fn meeting_piece_voice() -> Option<(crate::voice_key::VoiceService, String)> {
+    if !crate::own_ai::server_off() {
+        return None;
+    }
+    active_voice().filter(|(s, _)| *s != crate::voice_key::VoiceService::Deepgram)
+}
+
+/// The saved OpenAI key with no account, whatever AI app thinks: what the
+/// live meeting cards think with (never what hears the call: that is the
+/// voice key).
+fn meeting_openai_key() -> Option<String> {
+    if crate::own_ai::server_off() {
+        own_openai_key_kept()
+    } else {
+        None
+    }
+}
+
+/// The key a live meeting helper card goes straight to, beside the AI
+/// app: the app answers one request at a time and a card is stale after
+/// seconds (owner, 2026-12-11). Only with no account and a saved key.
+pub(crate) fn live_card_key(purpose: &str) -> Option<String> {
+    let live = purpose.starts_with("meeting_assist") || purpose == "meeting_helper";
+    if live {
+        meeting_openai_key()
+    } else {
+        None
+    }
+}
+
+/// "Use my key for background work" in Settings, off by default (owner,
+/// 2026-12-12: "Yes that works if user chooses it so give that option in
+/// settings"). Loaded with the keys (`own_ai::load_keys`).
+static BACKGROUND_ON_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_background_on_key(on: bool) {
+    BACKGROUND_ON_KEY.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn background_on_key() -> bool {
+    BACKGROUND_ON_KEY.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// An OpenAI key background work can run on: the OpenAI key, else an
+/// image key that is an OpenAI one.
+pub(crate) fn background_text_key() -> Option<String> {
+    own_openai_key_kept().or_else(crate::local_images::openai_image_key)
+}
+
+/// The key background work goes straight to, beside the AI app, so it
+/// never waits in the app's one-at-a-time line: only with the switch on,
+/// no account, an AI app thinking, and work nobody waits on. Otherwise
+/// None, and nothing is sent with the key for it.
+pub(crate) fn background_key(purpose: &str) -> Option<String> {
+    background_key_of(background_on_key(), crate::own_ai::server_off(), crate::own_engine::chosen().is_some(), purpose)
+}
+
+fn background_key_of(on: bool, server_off: bool, app_thinks: bool, purpose: &str) -> Option<String> {
+    if !(on && server_off && app_thinks) || crate::own_engine::waited_for(purpose) {
+        return None;
+    }
+    background_text_key()
+}
+
+/// What no account and no voice key says about every voice feature.
+pub const VOICE_NEEDS_A_KEY: &str = "Talking to Jelly, Jelly's spoken replies and meeting notes need a voice AI key. Add yours in Settings › How Jelly thinks.";
+
 /// Why the voice is off, for the person: `None` when it is on.
 pub fn voice_unavailable_reason() -> Option<&'static str> {
     if voice_available() {
         return None;
     }
-    if using_own_keys() && crate::own_ai::server_off() {
-        // No account, so no relay to offer.
-        Some("Talking to Jelly, meeting notes and the live helper need a Deepgram key. Add one in Settings › How Jelly thinks.")
+    if crate::own_ai::server_off() {
+        // No account, so no relay to offer, and nothing of the computer's
+        // own hears or speaks (owner, 2026-12-12).
+        Some(VOICE_NEEDS_A_KEY)
     } else if own_ai_only() && is_hosted() {
         // Signed in on their own AI: our servers are a choice, never a
         // fallback.
@@ -738,16 +871,129 @@ mod own_ai_tests {
         set_session_token(None);
     }
 
-    /// With no account nothing changes: no session, no voice.
+    /// With no account the voice is the voice key's, whichever service, and
+    /// nothing at all without one (owner, 2026-12-12). Thinking is as it was.
     #[test]
-    fn with_no_account_the_voice_and_the_relay_stay_as_they_were() {
+    fn with_no_account_the_voice_is_the_voice_keys_or_off() {
+        use crate::voice_key::VoiceService;
         let _g = tests::lock();
         set_session_token(None);
         test_mode(Some(Some(ThinksWith::Claude)));
-        set_own_deepgram_key(Some("dg-mine".into()));
-        assert!(!voice_available(), "as before: no session, no voice");
+        set_own_voice_key(None);
+        assert!(!voice_available() && active_voice().is_none());
+        let why = voice_unavailable_reason().unwrap();
+        assert!(why.contains("voice AI key") && why.contains("meeting notes") && !why.contains("Mac") && !why.contains('\u{2014}'), "{why}");
+        for service in VoiceService::ALL {
+            set_own_voice_key(Some((service, "k-mine".into())));
+            assert!(voice_available(), "{service:?}");
+            assert_eq!(active_voice(), Some((service, "k-mine".to_string())));
+            // Only a Deepgram key ever reaches Deepgram.
+            assert_eq!(active_deepgram_key().is_some(), service == VoiceService::Deepgram);
+            assert_eq!(listen_ws("model=x").is_some(), service == VoiceService::Deepgram);
+            assert_eq!(agent_ws().is_some(), service == VoiceService::Deepgram);
+        }
+        set_own_voice_key(None);
         assert!(route(Endpoint::Chat, OPENAI_CHAT_URL, no_key()).unwrap_err().0.contains("not signed in"));
-        set_own_deepgram_key(None);
+        test_mode(None);
+    }
+
+    /// Signed in, a voice key of another service is not used: the account's
+    /// voice is as it was.
+    #[test]
+    fn signed_in_only_a_deepgram_voice_key_counts() {
+        use crate::voice_key::VoiceService;
+        let _g = tests::lock();
+        set_session_token(Some("session-token".into()));
+        set_own_voice_key(Some((VoiceService::OpenAi, "sk-voice".into())));
+        assert!(active_voice().is_none() && active_deepgram_key().is_none());
+        assert!(agent_ws().unwrap().auth.is_none(), "our relay, as before");
+        set_own_voice_key(None);
+        set_session_token(None);
+    }
+
+    /// No account, an AI app thinking and a voice key saved: meetings are
+    /// heard with that key; with none, they are off.
+    #[test]
+    fn with_no_account_meeting_notes_use_the_voice_key_whatever_app_thinks() {
+        use crate::voice_key::VoiceService;
+        let _g = tests::lock();
+        set_session_token(None);
+        for with in [ThinksWith::Claude, ThinksWith::Key] {
+            test_mode(Some(Some(with)));
+            set_own_deepgram_key(Some("dg-mine".into()));
+            assert!(meeting_notes_available() && meeting_notes_unavailable_reason().is_none(), "{with:?}");
+            let ws = listen_ws("model=x").unwrap();
+            assert_eq!((ws.url.starts_with(DEEPGRAM_LISTEN_URL), ws.auth.as_deref()), (true, Some("Token dg-mine")));
+            assert!(meeting_piece_voice().is_none(), "Deepgram streams or sends its own pieces");
+            // An OpenAI or ElevenLabs voice key hears it in pieces.
+            for service in [VoiceService::OpenAi, VoiceService::ElevenLabs, VoiceService::FishAudio] {
+                set_own_voice_key(Some((service, "k-voice".into())));
+                assert!(meeting_notes_available());
+                assert_eq!(meeting_piece_voice(), Some((service, "k-voice".to_string())));
+            }
+            // The live cards think with the thinking key, never the voice key.
+            set_own_voice_key(None);
+            set_own_openai_key(Some("sk-mine".into()));
+            assert_eq!(live_card_key("meeting_assist").as_deref(), Some("sk-mine"));
+            assert_eq!(live_card_key("meeting_helper").as_deref(), Some("sk-mine"));
+            assert!(live_card_key("extraction").is_none() && live_card_key("ask").is_none());
+            // A thinking key alone does not hear a meeting: no voice key, no notes.
+            assert!(!meeting_notes_available() && meeting_piece_voice().is_none());
+            set_own_openai_key(None);
+            let why = meeting_notes_unavailable_reason().unwrap();
+            assert!(why.contains("voice AI key") && !why.contains("account") && !why.contains('\u{2014}'), "{why}");
+        }
+        test_mode(None);
+    }
+
+    /// Signed in, nothing of the open app's way applies: the saved keys
+    /// stay where the account's choices put them.
+    #[test]
+    fn signed_in_the_meeting_keys_are_as_they_were() {
+        let _g = tests::lock();
+        set_session_token(Some("session-token".into()));
+        test_mode(Some(Some(ThinksWith::Claude)));
+        set_own_openai_key(Some("sk-mine".into()));
+        assert!(meeting_openai_key().is_none() && meeting_piece_voice().is_none() && live_card_key("meeting_assist").is_none());
+        // Their own AI, no voice key: off, as before.
+        assert!(!meeting_notes_available());
+        assert_eq!(meeting_notes_unavailable_reason(), voice_unavailable_reason());
+        set_own_openai_key(None);
+        test_mode(None);
+        assert!(meeting_notes_available(), "our servers hear it");
+        set_session_token(None);
+    }
+
+    /// "Use my key for background work": off, nothing goes to the key;
+    /// on, only background work with no account beside an AI app does.
+    #[test]
+    fn background_work_runs_on_their_key_only_when_they_turned_it_on() {
+        let _g = tests::lock();
+        assert!(!background_on_key(), "off by default");
+        set_own_openai_key(Some("sk-mine".into()));
+        assert!(background_key_of(false, true, true, "extraction").is_none(), "off: nothing is sent with the key");
+        assert_eq!(background_key_of(true, true, true, "extraction").as_deref(), Some("sk-mine"));
+        assert_eq!(background_key_of(true, true, true, "classify_mail").as_deref(), Some("sk-mine"));
+        // What they wait for stays with their AI app.
+        for waited in ["ask", "look_plan", "talk_reply", "route", "picture_draw"] {
+            assert!(background_key_of(true, true, true, waited).is_none(), "{waited}");
+        }
+        // Signed in, or the key itself thinking: as it was.
+        assert!(background_key_of(true, false, true, "extraction").is_none());
+        assert!(background_key_of(true, true, false, "extraction").is_none());
+        // No OpenAI key: nothing to run it on.
+        set_own_openai_key(None);
+        assert!(background_key_of(true, true, true, "extraction").is_none());
+        // The live switch, under this lock.
+        set_session_token(None);
+        test_mode(Some(Some(ThinksWith::Claude)));
+        set_own_openai_key(Some("sk-mine".into()));
+        assert!(background_key("extraction").is_none(), "off by default");
+        set_background_on_key(true);
+        assert_eq!(background_key("extraction").as_deref(), Some("sk-mine"));
+        set_background_on_key(false);
+        assert!(background_key("extraction").is_none());
+        set_own_openai_key(None);
         test_mode(None);
     }
 }

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { APP_NAME, PRO_ACCOUNT, PRO_LATER } from "../../lib/appName";
+import { APP_NAME, OPEN_BUILD, PRO_ACCOUNT, PRO_LATER } from "../../lib/appName";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type AboutYou, type Redeemed, type InviteError, type MyInvite, type CalendlyStatus, type SupermemoryStatus } from "../../lib/tauri";
 import { useFeatures } from "../../lib/features";
@@ -1133,12 +1133,12 @@ function PermissionRow({
 /// for the person to do.
 /// Signed in (`signedIn`), the same rows are the own-AI choice on Pick how
 /// Jelly thinks, with Back to it (`onBack`) and the account kept.
-function ConnectAi({ addingKey, onAddingKey, onDone, signedIn = false, onBack }: { addingKey: boolean; onAddingKey: (on: boolean) => void; onDone: () => void; signedIn?: boolean; onBack?: () => void }) {
+export function ConnectAi({ addingKey, onAddingKey, onDone, signedIn = false, onBack }: { addingKey: boolean; onAddingKey: (on: boolean) => void; onDone: () => void; signedIn?: boolean; onBack?: () => void }) {
   const { rows, load, use, checking, said, clearSaid, help, setHelp } = useAiAccounts();
   const thinking = useAiThinking();
   // Which keys are saved; null until known.
   const [keys, setKeys] = useState<{ thinks: boolean; voice: boolean } | null>(null);
-  const readKeys = () => void api.ownKeysStatus().then((k) => setKeys({ thinks: !!k.openai, voice: !!k.deepgram })).catch(() => {});
+  const readKeys = () => void api.ownKeysStatus().then((k) => setKeys({ thinks: !!k.openai, voice: !!(k.voice ?? k.deepgram) })).catch(() => {});
   useEffect(readKeys, []);
 
   if (addingKey) {
@@ -1216,9 +1216,15 @@ function ConnectAi({ addingKey, onAddingKey, onDone, signedIn = false, onBack }:
         {steps ? (
           <AccountSteps how={steps} />
         ) : (
-          <p className="ob-week-info"><InfoIcon />{using && keys?.voice === false
-            ? "Talking to Jelly and meeting notes need a voice key. You can add it later in Settings, and everything else works without it."
-            : signedIn ? "Your phone, your other devices and cloud agents still use your Smart Jelly plan." : `Your phone, your other devices and cloud agents need ${PRO_ACCOUNT}. ${PRO_LATER}`}</p>
+          <p className="ob-week-info"><InfoIcon />{/* Every voice feature needs a voice key, on every computer (owner, 2026-12-12). */}
+            {using && keys?.voice === false
+            ? signedIn
+              ? "Talking to Jelly and meeting notes need a voice key. You can add it later in Settings, and everything else works without it."
+              : "Talking to Jelly, Jelly's spoken replies and meeting notes need a voice AI key. You can add it later in Settings, and everything else works without it."
+            : signedIn ? "Cloud agents need a Smart Jelly plan."
+            // The open build names the app that adds these (owner, 2026-12-13).
+            : OPEN_BUILD ? "Smart Jelly, the app from our website, adds your phone away from home, your other devices and cloud agents."
+            : `Your phone, your other devices and cloud agents need ${PRO_ACCOUNT}. ${PRO_LATER}`}</p>
         )}
       </div>
       <div className="ob-foot">

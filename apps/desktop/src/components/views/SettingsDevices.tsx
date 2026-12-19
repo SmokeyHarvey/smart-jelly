@@ -4,6 +4,7 @@ import { api, type DevicesView, type PairRequest } from "../../lib/tauri";
 import { codeReady, digitsOf, nextRequest, otherComputers } from "../../lib/devices";
 import { SettingCard } from "./SettingsRows";
 import { CodeBoxes, PhoneCard } from "./SettingsPhone";
+import { OPEN_BUILD } from "../../lib/appName";
 
 /// Settings › Your devices. Computers and phones together: everything done on one shows
 /// on the others. A new computer asking to join shows here with six boxes
@@ -157,7 +158,9 @@ export function DevicesCard({ phones }: { phones: boolean }) {
             </div>
           </div>
         ))}
-        {view && !view.reached && <div className="dv-note">Couldn't reach Smart Jelly, so only this computer shows.</div>}
+        {/* The open build reaches no server by design: it names the app
+            that syncs devices instead (owner, 2026-12-13). */}
+        {view && !view.reached && <div className="dv-note">{OPEN_BUILD ? "Smart Jelly, the app from our website, shows your other devices here, in sync." : "Couldn't reach Smart Jelly, so only this computer shows."}</div>}
         {note && <div className="dv-note" role="status">{note}</div>}
       </SettingCard>
       {phones && <PhoneCard />}

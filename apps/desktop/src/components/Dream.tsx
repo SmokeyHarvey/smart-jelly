@@ -3,6 +3,7 @@ import { onOs, OS } from "../lib/os";
 import { listen } from "@tauri-apps/api/event";
 import { api, agentsStore } from "../lib/tauri";
 import { isFreeCredits, planNow } from "../lib/plan";
+import { useNoAccount } from "../lib/accountMode";
 import type { DreamLoopVerdict, DreamLoopWork, DreamMade, DreamPass, DreamReportView, DreamSettings } from "../types";
 import { DreamWork } from "./dream/DreamWork";
 import { Icon } from "./Icon";
@@ -191,6 +192,8 @@ export function DreamPanel({ page = false, onClose, onOpenAgent, onOpenChat, onO
   const [view, reload] = useDreamReport();
   const passes = useDreamHistory();
   const marks = useAgentMarks();
+  // No account: no plan or credits hold a loop back.
+  const noAccount = useNoAccount();
   useEffect(() => {
     void api.dreamMarkSeen().catch(() => {});
     if (page) return;
@@ -209,7 +212,7 @@ export function DreamPanel({ page = false, onClose, onOpenAgent, onOpenChat, onO
   const blocked = (r?.made ?? []).filter((m) => m.state === "needs_plan" || m.state === "waiting_tasks");
   // Free credits do not renew: a plan carries on.
   const freeOut = isFreeCredits(planNow()?.credits);
-  const planText = blocked.length > 0 && r?.plan_note
+  const planText = !noAccount && blocked.length > 0 && r?.plan_note
     ? r.plan_note.kind === "no_agents"
       ? "This needs an agent, and agents come with a Smart Jelly plan."
       : freeOut
@@ -271,6 +274,7 @@ export function DreamPanel({ page = false, onClose, onOpenAgent, onOpenChat, onO
 export function SettingsDream() {
   const [s, setS] = useState<DreamSettings | null>(null);
   const [view] = useDreamReport();
+  const noAccount = useNoAccount();
   useEffect(() => {
     void api.dreamSettings().then(setS).catch(() => {});
   }, []);
@@ -359,7 +363,9 @@ export function SettingsDream() {
       <div className="dream-rules">
         <span><Icon name="check" size={14} /> Before a loop, it reads your chats with Jelly, your agents’ jobs and the loop’s latest messages: nothing is done twice, and a loop waiting on another waits.</span>
         <span><Icon name="check" size={14} /> It skips a loop that needs your say, and tells you why.</span>
-        <span><Icon name="check" size={14} /> Agents it makes count toward your plan, like any agent. Past your plan, it drafts what it can without one.</span>
+        <span><Icon name="check" size={14} /> {noAccount
+          ? `Agents it makes work on this ${OS.computer} with your own AI, like any agent.`
+          : "Agents it makes count toward your plan, like any agent. Past your plan, it drafts what it can without one."}</span>
       </div>
     </div>
   );

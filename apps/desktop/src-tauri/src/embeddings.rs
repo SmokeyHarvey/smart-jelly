@@ -349,6 +349,19 @@ pub fn embed(text: &str) -> Vec<f32> {
     embed_tagged(text).0
 }
 
+/// Through the Latin encoder whatever the script: one vector space, for
+/// an index that holds them all (`openai::embed_batch` with no account).
+pub fn embed_latin(text: &str) -> Vec<f32> {
+    let capped: String = text.chars().take(MAX_EMBED_CHARS).collect();
+    #[cfg(not(target_os = "macos"))]
+    return {
+        let _ = capped;
+        Vec::new()
+    };
+    #[cfg(target_os = "macos")]
+    return embedder().lock().unwrap_or_else(|e| e.into_inner()).embed(&capped);
+}
+
 pub fn dimension() -> usize {
     #[cfg(target_os = "macos")]
     return embedder().lock().unwrap().dimension;
@@ -380,6 +393,22 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    /// The open app's search (`openai::embed_batch` with no account): one
+    /// space, widened to the index's width, and meaning still ranks.
+    #[test]
+    fn the_open_apps_vectors_rank_by_meaning_at_the_index_width() {
+        let pad = |t: &str| {
+            let mut v = embed_latin(t);
+            v.resize(crate::openai::EMBED_DIMENSION, 0.0);
+            v
+        };
+        let q = pad("submit the sitemap in Google Search Console");
+        let near = pad("Search Console: the sitemap.xml was submitted and read by Google");
+        let far = pad("Lunch with Priya on Friday at the Italian place");
+        assert_eq!(q.len(), crate::openai::EMBED_DIMENSION);
+        assert!(cosine_similarity(&q, &near) > cosine_similarity(&q, &far), "near {} far {}", cosine_similarity(&q, &near), cosine_similarity(&q, &far));
+    }
 
     /// Does the encoder work on the languages this corpus is actually
     /// written in?

@@ -300,6 +300,10 @@ fn agent_url(id: &str, path: &str) -> String {
 /// Code tab.
 #[tauri::command]
 pub async fn agent_code(id: String) -> Result<serde_json::Value, String> {
+    // No account: the job is kept on this computer (local_coding.rs).
+    if crate::own_ai::server_off() {
+        return tauri::async_runtime::spawn_blocking(move || crate::local_coding::view(&id)).await.map_err(|_| "The coding job couldn't be read just now. Try again in a moment.".to_string());
+    }
     let token = crate::backend::session_token().ok_or(crate::own_ai::or_account("Sign in first."))?;
     let res = reqwest::Client::new().get(agent_url(&id, "code")).bearer_auth(token).timeout(std::time::Duration::from_secs(20)).send().await.map_err(crate::agents::net_err)?;
     if !res.status().is_success() {
@@ -316,6 +320,10 @@ const AGENT_GONE: &str = "no such agent";
 pub async fn agent_code_action(app: tauri::AppHandle, id: String, job_id: String, action: String) -> Result<(), String> {
     if !["push", "discard", "stop"].contains(&action.as_str()) {
         return Err("That isn't something a coding job can do.".into());
+    }
+    // No account: done on this computer, the push only on the person's press.
+    if crate::own_ai::server_off() {
+        return tauri::async_runtime::spawn_blocking(move || crate::local_coding::act(&app, &id, &job_id, &action)).await.map_err(|_| "That didn't go through. Try again in a moment.".to_string())?;
     }
     let token = crate::backend::session_token().ok_or(crate::own_ai::or_account("Sign in first."))?;
     let res = reqwest::Client::new()
@@ -345,6 +353,35 @@ pub async fn agent_code_action(app: tauri::AppHandle, id: String, job_id: String
 /// Pages a coding card may open: GitHub, or a cloud service's own page for
 /// a job that ran there.
 const OPENABLE: [&str; 4] = ["https://github.com/", "https://claude.ai/code", "https://chatgpt.com/codex", "https://cursor.com/"];
+
+/// Whether a job's link may show on its card: GitHub, or a cloud service's page.
+pub(crate) fn openable(url: &str) -> bool {
+    OPENABLE.iter().any(|p| url.starts_with(p))
+}
+
+/// Whether a link is a page on GitHub.
+pub(crate) fn on_github(url: &str) -> bool {
+    url.starts_with(OPENABLE[0])
+}
+
+/// A project folder named for a job by its path, added to the folders jobs
+/// may use, as Add a folder in Settings does (it shows there, to remove).
+pub(crate) fn allow_folder(storage: &Storage, root: &str) -> Folder {
+    let mut list = folders(storage);
+    if let Some(f) = list.iter().find(|f| f.path == root) {
+        return f.clone();
+    }
+    let name = Path::new(root).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| root.to_string());
+    let f = Folder { name, path: root.to_string() };
+    list.push(f.clone());
+    save_folders(storage, &list);
+    f
+}
+
+/// The git project a folder is in, by its top folder; None when it is not one.
+pub(crate) fn git_root(dir: &Path) -> Option<String> {
+    git(dir, &["rev-parse", "--show-toplevel"]).ok().map(|r| r.trim().to_string()).filter(|r| !r.is_empty())
+}
 
 /// Opens a pull request page, or a cloud job's page, in the person's browser.
 #[tauri::command]
@@ -913,6 +950,12 @@ fn send(agent_id: &str, job_id: &str, events: Vec<serde_json::Value>) -> Sent {
     if events.is_empty() {
         return Sent::Yes;
     }
+    // No account: the job's card is kept on this computer, as the server
+    // keeps it for an account (local_coding.rs).
+    if crate::own_ai::server_off() {
+        crate::local_coding::apply(agent_id, job_id, &events);
+        return Sent::Yes;
+    }
     let Some(token) = crate::backend::session_token() else { return Sent::No };
     let url = format!("{}/v1/agents/{agent_id}/code", crate::backend::proxy_base_public());
     let body = serde_json::json!({ "job_id": job_id, "events": events });
@@ -1047,7 +1090,7 @@ fn page_url(page: &Path) -> String {
 
 /// A page drawn to a PNG at twice its size, with the Chrome on this Mac
 /// and a profile of its own that is thrown away.
-fn render_page(page: &Path, (w, h): (u32, u32)) -> Result<Vec<u8>, String> {
+pub(crate) fn render_page(page: &Path, (w, h): (u32, u32)) -> Result<Vec<u8>, String> {
     let chrome = crate::agent_browser::chrome_binary().ok_or(crate::os_words::by_os!("Google Chrome isn't on this Mac, so the pages could not be turned into pictures.", "Google Chrome isn't on this PC, so the pages could not be turned into pictures."))?;
     let scratch = std::env::temp_dir().join(format!("jelly-picture-{}-{}", std::process::id(), crate::jobs::now_ms()));
     std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
@@ -1158,7 +1201,13 @@ fn prompt_for(task: &str, branch: &str, context: &str, memory_tools: bool) -> St
 }
 
 /// The check of a finished change, before the person sees it.
-const REVIEW_SYSTEM: &str = crate::named_prompt!("coding.review_system", "You review a coding tool's change before the person who asked for it sees it. Input: JOB, THEIR RULES, SUMMARY (the tool's own account), FILES and DIFF. Check that the diff does the job, stays within it, follows their rules and matches the summary. Raise only real defects.\n\nReply with JSON only: {\"verdict\": \"ready\" | \"fix\", \"notes\": [up to 4 short plain sentences], \"fix\": one instruction for the tool when the verdict is \"fix\", else null}.");
+const REVIEW_SYSTEM: &str = crate::named_prompt!("coding.review_system", "You check a code change a coding tool made for a person, before they see it, the way a careful senior engineer on their team would. Input: the JOB (what they asked for), THEIR RULES (their project guide and preferences), the tool's own SUMMARY, the FILES changed and the DIFF.\n\
+\n\
+Judge only this change: does it do what the job asked, and nothing else; does it break any of their rules; is there an obvious bug, a duplicate control or a second way to do the same thing, leftover debug code, an unrelated edit, or a claim in the summary the diff does not support. Do not ask for tests or polish the job did not need, and never invent problems: when it is right, say so.\n\
+\n\
+\"fix\" is ONLY for what changes what the person gets: a bug, the wrong place, something the job asked for that is missing, an extra control or behaviour nobody asked for, or a broken rule of theirs. Anything smaller (how a test is written, naming, comments, a nicer way to do the same thing) is \"ready\", with it as a note, never a fix.\n\
+\n\
+Reply with JSON only: {\"verdict\": \"ready\" | \"fix\", \"notes\": [\"...\"], \"fix\": \"...\" or null}. notes: at most four short plain sentences about this change, the most important first (empty when there is nothing to say). fix: when the verdict is \"fix\", one instruction the coding tool can follow to fix every note in the same change; otherwise null.");
 
 /// Jelly's own check of a finished job, before the person sees it.
 /// The model runs here, with no lock held; None when it couldn't be asked.
@@ -1275,10 +1324,7 @@ fn run(app: &AppHandle, agent_id: &str, job_id: &str, tool: &str, folder: &str, 
     if meta.as_ref().is_none_or(|m| !Path::new(&m.worktree).is_dir()) {
         let branch = branch_for(task, job_id);
         let wt = jobs_dir().join(job_id);
-        // A job continued after its copy was removed (pushed) keeps its branch.
-        let made = git(Path::new(&repo.path), &["worktree", "add", "-b", &branch, &wt.display().to_string(), "HEAD"])
-            .or_else(|e| if e.contains("already exists") { git(Path::new(&repo.path), &["worktree", "add", &wt.display().to_string(), &branch]) } else { Err(e) });
-        if let Err(e) = made {
+        if let Err(e) = make_copy(Path::new(&repo.path), &wt, &branch) {
             println!("[coding] job {}: no branch in {}: {e}", &job_id[..8.min(job_id.len())], repo.name);
             return fail(format!("Couldn't make a branch in {}. {}", repo.name, git_failure_words(&e).unwrap_or("Try again in a moment.")));
         }
@@ -1617,6 +1663,69 @@ fn run(app: &AppHandle, agent_id: &str, job_id: &str, tool: &str, folder: &str, 
     // sat untied for 25 days, so its loop was coded three more times).
     if load_meta(job_id).is_some_and(|m| m.loop_id.is_none() && m.ended.as_deref() == Some("review")) {
         crate::agents::tie_job_now(app, job_id);
+    }
+}
+
+/// The job's own copy of the project, on a new branch from the last commit,
+/// so the person's checkout is never touched. A job continued after its copy
+/// was removed (pushed) keeps its branch.
+pub(crate) fn make_copy(repo: &Path, wt: &Path, branch: &str) -> Result<(), String> {
+    let at = wt.display().to_string();
+    git(repo, &["worktree", "add", "-b", branch, &at, "HEAD"]).or_else(|e| if e.contains("already exists") { git(repo, &["worktree", "add", &at, branch]) } else { Err(e) }).map(|_| ())
+}
+
+/// Everything in a copy committed on its branch; nothing to commit is fine.
+/// Err is git's own text, for the log only.
+pub(crate) fn commit_all(wt: &Path, title: &str) -> Result<(), String> {
+    let _ = git(wt, &["add", "-A"]);
+    // git says "nothing to commit" on its output, not its errors, so it is
+    // asked first.
+    if git(wt, &["status", "--porcelain"]).is_ok_and(|s| s.trim().is_empty()) {
+        return Ok(());
+    }
+    match git(wt, &["commit", "-m", title]) {
+        Err(e) if !e.contains("nothing to commit") && !e.contains("nothing added to commit") => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Only the job's branch goes up, never another one and never a merge.
+pub(crate) fn push_branch(wt: &Path, branch: &str) -> Result<(), String> {
+    git(wt, &["push", "-u", "origin", branch]).map(|_| ())
+}
+
+/// Whether a copy's origin is on GitHub: only then is a pull request asked
+/// of GitHub's own tool.
+fn origin_on_github(wt: &Path) -> bool {
+    git(wt, &["remote", "get-url", "origin"]).ok().and_then(|o| github_repo(o.trim())).is_some()
+}
+
+/// A fingerprint of a job's whole change against where it started, new
+/// files included, untrimmed: what the person reviewed is what is pushed.
+fn print_in(m: &JobMeta) -> String {
+    let wt = Path::new(&m.worktree);
+    let base = if m.base_sha.is_empty() { "HEAD" } else { m.base_sha.as_str() };
+    let mut all = git(wt, &["diff", base]).unwrap_or_default();
+    for path in git(wt, &["ls-files", "--others", "--exclude-standard"]).unwrap_or_default().lines().filter(|l| !l.trim().is_empty()) {
+        all.push_str(&format!("\n+++ {path}\n"));
+        all.push_str(&String::from_utf8_lossy(&std::fs::read(wt.join(path)).unwrap_or_default()));
+    }
+    crate::capture::hash_hex(&all)
+}
+
+/// The fingerprint of a job's change as it is now; None when its copy is gone.
+pub(crate) fn change_print(job_id: &str) -> Option<String> {
+    let m = load_meta(job_id)?;
+    Path::new(&m.worktree).is_dir().then(|| print_in(&m))
+}
+
+/// The person's press on Push, for the change they reviewed (`reviewed`,
+/// its fingerprint): pushed only when the change is still exactly that.
+pub(crate) fn push_reviewed(job_id: &str, reviewed: &str) -> serde_json::Value {
+    match change_print(job_id) {
+        None => serde_json::json!({ "kind": "push_failed", "text": crate::os_words::by_os!("This job's branch isn't on this Mac any more.", "This job's branch isn't on this PC any more.") }),
+        Some(now) if !reviewed.is_empty() && now != reviewed => serde_json::json!({ "kind": "push_failed", "text": "This change moved since you reviewed it, so nothing was pushed. Look at it again, then press Push." }),
+        Some(_) => push_event(job_id),
     }
 }
 
@@ -1969,6 +2078,11 @@ pub(crate) fn any_running(agent_id: &str) -> bool {
     !running_tasks(agent_id).is_empty()
 }
 
+/// Whether a job is at work now: its tool runs, or Jelly checks it between runs.
+pub(crate) fn at_work(job_id: &str) -> bool {
+    job_running(job_id) || job_active(job_id)
+}
+
 fn job_running(job_id: &str) -> bool {
     RUNNING.lock().unwrap().as_ref().is_some_and(|m| m.contains_key(job_id)) || running_dir().join(job_id).exists()
 }
@@ -2160,7 +2274,10 @@ pub struct Present {
 }
 
 /// The words on a finished job's card.
-const PRESENT_SYSTEM: &str = crate::named_prompt!("coding.present_system", concat!("You write the card a person reads when the coding job they started on their ", crate::os_words::by_os!("Mac", "computer"), " has finished. Input: GOAL, TOOL'S NOTES, FILES and PICTURES (or none).\n\nReply with JSON only: {\"visual\": true or false, \"title\": \"...\", \"summary\": \"...\"}. visual is true when the result is mainly something to look at. title has at most eight words. summary is one or two plain sentences on the outcome, for a reader who is not technical."));
+const PRESENT_SYSTEM: &str = crate::named_prompt!("coding.present_system", concat!("You write the card a person sees when a job they gave to a coding tool on their ", crate::os_words::by_os!("Mac", "computer"), " has finished. Input: the GOAL (what they asked for), the TOOL'S NOTES (what it says it did), the FILES it changed, and the PICTURES Smart Jelly drew from the job and kept in the agent's Library (or none).\n\n\
+Decide visual: true when what the person gets is something to look at (post graphics, images, slides, mockups, video frames) and the files are only how those pictures were made; false when the result is a change to how their product or project works, even when it also adds an image. With no pictures, visual is true only when the goal was clearly pictures to look at.\n\n\
+Then write for the person, from their side. title: at most eight words, what they have now (for example \"2 post images are ready\" or \"The new settings page is ready to review\"). summary: one or two short plain sentences on what they get and what is in it, for a reader who is not technical. Never mention files, folders, paths, code, pages, HTML, branches, builds, tests, checks or how the tool worked, and never copy the tool's notes.\n\n\
+Reply with JSON only: {\"visual\": true or false, \"title\": \"...\", \"summary\": \"...\"}."));
 
 /// The model's reading of a finished job: visual, title, summary. None
 /// when it couldn't be asked. Runs on a thread with no lock held.
@@ -2397,12 +2514,9 @@ fn push_event(job_id: &str) -> serde_json::Value {
     };
     let wt = Path::new(&meta.worktree);
     let title: String = meta.task.lines().next().unwrap_or("Change from Smart Jelly").chars().take(70).collect();
-    let _ = git(wt, &["add", "-A"]);
-    if let Err(e) = git(wt, &["commit", "-m", &title]) {
-        if !e.contains("nothing to commit") {
-            println!("[coding] job {} commit failed: {e}", &job_id[..8.min(job_id.len())]);
-            return serde_json::json!({ "kind": "push_failed", "text": format!("The commit didn't go through. {}", git_failure_words(&e).unwrap_or("Press Push to try again.")) });
-        }
+    if let Err(e) = commit_all(wt, &title) {
+        println!("[coding] job {} commit failed: {e}", &job_id[..8.min(job_id.len())]);
+        return serde_json::json!({ "kind": "push_failed", "text": format!("The commit didn't go through. {}", git_failure_words(&e).unwrap_or("Press Push to try again.")) });
     }
     // The branch it started from has commits not on GitHub: pushing would
     // upload them unasked. The Code tab asks first (coding_push_check).
@@ -2410,11 +2524,12 @@ fn push_event(job_id: &str) -> serde_json::Value {
     if unpublished > 0 {
         return serde_json::json!({ "kind": "push_failed", "text": format!("{} has {unpublished} commit(s) that aren't on GitHub yet. Press Push again to choose whether to upload them too.", if meta.base_branch.is_empty() { "The branch this started from".to_string() } else { meta.base_branch.clone() }) });
     }
-    if let Err(e) = git(wt, &["push", "-u", "origin", &meta.branch]) {
+    if let Err(e) = push_branch(wt, &meta.branch) {
         println!("[coding] job {} push failed: {e}", &job_id[..8.min(job_id.len())]);
         return serde_json::json!({ "kind": "push_failed", "text": push_failed_words(&e) });
     }
     let url = find("gh")
+        .filter(|_| origin_on_github(wt))
         .and_then(|gh| {
             let mut args = vec!["pr", "create", "--fill", "--head", meta.branch.as_str()];
             if !meta.base_branch.is_empty() {
@@ -2434,11 +2549,10 @@ fn push_event(job_id: &str) -> serde_json::Value {
         if !ewt.is_dir() {
             continue;
         }
-        let _ = git(ewt, &["add", "-A"]);
-        let _ = git(ewt, &["commit", "-m", &title]);
-        match git(ewt, &["push", "-u", "origin", &meta.branch]) {
+        let _ = commit_all(ewt, &title);
+        match push_branch(ewt, &meta.branch) {
             Ok(_) => {
-                if let Some(gh) = find("gh") {
+                if let Some(gh) = find("gh").filter(|_| origin_on_github(ewt)) {
                     let mut args = vec!["pr", "create", "--fill", "--head", meta.branch.as_str()];
                     if !e.base_branch.is_empty() {
                         args.extend(["--base", e.base_branch.as_str()]);
@@ -2726,7 +2840,8 @@ pub fn coding_job_act(job_id: String, action: String) -> Result<Option<String>, 
     let meta = load_meta(&job_id).ok_or(crate::os_words::by_os!("This change isn't on this Mac any more.", "This change isn't on this PC any more."))?;
     match action.as_str() {
         "push" => {
-            let event = push_event(&job_id);
+            // No account: the press goes through the sealed yes (local_coding.rs).
+            let event = if crate::own_ai::server_off() { crate::local_coding::push_on_press(&job_id) } else { push_event(&job_id) };
             post(&meta.agent_id, &job_id, vec![event.clone()]);
             match event.get("kind").and_then(|k| k.as_str()) {
                 Some("pushed") => Ok(event.get("url").and_then(|u| u.as_str()).map(str::to_string)),
@@ -3091,4 +3206,86 @@ mod tests {
         assert_eq!(present_in_card(&written).title, "2 post images are ready");
     }
 
+    /// A temp project with a stand-in GitHub (a bare repository beside it)
+    /// that has its first commit: (folder, project, stand-in, first commit).
+    fn project(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("jelly-branch-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (repo, origin) = (dir.join("site"), dir.join("origin.git"));
+        std::fs::create_dir_all(&repo).unwrap();
+        let g = |at: &std::path::Path, args: &[&str]| {
+            let out = std::process::Command::new(super::git_bin()).arg("-C").arg(at).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        g(&dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+        g(&repo, &["init", "-q", "-b", "main"]);
+        g(&repo, &["config", "user.name", "Test"]);
+        g(&repo, &["config", "user.email", "test@example.com"]);
+        std::fs::write(repo.join("page.txt"), "one\n").unwrap();
+        g(&repo, &["add", "-A"]);
+        g(&repo, &["commit", "-q", "-m", "First"]);
+        g(&repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        g(&repo, &["push", "-q", "origin", "main"]);
+        let first = g(&repo, &["rev-parse", "HEAD"]);
+        (dir, repo, origin, first)
+    }
+
+    /// Each job works in a copy of its own on a new branch, commits there,
+    /// and only that branch goes up: the person's checkout and main stay as
+    /// they were. A stand-in GitHub on this computer, never a real one.
+    #[test]
+    fn a_job_works_on_its_own_branch_and_pushes_only_that_branch() {
+        let (dir, repo, origin, first) = project("own");
+        let wt = dir.join("copy");
+        super::make_copy(&repo, &wt, "jelly/fix-page-abc123").unwrap();
+        assert_eq!(super::git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap().trim(), "main", "their checkout is untouched");
+        assert_eq!(super::git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap().trim(), "jelly/fix-page-abc123");
+        std::fs::write(wt.join("page.txt"), "two\n").unwrap();
+        std::fs::write(wt.join("new.txt"), "new\n").unwrap();
+        assert_eq!(std::fs::read_to_string(repo.join("page.txt")).unwrap(), "one\n", "their own copy never changes");
+        super::commit_all(&wt, "Fix the page").unwrap();
+        super::commit_all(&wt, "Fix the page").expect("nothing more to commit is fine");
+        assert!(!super::origin_on_github(&wt), "a stand-in is not GitHub: no pull request is asked of GitHub's tool");
+        super::push_branch(&wt, "jelly/fix-page-abc123").unwrap();
+        let o = |args: &[&str]| super::git(&origin, args).unwrap().trim().to_string();
+        assert_eq!(o(&["log", "-1", "--format=%s", "jelly/fix-page-abc123"]), "Fix the page");
+        assert_eq!(o(&["rev-parse", "main"]), first, "main is never pushed to or merged");
+        assert_eq!(o(&["show", "jelly/fix-page-abc123:new.txt"]), "new");
+        let _ = super::git(&repo, &["worktree", "remove", "--force", wt.to_str().unwrap()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Push sends only the change the person reviewed: one that moved since
+    /// is refused, in plain words, before anything is committed or pushed.
+    #[test]
+    fn push_goes_only_for_the_change_that_was_reviewed() {
+        let jobs = super::test_jobs_dir("reviewed");
+        let (dir, repo, origin, first) = project("reviewed");
+        let wt = jobs.join("job-r1");
+        super::make_copy(&repo, &wt, "jelly/r1").unwrap();
+        let meta = serde_json::json!({ "agent_id": "a1", "job_id": "job-r1", "repo": repo.display().to_string(), "worktree": wt.display().to_string(), "branch": "jelly/r1", "task": "Fix the page", "tool": "codex", "base_sha": first });
+        std::fs::write(jobs.join("job-r1.json"), meta.to_string()).unwrap();
+        std::fs::write(wt.join("page.txt"), "reviewed\n").unwrap();
+        let shown = super::change_print("job-r1").unwrap();
+        assert_eq!(super::change_print("job-r1").unwrap(), shown, "the same change, the same print");
+        std::fs::write(wt.join("extra.txt"), "added after the review\n").unwrap();
+        assert_ne!(super::change_print("job-r1").unwrap(), shown, "a new file changes it too");
+        let ev = super::push_reviewed("job-r1", &shown);
+        assert_eq!(ev["kind"], "push_failed");
+        assert!(ev["text"].as_str().unwrap().contains("moved since you reviewed it"), "{ev}");
+        assert!(super::git(&origin, &["rev-parse", "--verify", "jelly/r1"]).is_err(), "nothing went up");
+        assert_eq!(super::git(&wt, &["rev-parse", "HEAD"]).unwrap().trim(), first, "nothing was committed");
+        assert_eq!(super::push_reviewed("job-gone", &shown)["kind"], "push_failed");
+        // The press goes through the sealed yes: a seal from another version never runs.
+        let a = crate::actions::propose_code_push("job-gone", "site", "jelly/r1", 1, &shown);
+        assert!(crate::actions::approve_sealed(&crate::storage::Storage::in_memory_for_tests(), &a.id, "not-the-seal").unwrap_err().contains("changed since it was shown"));
+        let ran = crate::actions::approve_sealed(&crate::storage::Storage::in_memory_for_tests(), &a.id, &a.seal).unwrap();
+        assert_eq!(ran.state, "failed", "a job not on this computer is never pushed");
+        assert_eq!(a.card.verb, "Push the change");
+        assert!(a.card.reach.contains("Nothing is merged") && !a.card.line.contains('\u{2014}'));
+        let _ = super::git(&repo, &["worktree", "remove", "--force", wt.to_str().unwrap()]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&jobs);
+    }
 }

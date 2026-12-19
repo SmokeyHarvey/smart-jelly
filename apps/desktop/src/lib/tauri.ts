@@ -164,6 +164,8 @@ export interface UpdateState {
 
 export interface CalendlyStatus {
   available: boolean;
+  /// Connect by pasting a Personal Access Token (no account).
+  token: boolean;
   connected: boolean;
   email: string;
   syncing: boolean;
@@ -651,7 +653,10 @@ export const api = {
   agentConnectedSites: () => invoke<ConnectedSite[]>("agent_connected_sites"),
   // Connectors: a service's own tools, by its address.
   connectorsList: () => invoke<Connector[]>("connectors_list"),
-  connectorAdd: (name: string, url: string, clientId: string, clientSecret: string) => invoke<Connector[]>("connector_add", { name, url, clientId, clientSecret }),
+  connectorAdd: (name: string, url: string, clientId: string, clientSecret: string, token = "", env = "") => invoke<Connector[]>("connector_add", { name, url, clientId, clientSecret, token, env }),
+  /// With no account: which catalogue apps take a token of the person's own, and where to make it.
+  connectorRoutes: () => invoke<{ open: boolean; tokens: Record<string, string> }>("connector_routes"),
+  connectorAddHostedToken: (id: string, token: string) => invoke<Connector[]>("connector_add_hosted_token", { id, token }),
   connectorConnect: (id: string) => invoke<Connector[]>("connector_connect", { id }),
   connectorConnectOffered: (name: string, url: string, agent?: string) => invoke<Connector>("connector_connect_offered", { name, url, agent: agent ?? null }),
   // Connected apps catalogue: an app by its id, and the agents that may use one.
@@ -675,6 +680,8 @@ export const api = {
   agentLibraryRemove: (id: string, item: string) => invoke<void>("agent_library_remove", { id, item }),
   agentLibraryFile: (id: string, item: string) => invoke<string>("agent_library_file", { id, item }),
   agentLibrarySave: (id: string, item: string, name: string) => invoke<string>("agent_library_save", { id, item, name }),
+  // No account: a file of the agent's on this computer, opened or shown in Finder.
+  agentLibraryOpen: (id: string, item: string, reveal: boolean) => invoke<string>("agent_library_open", { id, item, revealIt: reveal }),
   agentSignOut: (id: string, site: string) => invoke<void>("agent_sign_out", { id, site }),
   agentCurrentTask: (id: string) => invoke<LineTask | null>("agent_current_task", { id }),
   listPersonaPresets: () => invoke<[string, string, string][]>("list_persona_presets"),
@@ -744,9 +751,11 @@ export const api = {
   buildEnvironment: () => invoke<string | null>("build_environment"),
   signInWithGoogle: () => invoke<{ email: string; name: string }>("sign_in_with_google"),
   googleStatus: () => invoke<GoogleStatus>("google_status"),
+  setGoogleClient: (id: string, secret: string) => invoke<GoogleStatus>("set_google_client", { id, secret }),
   // Calendly (calendly.rs, 2026-10-17): one Connect button, bookings read every 15 minutes.
   calendlyStatus: () => invoke<CalendlyStatus>("calendly_status"),
   connectCalendly: () => invoke<string>("connect_calendly"),
+  connectCalendlyToken: (token: string) => invoke<string>("connect_calendly_token", { token }),
   syncCalendlyNow: () => invoke<number>("sync_calendly_now"),
   disconnectCalendly: () => invoke<void>("disconnect_calendly"),
   // Import memory (import.rs, 2026-11-17): pasted text, or a file the person picked.
@@ -792,6 +801,8 @@ export const api = {
   diaryAhead: () => invoke<CalendarItem[]>("diary_ahead"),
   pendingActions: (sessionId: string) => invoke<PendingAction[]>("pending_actions", { sessionId }),
   confirmAction: (id: string, choice?: string) => invoke<PendingAction>("confirm_action", { id, choice: choice ?? null }),
+  /// The yes card's main button: exactly what it showed, once.
+  approveAction: (id: string, seal: string) => invoke<PendingAction>("approve_action", { id, seal }),
   cancelAction: (id: string) => invoke<PendingAction | null>("cancel_action", { id }),
   editAction: (id: string, edit: object) => invoke<PendingAction>("edit_action", { id, edit }),
   answerOffer: (chatId: string, make: boolean) => invoke<[number, Offer] | null>("answer_offer", { chatId, make }),
@@ -829,6 +840,12 @@ export const api = {
   proCarryCheck: () => invoke<{ mac: boolean } | null>("pro_carry_check"),
   proCarryStart: () => invoke<void>("pro_carry_start"),
   proCarryFresh: () => invoke<void>("pro_carry_fresh"),
+  // "Bring over from Smart Jelly" in the open build's Settings (bring_over.rs,
+  // owner 2026-12-11): a copy. Null when Smart Jelly's data is not here.
+  // Start restarts the app when the copy is staged, and rejects with words
+  // to show.
+  bringOverCheck: () => invoke<{ mac: boolean; last: string | null } | null>("bring_over_check"),
+  bringOverStart: () => invoke<void>("bring_over_start"),
   // A build whose data moved to the other: it only says so.
   movedAway: () => invoke<boolean>("moved_away"),
   movedOpenPro: () => invoke<void>("moved_open_pro"),
@@ -1259,8 +1276,15 @@ export const api = {
   clearOwnOpenAiKey: () => invoke<OwnKeys>("clear_own_openai_key"),
   setOwnDeepgramKey: (key: string) => invoke<OwnKeys>("set_own_deepgram_key", { key }),
   clearOwnDeepgramKey: () => invoke<OwnKeys>("clear_own_deepgram_key"),
+  // With no account: one voice key from the voice service they chose.
+  setVoiceKey: (key: string) => invoke<OwnKeys>("set_voice_key", { key }),
+  clearVoiceKey: () => invoke<OwnKeys>("clear_voice_key"),
   setOwnModel: (model: string) => invoke<OwnKeys>("set_own_model", { model }),
   setPreferRelay: (on: boolean) => invoke<OwnKeys>("set_prefer_relay", { on }),
+  // With no account: the image key and background work on their key.
+  setImageKey: (key: string) => invoke<OwnKeys>("set_image_key", { key }),
+  clearImageKey: () => invoke<OwnKeys>("clear_image_key"),
+  setBackgroundOnKey: (on: boolean) => invoke<OwnKeys>("set_background_on_key", { on }),
   // The onboarding apps step.
   knownApps: () => invoke<KnownApp[]>("known_apps"),
   /// What Smart Jelly reads: the apps and websites the reader chose.

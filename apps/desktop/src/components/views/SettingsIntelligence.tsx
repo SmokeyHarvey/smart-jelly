@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../lib/tauri";
 import { SettingCard } from "./SettingsRows";
+import { useOwnAi } from "../../lib/accountMode";
 
 /// The model controls: which engine answers, the keys that let it, and
 /// the voice Jelly answers in. These lived inside the co-working stats
@@ -40,6 +41,7 @@ function JellyIdentity() {
   const [presets, setPresets] = useState<[string, string, string][]>([]);
   const [writing, setWriting] = useState(false);
   const [playing, setPlaying] = useState<string | null>(null);
+  const noAccount = useOwnAi();
 
   useEffect(() => {
     api.listJellyVoices().then(setVoices).catch(() => {});
@@ -73,9 +75,11 @@ function JellyIdentity() {
   return (
     <>
       <SettingCard title="Voice">
+        {/* With no account and no voice key there is no voice to pick (owner, 2026-12-12). */}
+        {noAccount && voices.length === 0 && <p className="set-card-sub">Jelly's voice needs a voice AI key. Add yours in Settings › How Jelly thinks.</p>}
         <div className="voice-grid">
           {voices.map(([id, label], i) => {
-            const [name, tone = ""] = label.split(" — ");
+            const [name, tone = ""] = label.split(/ — |, /);
             const on = id === voice;
             return (
               <div key={id} className={`voice-tile${on ? " is-on" : ""}`}>

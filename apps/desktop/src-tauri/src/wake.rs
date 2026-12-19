@@ -372,6 +372,11 @@ pub fn supervise(app: tauri::AppHandle) {
             {
                 continue;
             }
+            // With no account the computer's own recogniser is never used
+            // (owner, 2026-12-12), so there is no wake ear.
+            if crate::own_ai::server_off() {
+                continue;
+            }
             voice.start_wake(app.clone());
         }
     });

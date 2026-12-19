@@ -628,11 +628,15 @@ export function AppleNotesCard() {
 /// consent for all of them; each row says what it has added to memory.
 export function GoogleAppsCard() {
   const [g, setG] = useState<GoogleStatus | null>(null);
-  const [busy, setBusy] = useState<"connect" | "sync" | "disconnect" | null>(null);
+  const [busy, setBusy] = useState<"connect" | "sync" | "disconnect" | "client" | null>(null);
   const [said, setSaid] = useState<{ text: string; error?: boolean } | null>(null);
   const [leaving, setLeaving] = useState(false);
+  // A build with no Google client: the person's own, ID and secret.
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
 
   const refresh = () => void api.googleStatus().then(setG).catch(() => {});
+  useEffect(() => setClientId(g?.own_client_id ?? ""), [g?.own_client_id]);
   useEffect(() => {
     refresh();
     const un = listen("google-synced", refresh);
@@ -672,6 +676,19 @@ export function GoogleAppsCard() {
         refresh();
       });
   };
+  const saveClient = () => {
+    setBusy("client");
+    setSaid(null);
+    void api
+      .setGoogleClient(clientId, clientSecret)
+      .then((next) => {
+        setG(next);
+        setClientSecret("");
+        setSaid({ text: "Saved. Now connect your Google account." });
+      })
+      .catch((e) => setSaid({ text: String(e), error: true }))
+      .finally(() => setBusy(null));
+  };
   const sync = () => {
     setBusy("sync");
     setSaid(null);
@@ -704,8 +721,29 @@ export function GoogleAppsCard() {
         Google account is stored on Smart Jelly&rsquo;s servers.
       </p>
       {g.trouble && <div className="set-note is-error">{g.trouble}</div>}
-      {!g.available && !g.connected && (
+      {!g.available && !g.connected && !g.own_client && (
         <div className="set-note">This build of {APP_NAME} can&rsquo;t connect to Google yet.</div>
+      )}
+      {g.own_client && !g.connected && (
+        <>
+          <div className="set-note">
+            Google needs a client of your own. Make one in Google Cloud Console under Credentials: an OAuth client ID of type Desktop app, with the
+            Gmail, Calendar, People and Drive APIs turned on. Then paste its ID and secret here.
+          </div>
+          <div className="set-row set-row-inline">
+            <input type="text" className="set-input" placeholder="Client ID" value={clientId} autoComplete="off" onChange={(e) => setClientId(e.target.value)} />
+            <input
+              type="password"
+              className="set-input"
+              placeholder={g.own_client_id ? "Client secret (saved)" : "Client secret"}
+              value={clientSecret}
+              autoComplete="off"
+              onChange={(e) => setClientSecret(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && clientId.trim()) saveClient(); }}
+            />
+            <RowButton onClick={saveClient}>{busy === "client" ? "Saving\u2026" : "Save"}</RowButton>
+          </div>
+        </>
       )}
       {g.available && !g.connected && (
         <SettingRow
@@ -781,6 +819,8 @@ export function CalendlyCard() {
   const [busy, setBusy] = useState<"connect" | "sync" | "disconnect" | null>(null);
   const [said, setSaid] = useState<{ text: string; error?: boolean } | null>(null);
   const [leaving, setLeaving] = useState(false);
+  // With no account: a Personal Access Token the person pastes.
+  const [token, setToken] = useState("");
   const refresh = () => void api.calendlyStatus().then(setC).catch(() => {});
   useEffect(() => {
     refresh();
@@ -805,9 +845,11 @@ export function CalendlyCard() {
   const connect = () => {
     setBusy("connect");
     setSaid(null);
-    void api
-      .connectCalendly()
-      .then((who) => setSaid({ text: `Connected${who ? ` as ${who}` : ""}. Reading your bookings now.` }))
+    void (c?.token ? api.connectCalendlyToken(token) : api.connectCalendly())
+      .then((who) => {
+        setToken("");
+        setSaid({ text: `Connected${who ? ` as ${who}` : ""}. Reading your bookings now.` });
+      })
       .catch((e) => setSaid({ text: String(e), error: true }))
       .finally(() => { setBusy(null); refresh(); });
   };
@@ -832,9 +874,31 @@ export function CalendlyCard() {
         what they wrote when booking. Each becomes an upcoming meeting with its prep; a booking that also arrives by mail stays one meeting.
         Nothing from Calendly is stored on Smart Jelly&rsquo;s servers.
       </p>
-      {!c.available && !c.connected && <div className="set-note">Calendly isn&rsquo;t available in {APP_NAME} yet.</div>}
+      {!c.available && !c.token && !c.connected && <div className="set-note">Calendly isn&rsquo;t available in {APP_NAME} yet.</div>}
       {c.trouble && <div className="set-note is-error">{c.trouble}</div>}
-      {c.available && !c.connected && (
+      {c.token && !c.connected && (
+        <SettingRow
+          label="Connect your Calendly"
+          desc="Paste a personal access token. Make one in Calendly under Profile, Developer, Personal access tokens, and let it read your user and your scheduled events."
+          control={
+            <span className="own-actions">
+              <input
+                type="password"
+                className="set-input"
+                placeholder="Personal access token"
+                value={token}
+                autoComplete="off"
+                onChange={(e) => setToken(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && token.trim()) connect(); }}
+              />
+              <button type="button" className="set-row-button is-primary" disabled={busy === "connect" || !token.trim()} onClick={connect}>
+                {busy === "connect" ? "Checking\u2026" : "Connect"}
+              </button>
+            </span>
+          }
+        />
+      )}
+      {c.available && !c.token && !c.connected && (
         <SettingRow
           label="Connect your Calendly"
           desc="Calendly opens in your browser and asks to let Smart Jelly read your bookings. Any Calendly plan works."
@@ -1362,7 +1426,7 @@ function EgressCard() {
 /// the app never swaps it for the relay on its own.
 export function OwnKeysCard() {
   const [keys, setKeys] = useState<OwnKeys | null>(null);
-  const [editing, setEditing] = useState<"openai" | "deepgram" | null>(null);
+  const [editing, setEditing] = useState<"openai" | "deepgram" | "image" | null>(null);
   const [draft, setDraft] = useState("");
   const [model, setModel] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1382,7 +1446,7 @@ export function OwnKeysCard() {
     setBusy(true);
     setError(null);
     try {
-      const next = editing === "openai" ? await api.setOwnOpenAiKey(draft) : await api.setOwnDeepgramKey(draft);
+      const next = editing === "image" ? await api.setImageKey(draft) : editing === "openai" ? await api.setOwnOpenAiKey(draft) : noAccount ? await api.setVoiceKey(draft) : await api.setOwnDeepgramKey(draft);
       setKeys(next);
       setEditing(null);
       setDraft("");
@@ -1429,25 +1493,65 @@ export function OwnKeysCard() {
           }
         />
       )}
-      <SettingRow
-        label="Deepgram"
-        desc={keys.deepgram ? <>Talking to Jelly and meeting notes. <code>{keys.deepgram.masked}</code> · {when(keys.deepgram.verified_at)} · straight to Deepgram</> : ownAi ? "Talking to Jelly and meeting notes. Not set: the voice features stay off." : "Talking to Jelly and meeting notes. Not set: voice uses Smart Jelly's relay and your plan's minutes."}
-        control={
-          <span className="own-actions">
-            <RowButton onClick={() => { setEditing("deepgram"); setDraft(""); setError(null); }}>{keys.deepgram ? "Replace" : "Add key"}</RowButton>
-            {keys.deepgram && <RowButton onClick={() => void api.clearOwnDeepgramKey().then(setKeys)}>Remove</RowButton>}
-          </span>
-        }
-      />
-      {keys.voice_off_reason && !keys.prefer_relay && keys.openai && (
+      {/* With no account one voice AI key from the service they choose,
+          never named by brand, and every voice feature off without it
+          (owner, 2026-12-12). */}
+      {noAccount ? (
+        <SettingRow
+          label="Voice AI key"
+          desc={keys.voice
+            ? <>Talk, Jelly's spoken replies and meeting notes.{keys.voice.takes_turns && " Talk takes turns: speak, pause, and Jelly answers."} <code>{keys.voice.masked}</code> · Verified{keys.voice.verified_at ? ` ${new Date(keys.voice.verified_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}</>
+            : "Talk, Jelly's spoken replies and meeting notes. Add your voice AI key to turn them on."}
+          control={
+            <span className="own-actions">
+              <RowButton onClick={() => { setEditing("deepgram"); setDraft(""); setError(null); }}>{keys.voice ? "Replace" : "Add key"}</RowButton>
+              {keys.voice && <RowButton onClick={() => void api.clearVoiceKey().then(setKeys)}>Remove</RowButton>}
+            </span>
+          }
+        />
+      ) : (
+        <SettingRow
+          label="Deepgram"
+          desc={keys.deepgram ? <>Talking to Jelly and meeting notes. <code>{keys.deepgram.masked}</code> · {when(keys.deepgram.verified_at)} · straight to Deepgram</> : ownAi ? "Talking to Jelly and meeting notes. Not set: the voice features stay off." : "Talking to Jelly and meeting notes. Not set: voice uses Smart Jelly's relay and your plan's minutes."}
+          control={
+            <span className="own-actions">
+              <RowButton onClick={() => { setEditing("deepgram"); setDraft(""); setError(null); }}>{keys.deepgram ? "Replace" : "Add key"}</RowButton>
+              {keys.deepgram && <RowButton onClick={() => void api.clearOwnDeepgramKey().then(setKeys)}>Remove</RowButton>}
+            </span>
+          }
+        />
+      )}
+      {/* With no account the voice key row says what is off. */}
+      {keys.voice_off_reason && !keys.prefer_relay && keys.openai && !noAccount && (
         <p className="own-refused">{keys.voice_off_reason}</p>
+      )}
+      {/* With no account only (owner, 2026-12-12): pictures on any AI key,
+          and background work on their key when they turn it on. */}
+      {noAccount && (
+        <SettingRow
+          label="Image key"
+          desc={keys.image ? <>Pictures for agents, Look and Talk. <code>{keys.image.masked}</code> · {keys.image.service} · {when(keys.image.verified_at)}</> : keys.openai ? "Pictures for agents, Look and Talk. Not set: your OpenAI key makes them. Add an OpenAI, Google or xAI key to use another." : "Pictures for agents, Look and Talk. Add an OpenAI, Google or xAI key. Not set: your AI app draws them instead."}
+          control={
+            <span className="own-actions">
+              <RowButton onClick={() => { setEditing("image"); setDraft(""); setError(null); }}>{keys.image ? "Replace" : "Add key"}</RowButton>
+              {keys.image && <RowButton onClick={() => void api.clearImageKey().then(setKeys)}>Remove</RowButton>}
+            </span>
+          }
+        />
+      )}
+      {noAccount && thinking?.kind === "account" && (
+        <SettingRow
+          label="Use my key for background work"
+          desc={keys.background_key_ready ? "Makes Jelly faster. Memory and small checks run on your OpenAI key beside your AI app, and spend that key's credit." : "Makes Jelly faster by running memory and small checks on your OpenAI key, which spends its credit. Add an OpenAI key first."}
+          control={<Toggle on={keys.background_on_key && keys.background_key_ready} disabled={!keys.background_key_ready} label="Use my key for background work" onChange={(on) => void api.setBackgroundOnKey(on).then(setKeys)} />}
+        />
       )}
       {editing && (
         <div className="set-row set-row-inline">
           <input
             type="password"
             className="set-input"
-            placeholder={editing === "openai" ? "sk-…" : "Deepgram API key"}
+            placeholder={editing === "image" ? "OpenAI, Google or xAI key" : editing === "openai" ? "sk-…" : noAccount ? "Paste your voice AI key" : "Deepgram API key"}
             value={draft}
             autoComplete="off"
             onChange={(e) => setDraft(e.target.value)}

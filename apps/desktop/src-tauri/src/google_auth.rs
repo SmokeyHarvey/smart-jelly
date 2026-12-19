@@ -77,39 +77,88 @@ pub fn app_of_scope(scope: &str) -> Option<&'static str> {
     })
 }
 
+/// Where the person's own desktop client is kept when this build has none
+/// built in (the open build may ship without one): the ID in settings, the
+/// secret in the Keychain like every other key.
+pub const OWN_CLIENT_ID: &str = "google_client_id";
+pub const OWN_CLIENT_SECRET: &str = "google-desktop-client-secret";
+
 /// The desktop client. Built in through the environment at compile time
-/// (GOOGLE_DESKTOP_CLIENT_ID / _SECRET), or set on this Mac for a
-/// developer build (`google_client_id` / `google_client_secret` settings).
+/// (GOOGLE_DESKTOP_CLIENT_ID / _SECRET), else the person's own (Settings ›
+/// Google apps), else a developer's (`google_client_secret` setting, or
+/// the staging file in a debug build).
 pub fn client(storage: &crate::storage::Storage) -> Option<(String, String)> {
-    let id = option_env!("GOOGLE_DESKTOP_CLIENT_ID")
-        .map(str::to_string)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| storage.get_string_setting("google_client_id", ""));
-    let secret = option_env!("GOOGLE_DESKTOP_CLIENT_SECRET")
-        .map(str::to_string)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| storage.get_string_setting("google_client_secret", ""));
+    if let Some(c) = compiled_client() {
+        return Some(c);
+    }
+    let id = storage.get_string_setting(OWN_CLIENT_ID, "");
+    let secret = Some(storage.get_string_setting("google_client_secret", ""))
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| crate::keychain::get_item(OWN_CLIENT_SECRET))
+        .unwrap_or_default();
     if !id.trim().is_empty() && !secret.trim().is_empty() {
         return Some((id.trim().to_string(), secret.trim().to_string()));
     }
-    // A debug build on this Mac: the staging client file beside the
-    // sources, read at run time, so a build made without the variables
-    // in the environment still connects.
-    if cfg!(debug_assertions) {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/google-client.staging.env");
-        if let Ok(text) = std::fs::read_to_string(path) {
-            let get = |key: &str| {
-                text.lines()
-                    .filter_map(|l| l.trim().strip_prefix(key).and_then(|r| r.strip_prefix('=')))
-                    .map(|v| v.trim().trim_matches('"').to_string())
-                    .find(|v| !v.is_empty())
-            };
-            if let (Some(i), Some(s)) = (get("GOOGLE_DESKTOP_CLIENT_ID"), get("GOOGLE_DESKTOP_CLIENT_SECRET")) {
-                return Some((i, s));
-            }
-        }
+    staging_file_client()
+}
+
+/// Whether this build carries a client of its own, so nobody is asked for
+/// one.
+pub fn built_in() -> bool {
+    compiled_client().is_some() || staging_file_client().is_some()
+}
+
+fn compiled_client() -> Option<(String, String)> {
+    let id = option_env!("GOOGLE_DESKTOP_CLIENT_ID").map(str::trim).filter(|s| !s.is_empty())?;
+    let secret = option_env!("GOOGLE_DESKTOP_CLIENT_SECRET").map(str::trim).filter(|s| !s.is_empty())?;
+    Some((id.to_string(), secret.to_string()))
+}
+
+/// A debug build on this Mac: the staging client file beside the sources,
+/// read at run time, so a build made without the variables in the
+/// environment still connects.
+fn staging_file_client() -> Option<(String, String)> {
+    if !cfg!(debug_assertions) || cfg!(test) {
+        return None;
     }
-    None
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/google-client.staging.env");
+    let text = std::fs::read_to_string(path).ok()?;
+    let get = |key: &str| {
+        text.lines()
+            .filter_map(|l| l.trim().strip_prefix(key).and_then(|r| r.strip_prefix('=')))
+            .map(|v| v.trim().trim_matches('"').to_string())
+            .find(|v| !v.is_empty())
+    };
+    Some((get("GOOGLE_DESKTOP_CLIENT_ID")?, get("GOOGLE_DESKTOP_CLIENT_SECRET")?))
+}
+
+/// What to say with no client: with none built in, the person adds their
+/// own; else the build is broken and an update fixes it.
+fn no_client(broken: &str) -> String {
+    if built_in() { broken.to_string() } else { "Add your Google client in Settings › Google apps first.".to_string() }
+}
+
+/// Keeps the person's own desktop client. An empty secret keeps the one
+/// already saved, so the ID can be corrected without pasting it again.
+pub fn set_own_client(storage: &crate::storage::Storage, id: &str, secret: &str) -> Result<(), String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("Paste the client ID.".into());
+    }
+    // Google's desktop client IDs all end this way; anything else is a
+    // different value pasted into the wrong box.
+    if !id.ends_with(".apps.googleusercontent.com") || id.contains(char::is_whitespace) {
+        return Err("That is not a Google client ID. It ends in .apps.googleusercontent.com.".into());
+    }
+    let secret = secret.trim();
+    if secret.is_empty() && crate::keychain::get_item(OWN_CLIENT_SECRET).is_none() {
+        return Err("Paste the client secret too.".into());
+    }
+    if !secret.is_empty() {
+        crate::keychain::set_item(OWN_CLIENT_SECRET, secret)?;
+    }
+    storage.set_string_setting(OWN_CLIENT_ID, id);
+    Ok(())
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
@@ -302,9 +351,7 @@ display:grid;place-items:center;height:90vh;background:#faf8f5;color:#1f1a17\"><
 /// Opens Google's consent screen, waits for the answer on a loopback port,
 /// and keeps the tokens. Blocking: run off the UI thread.
 pub fn connect_blocking(storage: &crate::storage::Storage, open: impl FnOnce(&str) -> Result<(), String>) -> Result<Tokens, String> {
-    let (client_id, client_secret) = client(storage).ok_or(
-        "Google can't be connected in this version of Smart Jelly. Update the app and try again.",
-    )?;
+    let (client_id, client_secret) = client(storage).ok_or_else(|| no_client("Google can't be connected in this version of Smart Jelly. Update the app and try again."))?;
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .map_err(|e| { println!("[google] loopback bind failed: {e}"); "Smart Jelly couldn't open the Google sign-in. Try again.".to_string() })?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -480,13 +527,22 @@ fn token_with(storage: &crate::storage::Storage, force: bool) -> Result<String, 
     if !force && t.expires_at - crate::jobs::now_ms() > 60_000 && !t.access_token.is_empty() {
         return Ok(t.access_token);
     }
-    let (id, secret) = client(storage).ok_or("Google can't be reached from this version of Smart Jelly. Update the app and try again.")?;
+    let (id, secret) = client(storage).ok_or_else(|| no_client("Google can't be reached from this version of Smart Jelly. Update the app and try again."))?;
     let v = post_form(
         "https://oauth2.googleapis.com/token",
         &[("grant_type", "refresh_token"), ("refresh_token", &t.refresh_token), ("client_id", &id), ("client_secret", &secret)],
     )
     .map_err(|e| {
-        if e.contains("invalid_grant") {
+        if e.contains("unauthorized_client") {
+            // A sign-in made with another app's Google client (one brought
+            // over from Smart Jelly): it can never refresh here. Forgotten
+            // on this computer only, never revoked, since the other app
+            // still uses it; then it waits in Settings like an expired one.
+            crate::keychain::delete_item(&keychain_account());
+            *LAST_GOOD.lock().unwrap() = None;
+            println!("[google] a sign-in from another app's client was forgotten here; connect again");
+        }
+        if e.contains("invalid_grant") || e.contains("unauthorized_client") {
             // Revoked from the Google account, or expired: say so, plainly.
             // Said once, the moment it is found (otherwise every sync
             // fails silently for days); after that it waits in Settings.
@@ -535,6 +591,29 @@ mod tests {
         assert_eq!(b64_decode("SGk_").unwrap(), [72, 105, 63]);
         assert_eq!(b64_decode("SGk/").unwrap(), [72, 105, 63]);
         assert_eq!(b64_decode("SGk=").unwrap(), b"Hi");
+    }
+
+    /// A build with no client: the person's own is kept, the ID in
+    /// settings and the secret in the Keychain, and is what connects.
+    #[test]
+    fn the_persons_own_client_is_kept_and_used() {
+        if compiled_client().is_some() {
+            return; // a release build's own client always wins
+        }
+        let storage = crate::storage::Storage::in_memory_for_tests();
+        crate::keychain::delete_item(OWN_CLIENT_SECRET);
+        assert!(client(&storage).is_none());
+        assert!(set_own_client(&storage, "not a client id", "s").is_err());
+        assert!(set_own_client(&storage, "123-abc.apps.googleusercontent.com", "").is_err(), "a first save needs the secret");
+        set_own_client(&storage, " 123-abc.apps.googleusercontent.com ", " GOCSPX-secret ").unwrap();
+        assert_eq!(client(&storage), Some(("123-abc.apps.googleusercontent.com".into(), "GOCSPX-secret".into())));
+        assert_eq!(crate::keychain::get_item(OWN_CLIENT_SECRET).as_deref(), Some("GOCSPX-secret"), "the secret is in the Keychain");
+        assert_eq!(storage.get_string_setting("google_client_secret", ""), "", "never in the database");
+        // A new ID alone keeps the saved secret.
+        set_own_client(&storage, "456-def.apps.googleusercontent.com", "").unwrap();
+        assert_eq!(client(&storage).unwrap(), ("456-def.apps.googleusercontent.com".into(), "GOCSPX-secret".into()));
+        assert!(no_client("broken").contains("Settings › Google apps"));
+        crate::keychain::delete_item(OWN_CLIENT_SECRET);
     }
 
     #[test]

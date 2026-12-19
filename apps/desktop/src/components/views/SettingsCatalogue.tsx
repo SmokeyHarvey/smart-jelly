@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, agentsStore, type CalendlyStatus, type SupermemoryStatus } from "../../lib/tauri";
 import type { Agent, Connector, GoogleAppKey, GoogleStatus } from "../../types";
 import { Icon } from "../Icon";
+import { OS } from "../../lib/os";
 import { Toggle } from "./SettingsRows";
 import { AgentJelly } from "../AgentJelly";
 import { connectorIconSrc } from "../ConnectorsTab";
@@ -134,6 +135,16 @@ export function AppsCatalogue({ connectedOnly, onConnectedOnly, onCount, onOpenS
   const [managing, setManaging] = useState<{ id: string; fresh: boolean } | null>(null);
   const [setup, setSetup] = useState<Entry | null>(null);
   const [adding, setAdding] = useState(false);
+  // With no account: no company client, so apps whose connector takes a
+  // token of the person's own connect with it, and Add custom connector
+  // also takes a token or a command (owner, 2026-12-12: "provide every app
+  // connection which has automation/mcp/api option open").
+  const [routes, setRoutes] = useState<{ open: boolean; tokens: Record<string, string> }>({ open: false, tokens: {} });
+  useEffect(() => {
+    let live = true;
+    void api.connectorRoutes().then((r) => live && setRoutes(r)).catch(() => {});
+    return () => { live = false; };
+  }, []);
   // GitHub signed in for coding (the Coding card above), so its row here
   // says so instead of looking unconnected.
   const [coding, setCoding] = useState<{ account: string | null; on: boolean }>({ account: null, on: false });
@@ -157,7 +168,8 @@ export function AppsCatalogue({ connectedOnly, onConnectedOnly, onCount, onOpenS
     const c = connectorOf(e, k.connectors);
     return Boolean(c?.connected && !c.off);
   };
-  const shown = all.filter((e) => e.own !== "google" || k.google?.available !== false);
+  // With no client built in, Google's card is where the person adds their own.
+  const shown = all.filter((e) => e.own !== "google" || k.google?.available !== false || k.google?.own_client === true);
   const count = shown.filter(isOn).length;
   useEffect(() => onCount(count), [count, onCount]);
 
@@ -186,7 +198,7 @@ export function AppsCatalogue({ connectedOnly, onConnectedOnly, onCount, onOpenS
     const c = connectorOf(e, k.connectors);
     if (c && c.connected && !c.off) return setManaging({ id: c.id, fresh: false });
     if (e.custom) return signIn(e, () => api.connectorConnect(e.custom!.id));
-    if (e.key) return setSetup(e);
+    if (e.key || routes.tokens[e.id]) return setSetup(e);
     signIn(e, () => api.connectorAddHosted(e.id));
   };
 
@@ -207,7 +219,7 @@ export function AppsCatalogue({ connectedOnly, onConnectedOnly, onCount, onOpenS
           <small>{on && <i className="aa-dot" aria-hidden="true" />}{line}</small>
         </div>
         <button type="button" className="set-row-button" onClick={() => press(e)}>
-          {gh ? gh.button : on ? "Manage" : e.key && !c ? "Set up" : "Connect"}
+          {gh ? gh.button : on ? "Manage" : (e.key || routes.tokens[e.id]) && !c ? "Set up" : "Connect"}
         </button>
       </div>
     );
@@ -215,7 +227,7 @@ export function AppsCatalogue({ connectedOnly, onConnectedOnly, onCount, onOpenS
   const addRow = (
     <button key="add" type="button" className="ca-app ca-add" onClick={() => { setNote(null); setAdding(true); }}>
       <span className="ca-plus" aria-hidden="true"><Icon name="plus" size={17} /></span>
-      <span className="ca-text"><b>Add custom connector</b><small>Any other app, by its connector address</small></span>
+      <span className="ca-text"><b>Add custom connector</b><small>{routes.open ? "Any other app, by its address or command" : "Any other app, by its connector address"}</small></span>
       <Icon name="chevron-right" size={16} />
     </button>
   );
@@ -272,17 +284,20 @@ export function AppsCatalogue({ connectedOnly, onConnectedOnly, onCount, onOpenS
       {setup && (
         <SetupDialog
           entry={setup}
+          token={routes.tokens[setup.id]}
           onClose={() => setSetup(null)}
           onConnect={(id, secret) => { const e = setup; setSetup(null); signIn(e, () => api.connectorAddHosted(e.id, id, secret)); }}
+          onToken={(token) => { const e = setup; setSetup(null); signIn(e, () => api.connectorAddHostedToken(e.id, token)); }}
         />
       )}
       {adding && (
         <AddDialog
+          open={routes.open}
           onClose={() => setAdding(false)}
-          onAdded={(list, url) => {
+          onAdded={(list, url, name) => {
             setConnectors(list);
             setAdding(false);
-            const c = list.find((x) => x.url === url);
+            const c = list.find((x) => x.url === url || x.url === `https://${url}`) ?? list.filter((x) => x.name === name).pop();
             if (c?.connected) setManaging({ id: c.id, fresh: true });
             else if (c) setNote({ text: `${c.name} is added. Press Connect next to it to sign in.` });
           }}
@@ -375,11 +390,32 @@ function ManageDialog({ c, entry, fresh, agents, onChange, onClose }: { c: Conne
   );
 }
 
-/// Set up for an app that takes the person's own app ID and secret.
-function SetupDialog({ entry, onClose, onConnect }: { entry: Entry; onClose: () => void; onConnect: (id: string, secret: string) => void }) {
+/// Set up for an app that takes the person's own app ID and secret, or,
+/// with no account, a token of their own (`token` says where to make one).
+function SetupDialog({ entry, token: where, onClose, onConnect, onToken }: { entry: Entry; token?: string; onClose: () => void; onConnect: (id: string, secret: string) => void; onToken: (token: string) => void }) {
   const [id, setId] = useState("");
   const [secret, setSecret] = useState("");
+  const [token, setToken] = useState("");
   const [copied, setCopied] = useState(false);
+  if (where) {
+    return (
+      <Dialog label={`Set up ${entry.name}`} small onClose={onClose}>
+        <div className="aa-dh"><Tile e={entry} big /><b>{entry.name}</b></div>
+        <p className="aa-say">{entry.name} connects with a token of your own. {where}</p>
+        <form className="ca-form" onSubmit={(e) => { e.preventDefault(); if (token.trim()) onToken(token.trim()); }}>
+          <label>Token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} spellCheck={false} autoComplete="off" autoFocus /></label>
+          <p className="perm-foot">The token stays in your {OS.computer}&rsquo;s keychain. Agents use {entry.name} only when you switch it on for them.</p>
+          <div className="aa-df">
+            <span />
+            <span className="ca-actions">
+              <button type="button" className="set-row-button" onClick={onClose}>Cancel</button>
+              <button type="submit" className="set-row-button is-primary" disabled={!token.trim()}>Connect</button>
+            </span>
+          </div>
+        </form>
+      </Dialog>
+    );
+  }
   return (
     <Dialog label={`Set up ${entry.name}`} small onClose={onClose}>
       <div className="aa-dh"><Tile e={entry} big /><b>{entry.name}</b></div>
@@ -405,35 +441,44 @@ function SetupDialog({ entry, onClose, onConnect }: { entry: Entry; onClose: () 
   );
 }
 
-/// Add custom connector: any app that offers one, by its address.
-function AddDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (all: Connector[], url: string) => void }) {
+/// Add custom connector: any app that offers one, by its address. With no
+/// account (`open`) also by a token of the person's own, or by the command
+/// that starts it on this computer (connectors.rs `reached_by`).
+function AddDialog({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: (all: Connector[], url: string, name: string) => void }) {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [advanced, setAdvanced] = useState(false);
   const [id, setId] = useState("");
   const [secret, setSecret] = useState("");
+  const [token, setToken] = useState("");
+  const [env, setEnv] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const add = () => {
-    const address = /^[a-z]+:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`;
+    const typed = url.trim();
+    // With no account it is sent as typed: Smart Jelly tells an address from a command.
+    const address = open || /^[a-z]+:\/\//i.test(typed) ? typed : `https://${typed}`;
     setBusy(true);
     setError(null);
-    void api.connectorAdd(name, address, id, secret).then((all) => onAdded(all, address)).catch((e) => setError(String(e))).finally(() => setBusy(false));
+    const call = open ? api.connectorAdd(name, address, id, secret, token, env) : api.connectorAdd(name, address, id, secret);
+    void call.then((all) => onAdded(all, address, name.trim())).catch((e) => setError(String(e))).finally(() => setBusy(false));
   };
   return (
     <Dialog label="Add custom connector" small onClose={onClose}>
       <div className="aa-dh"><span className="ca-plus is-big" aria-hidden="true"><Icon name="plus" size={20} /></span><b>Add custom connector</b></div>
       <form className="ca-form" onSubmit={(e) => { e.preventDefault(); if (name.trim() && url.trim() && !busy) add(); }}>
         <label>Name<input value={name} onChange={(e) => setName(e.target.value)} autoFocus /></label>
-        <label>Connector address<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" spellCheck={false} /></label>
+        <label>{open ? "Address or command" : "Connector address"}<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={open ? "https:// or a command, like npx" : "https://"} spellCheck={false} /></label>
         <button type="button" className="ag-conn-advanced" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)}><Icon name="chevron-right" size={12} /> Advanced settings</button>
         {advanced && (
           <>
+            {open && <label>Token or key (optional)<input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Sent as a bearer token, or Name: value" spellCheck={false} autoComplete="off" /></label>}
+            {open && <label>Settings for a command (optional)<input type="password" value={env} onChange={(e) => setEnv(e.target.value)} placeholder="NAME=value NAME=value" spellCheck={false} autoComplete="off" /></label>}
             <label>App ID (optional)<input value={id} onChange={(e) => setId(e.target.value)} spellCheck={false} /></label>
             <label>App secret (optional)<input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} /></label>
           </>
         )}
-        <p className="perm-foot">Only add connectors from developers you trust. A connector can see what Jelly sends it and act in your account there.</p>
+        <p className="perm-foot">Only add connectors from developers you trust. A connector can see what Jelly sends it and act in your account there.{open ? ` A command runs on this ${OS.computer} as you. Tokens and settings stay in its keychain.` : ""}</p>
         {error && <div className="set-note is-error">{error}</div>}
         <div className="aa-df">
           <span />

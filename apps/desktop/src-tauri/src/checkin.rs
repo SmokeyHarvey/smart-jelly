@@ -37,34 +37,46 @@ const BETWEEN_ASKS_MS: i64 = 10 * 60_000;
 const JUDGE_PER_TICK: usize = 3;
 
 /// Whether a loop whose time has passed is an event to ask about.
-const JUDGE_SYSTEM: &str = crate::named_prompt!("checkin.judge_system", r#"A to-do has just reached its time. You get LOOP, WITH (the person, or unknown), FROM (the app), SAID (its source words) and WHEN. Decide whether it is an event: something that happens at a set time away from the screen or with other people, so only the user knows how it went. A task the user simply does is not.
-
-For an event write, in the loop's language and using WITH's name if given: nudge (a question of 2 to 4 words naming it), back (2 to 4 words for when the user returns to the computer) and question (one short question on how it went).
-
-Respond with one JSON object and nothing else:
-{"event": true|false, "nudge": "...", "back": "...", "question": "..."}
-Leave the texts empty when event is false."#);
+const JUDGE_SYSTEM: &str = crate::named_prompt!("checkin.judge_system", "You look at one open loop from the user's to-do list whose time has just passed. You get LOOP, WITH (the person, or unknown), FROM (the app), SAID (its source words) and WHEN. Decide whether it is something that HAPPENS at a time, away from the screen or with other people (a meeting, coffee, lunch, a call, a visit, an appointment, an interview, a class, a trip, an event) whose outcome the user only knows once it has happened. Not an errand the user has to do (send, reply, pay, fix, share, review, enable, buy): those are done or not done, and there is nothing to ask about how they went.\n\
+\n\
+When it is such an event, write the words to ask with, short and natural, in the language the loop is written in:\n\
+- nudge: 2 to 4 words, a question, naming the thing and the person when there is one (\"Coffee with Maya?\", \"Call with Leo?\", \"Dentist?\").\n\
+- back: 2 to 4 words for the moment the user has just come back to their computer (\"Back from coffee?\", \"How was the call?\").\n\
+- question: one short question asking how it went (\"How did coffee with Maya go?\").\n\
+WITH is the person the loop is with. When WITH is a name, use that name in all three texts; never \"their\", \"them\" or \"they\" for a person who is named. When WITH is unknown, say where it came from instead (\"on your Google Meet\"), never \"their\".\n\
+\n\
+Respond with one JSON object and nothing else:\n\
+{\"event\": true|false, \"nudge\": \"...\", \"back\": \"...\", \"question\": \"...\"}\n\
+When event is false, leave the three texts empty.");
 
 /// What the reader's answer means for the event and their other loops.
-const ANSWER_SYSTEM: &str = crate::named_prompt!("checkin.answer_system", r#"The user says how something went. You get NOW, EVENT (a to-do whose time has passed), OPEN LOOPS (other to-dos with the same person, with ids like L1) and LINE (the user's words, possibly with a question you asked). Report only what the LINE says.
-
-- outcome: "happened", "moved", "off" (not happening) or "unclear".
-- moved_to: the new time if moved, else null, written as today, tomorrow, in N days, a weekday or a date like 23 oct, then HH:MM in 24 hours if a time was said.
-- done: OPEN LOOPS the line says are finished.
-- new: to-dos the line creates that are not in OPEN LOOPS. whose is "mine" (the user) or "theirs". due is written like moved_to, or null.
-Each quote is copied exactly from the LINE.
-
-Respond with one JSON object and nothing else:
-{"outcome": "...", "moved_to": "..." or null, "done": [{"id": "L1", "quote": "..."}], "new": [{"text": "...", "whose": "mine|theirs", "due": "..." or null, "quote": "..."}], "ask": "..." or null}"#);
+const ANSWER_SYSTEM: &str = crate::named_prompt!("checkin.answer_system", "The user is telling you, in their own words, about something that happened away from their computer. You get NOW, EVENT (an open loop whose time has passed), OPEN LOOPS (their other open loops with the same person, with ids like L1) and LINE. Read their LINE, in whatever language it is written, and say what it means for their open loops. Never add anything the line does not say. The LINE may be a short exchange: their first words, a question you asked them, and their reply; read it as one answer.\n\
+\n\
+- outcome: \"happened\" if the event took place, \"moved\" if it is now at another time, \"off\" if it is not happening, \"unclear\" if the line does not say.\n\
+- moved_to: only when moved: the new time, worked out as of NOW, written exactly as: today, tomorrow, in N days, a weekday (friday) or a date (23 oct), then the time as HH:MM in 24 hours when one was said (\"thursday 09:00\"). Otherwise null.\n\
+- done: other OPEN LOOPS (by id) the line says are now finished, each with the exact words from the LINE that say so.\n\
+- new: things the line says someone will now do: the user (\"I'll send her the deck\") or the other person (\"she will share the brief\"), or a new plan (\"demo on Friday\"). text is a short to-do; whose is \"mine\" or \"theirs\"; due is when, in the same exact form as moved_to, or null; quote is the exact words from the LINE. Not something already in OPEN LOOPS.\n\
+- ask: when the outcome is unclear, one short question that would settle it; otherwise null.\n\
+\n\
+Quotes are copied from the LINE character for character. Respond with one JSON object and nothing else:\n\
+{\"outcome\": \"...\", \"moved_to\": \"...\" or null, \"done\": [{\"id\": \"L1\", \"quote\": \"...\"}], \"new\": [{\"text\": \"...\", \"whose\": \"mine|theirs\", \"due\": \"...\" or null, \"quote\": \"...\"}], \"ask\": \"...\" or null}");
 
 /// Whether an undated loop was tied to one moment that has now passed.
-const MOMENT_SYSTEM: &str = crate::named_prompt!("checkin.moment_system", r#"A to-do has no date. You get LOOP, WITH (the person, or unknown), FROM (the app), SAID (the exact words), WHEN SAID and NOW. Decide whether it was tied to one particular moment or occasion that has passed by NOW, so only the user knows whether it happened. Work with no set occasion, or an occasion still ahead, is not a moment.
-
-For a moment write at: when it was, read as of WHEN SAID, as today, tomorrow, in N days, a weekday or a date like 1 nov, then HH:MM in 24 hours if known. Also write, in the loop's language and using WITH's name if given: nudge (a question of 2 to 4 words naming it), back (2 to 4 words for when the user returns to the computer) and question (one short question on whether it happened).
-
-Respond with one JSON object and nothing else:
-{"moment": true|false, "at": "..." or null, "nudge": "...", "back": "...", "question": "..."}
-When moment is false, leave the texts empty and at null."#);
+const MOMENT_SYSTEM: &str = crate::named_prompt!("checkin.moment_system", "You look at one open loop from the user's to-do list that has no date. You get LOOP, WITH (the person, or unknown), FROM (the app), SAID (the exact words that were said), WHEN SAID and NOW. Decide whether it was tied to ONE moment or day: something meant to happen at a particular time or occasion (\"when you are downstairs\", \"when he shares the location\", \"the meetup\", \"tonight\", \"see you Saturday\", \"after work today\"), so that by NOW that moment has come and gone and only the user knows whether it happened.\n\
+\n\
+Not a moment: an errand or piece of work with no particular occasion (\"send the deck\", \"fix the bug\", \"review the doc\", \"pay the invoice\"), which stays open until it is done, whenever that is. Not a moment either when the day it names is still ahead of NOW.\n\
+\n\
+When it is a moment, write:\n\
+- at: when that moment was, your best reading of the words as of WHEN SAID, written exactly as: today, tomorrow, in N days, a weekday (saturday) or a date (1 nov), then the time as HH:MM in 24 hours when one was said or is clear (\"today 19:00\"). \"today\" is the day it was said.\n\
+- nudge: 2 to 4 words, a question, naming the thing and the person when there is one (\"Met Omar?\", \"Called Omar?\", \"The meetup?\").\n\
+- back: 2 to 4 words for the moment the user has just come back to their computer (\"Back from the meetup?\", \"Did you meet Omar?\").\n\
+- question: one short question asking whether it happened (\"Did you meet Omar when he shared the location?\").\n\
+WITH is the person the loop is with. When WITH is a name, use that name in all three texts (\"Did you message Leo once he sent his number?\"); never \"their\", \"them\" or \"they\" for a person who is named. When WITH is unknown, say where it came from instead (\"on your Google Meet\"), never \"their\".\n\
+Write the texts in the language the loop is written in.\n\
+\n\
+Respond with one JSON object and nothing else:\n\
+{\"moment\": true|false, \"at\": \"...\" or null, \"nudge\": \"...\", \"back\": \"...\", \"question\": \"...\"}\n\
+When moment is false, leave the three texts empty and at null.");
 
 /// How long an answer can be undone (it saves at once).
 const UNDO_MS: i64 = 24 * 3_600_000;

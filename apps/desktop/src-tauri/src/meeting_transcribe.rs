@@ -551,6 +551,11 @@ impl Transcript {
 /// the tap handing back zeroes.
 #[cfg(target_os = "macos")]
 pub fn on_device_available() -> Result<(), String> {
+    // No account: the voice key hears a call, never the Mac's own
+    // recogniser (owner, 2026-12-12).
+    if crate::own_ai::server_off() {
+        return Err(crate::backend::NOTES_NEED_A_KEY.into());
+    }
     // Authorization FIRST, and asked for rather than assumed.
     //
     // Without it `SFSpeechRecognitionTask` does what everything else in
@@ -610,6 +615,10 @@ pub fn on_device_available() -> Result<(), String> {
 /// the caller is told why.
 #[cfg(not(target_os = "macos"))]
 pub fn on_device_available() -> Result<(), String> {
+    // No account: their own keys hear it, never an account they do not have.
+    if crate::own_ai::server_off() {
+        return Err(crate::backend::NOTES_NEED_A_KEY.into());
+    }
     Err(crate::own_ai::or_account("Sign in to take meeting notes. On this PC, turning speech into text runs through Smart Jelly.").into())
 }
 
@@ -689,7 +698,7 @@ pub fn run(
         .try_state::<crate::storage::Storage>()
         .map(|s| s.get_bool_setting("cloud_transcription_enabled", true))
         .unwrap_or(false)
-        && crate::openai::has_saved_api_key();
+        && crate::openai::can_transcribe_meetings();
     let cloud = cloud_on.then(|| Arc::new(crate::cloud_transcribe::CloudTranscriber::new(SAMPLE_RATE)));
     if cloud.is_some() {
         // Held until the final chunk has been saved, so `finish_note`
@@ -808,7 +817,11 @@ pub fn run(
                     let age = current.started.elapsed();
                     let dead = current.is_done();
                     let quiet = last_voice.elapsed() > PAUSE_FOR_ROTATION;
-                    if dead || (age > ROTATE_AFTER && (quiet || age > ROTATE_AFTER * 2)) {
+                    // A task gone quiet without saying it ended is replaced
+                    // at the next pause, as the microphone's already is:
+                    // otherwise everything after it waits ten minutes.
+                    let stalled = current.looks_dead() && quiet;
+                    if dead || stalled || (age > ROTATE_AFTER && (quiet || age > ROTATE_AFTER * 2)) {
                         session.take().unwrap().finish(&transcript);
                     }
                 }
@@ -1484,7 +1497,7 @@ pub fn run_microphone(
         .try_state::<crate::storage::Storage>()
         .map(|s| s.get_bool_setting("cloud_transcription_enabled", true))
         .unwrap_or(false)
-        && crate::openai::has_saved_api_key();
+        && crate::openai::can_transcribe_meetings();
     // Same three-way choice as `run()`: the stream when signed in, the
     // chunked pass held as its fallback, the on-device recogniser only
     // when neither is possible. The stream itself opens once the

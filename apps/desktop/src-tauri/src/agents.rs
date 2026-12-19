@@ -679,7 +679,13 @@ pub async fn agent_hello(app: AppHandle, id: String) -> Result<Vec<AgentTurn>, S
 /// straight into the page. Never kept here, never logged.
 #[tauri::command]
 pub async fn agent_form_submit(app: AppHandle, id: String, form_id: String, value: String) -> Result<(), String> {
-    post_simple(&id, "form", serde_json::json!({ "form_id": form_id, "value": value })).await?;
+    // No account: straight to the run on this computer that waits on the
+    // form, which types it into the page (local_browser.rs).
+    if crate::own_ai::server_off() {
+        crate::local_browser::form_submit(&id, &form_id, value)?;
+    } else {
+        post_simple(&id, "form", serde_json::json!({ "form_id": form_id, "value": value })).await?;
+    }
     // The card reads Submitted at once; the line's own copy follows by frame.
     let storage = app.state::<Storage>();
     let mut have = load_turns(&storage, &id);
@@ -698,6 +704,10 @@ pub async fn agent_form_submit(app: AppHandle, id: String, form_id: String, valu
 /// A picture of the page at a step, as a data URL for the chat.
 #[tauri::command]
 pub async fn agent_shot(id: String, task: String, step: u32) -> Result<Option<String>, String> {
+    // No account: the pictures its browser kept on this computer.
+    if crate::own_ai::server_off() {
+        return Ok(crate::local_browser::shot(&id, &task, step));
+    }
     let Some(token) = crate::backend::session_token() else {
         return Ok(None);
     };
@@ -783,11 +793,20 @@ pub async fn agent_refresh_task(app: AppHandle, id: String) {
 
 #[tauri::command]
 pub async fn agent_pause(id: String) -> Result<(), String> {
+    // No account: paused here; its routines and news wait (local_routines.rs).
+    if crate::own_ai::server_off() {
+        crate::local_routines::pause(APP.get().ok_or(crate::own_ai::NEEDS_ACCOUNT)?, &id);
+        return Ok(());
+    }
     post_simple(&id, "pause", serde_json::json!({})).await.map(|_| ())
 }
 
 #[tauri::command]
 pub async fn agent_resume(id: String) -> Result<(), String> {
+    if crate::own_ai::server_off() {
+        crate::local_routines::resume(APP.get().ok_or(crate::own_ai::NEEDS_ACCOUNT)?, &id);
+        return Ok(());
+    }
     post_simple(&id, "resume", serde_json::json!({})).await.map(|_| ())
 }
 
@@ -795,6 +814,11 @@ pub async fn agent_resume(id: String) -> Result<(), String> {
 /// Returns the live view URL for the panel.
 #[tauri::command]
 pub async fn agent_take_control(id: String) -> Result<LiveView, String> {
+    if crate::own_ai::server_off() {
+        let app = APP.get().ok_or(crate::own_ai::NEEDS_ACCOUNT)?;
+        let target = crate::local_browser::take_control(app, &id).ok_or("Its browser is not open. Tell it what to do first.")?;
+        return Ok(LiveView { url: String::new(), session: Some(target), place: "mac".into() });
+    }
     let v = post_simple(&id, "control", serde_json::json!({})).await?;
     live_view(&v).ok_or_else(|| "no live view".into())
 }
@@ -821,12 +845,21 @@ fn live_view(v: &serde_json::Value) -> Option<LiveView> {
 
 #[tauri::command]
 pub async fn agent_hand_back(id: String, said: Option<String>) -> Result<(), String> {
+    if crate::own_ai::server_off() {
+        let app = APP.get().ok_or(crate::own_ai::NEEDS_ACCOUNT)?;
+        crate::local_browser::hand_back(app, &id, said.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+        return Ok(());
+    }
     post_simple(&id, "handback", serde_json::json!({ "said": said })).await.map(|_| ())
 }
 
 /// The live view for Watching (the panel's Computer tab).
 #[tauri::command]
 pub async fn agent_watch_url(id: String) -> Result<Option<LiveView>, String> {
+    // No account: the agent's tab in the agents' browser on this computer.
+    if crate::own_ai::server_off() {
+        return Ok(crate::agent_browser::tab_target(&id).map(|t| LiveView { url: String::new(), session: Some(t), place: "mac".into() }));
+    }
     let Some(token) = crate::backend::session_token() else {
         return Ok(None);
     };
@@ -840,6 +873,10 @@ pub async fn agent_watch_url(id: String) -> Result<Option<LiveView>, String> {
 
 #[tauri::command]
 pub async fn agent_library(id: String) -> Result<Vec<LibraryItem>, String> {
+    // No account: its files on this computer (local_library.rs).
+    if crate::own_ai::server_off() {
+        return Ok(app().map(|a| crate::local_library::items(&a.state::<Storage>(), &id)).unwrap_or_default());
+    }
     let Some(token) = crate::backend::session_token() else {
         return Ok(Vec::new());
     };
@@ -1012,7 +1049,7 @@ pub(crate) async fn account_agents(token: &str, key: Option<&[u8; 32]>) -> Resul
 }
 
 /// Where opened library files are kept on this Mac, by item id.
-fn library_cache() -> std::path::PathBuf {
+pub(crate) fn library_cache() -> std::path::PathBuf {
     crate::app_paths::db_dir().join("library-cache")
 }
 
@@ -1053,6 +1090,9 @@ pub(crate) async fn library_bytes(id: &str, item: &str) -> Result<(Vec<u8>, Stri
 #[tauri::command]
 pub async fn agent_library_file(id: String, item: String) -> Result<String, String> {
     use base64::Engine;
+    if let Some(r) = app().filter(|_| crate::own_ai::server_off()).and_then(|a| crate::local_library::data_url(&a.state::<Storage>(), &id, &item)) {
+        return r;
+    }
     let (bytes, mime) = library_bytes(&id, &item).await?;
     if !mime.starts_with("image/") || mime.contains("svg") {
         return Err("not an image".into());
@@ -1063,7 +1103,24 @@ pub async fn agent_library_file(id: String, item: String) -> Result<String, Stri
 /// Download: the file into ~/Downloads/Smart Jelly, shown in Finder.
 #[tauri::command]
 pub async fn agent_library_save(id: String, item: String, name: String) -> Result<String, String> {
+    // Its own file is on this computer already: shown where it is.
+    if let Some(path) = app().filter(|_| crate::own_ai::server_off()).and_then(|a| crate::local_library::own_path(&a.state::<Storage>(), &id, &item)) {
+        crate::local_library::reveal(&path);
+        return Ok(path.display().to_string());
+    }
     let (bytes, _) = library_bytes(&id, &item).await?;
+    let path = save_to_downloads(&name, &bytes)?;
+    #[cfg(not(windows))]
+    let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(&path).spawn();
+    #[cfg(windows)]
+    crate::win_shell::reveal(&path);
+    Ok(path.display().to_string())
+}
+
+/// A file into Downloads › Smart Jelly under its own name, numbered when
+/// one by that name is already there. Shared by Download and by an agent's
+/// saved spreadsheet (local_browser.rs).
+pub(crate) fn save_to_downloads(name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
     #[cfg(not(windows))]
     let home = std::env::var("HOME").map_err(|_| "no home folder".to_string())?;
     #[cfg(not(windows))]
@@ -1072,8 +1129,7 @@ pub async fn agent_library_save(id: String, item: String, name: String) -> Resul
     #[cfg(windows)]
     let dir = dirs::download_dir().ok_or_else(|| "no Downloads folder".to_string())?.join("Smart Jelly");
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not make the folder: {e}"))?;
-    let clean: String = name.chars().map(|c| if c == '/' || c == ':' || c == '\\' { '-' } else { c }).collect();
-    let clean = if clean.trim().is_empty() { "file".to_string() } else { clean.trim().to_string() };
+    let clean = clean_file_name(name);
     let (stem, ext) = match clean.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
         _ => (clean.clone(), String::new()),
@@ -1081,15 +1137,23 @@ pub async fn agent_library_save(id: String, item: String, name: String) -> Resul
     let mut path = dir.join(&clean);
     let mut n = 2;
     while path.exists() {
+        // The same file given again (picked from this folder) is that file,
+        // not a " 2" copy (2026-12-15).
+        if std::fs::read(&path).is_ok_and(|have| have == bytes) {
+            return Ok(path);
+        }
         path = dir.join(format!("{stem} {n}{ext}"));
         n += 1;
     }
-    std::fs::write(&path, &bytes).map_err(|e| format!("could not save it: {e}"))?;
-    #[cfg(not(windows))]
-    let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(&path).spawn();
-    #[cfg(windows)]
-    crate::win_shell::reveal(&path);
-    Ok(path.display().to_string())
+    std::fs::write(&path, bytes).map_err(|e| format!("could not save it: {e}"))?;
+    Ok(path)
+}
+
+/// A name safe for a file: no folder separators, never empty or hidden.
+pub(crate) fn clean_file_name(name: &str) -> String {
+    let clean: String = name.chars().map(|c| if c == '/' || c == ':' || c == '\\' || c.is_control() { '-' } else { c }).collect();
+    let clean = clean.trim().trim_start_matches('.').trim().to_string();
+    if clean.is_empty() { "file".to_string() } else { clean }
 }
 
 /// A picture saved again as a JPEG, by Windows' own picture reader. It
@@ -1118,13 +1182,9 @@ $o = [IO.File]::Create($env:JELLY_PICTURE_OUT); try { $e.Save($o) } finally { $o
 /// A link or a text into the library, sealed here.
 #[tauri::command]
 pub async fn agent_library_add_text(id: String, kind: String, name: String, value: String) -> Result<LibraryItem, String> {
-    let Some(token) = crate::backend::session_token() else {
-        return Err(crate::own_ai::or_account("Sign in first.").into());
-    };
     if kind != "link" && kind != "text" {
         return Err("kind must be link or text".into());
     }
-    let key = data_key()?;
     let value = value.trim().to_string();
     if value.is_empty() {
         return Err("Nothing to add.".into());
@@ -1132,6 +1192,18 @@ pub async fn agent_library_add_text(id: String, kind: String, name: String, valu
     if kind == "link" && !value.starts_with("http") {
         return Err("A link starts with http.".into());
     }
+    // No account: kept on this computer with its files (local_library.rs).
+    if crate::own_ai::server_off() {
+        let app = app().ok_or("It could not be kept.")?;
+        let storage = app.state::<Storage>();
+        let k = crate::local_library::keep_text(&storage, &id, &kind, &name, &value)?;
+        crate::local_library::changed(app, &id);
+        return crate::local_library::items(&storage, &id).into_iter().find(|i| i.id == k.id).ok_or_else(|| "It could not be kept.".to_string());
+    }
+    let Some(token) = crate::backend::session_token() else {
+        return Err(crate::own_ai::or_account("Sign in first.").into());
+    };
+    let key = data_key()?;
     let blob = if kind == "link" { seal(&key, &serde_json::json!({ "url": value })) } else { seal(&key, &serde_json::json!({ "text": value })) };
     let res = client().post(format!("{}/{id}/library", base())).bearer_auth(token).json(&serde_json::json!({ "kind": kind, "name": name.trim(), "blob": blob })).send().await.map_err(net_err)?;
     if !res.status().is_success() {
@@ -1182,6 +1254,18 @@ pub async fn agent_library_add_file(id: String, name: String, bytes_b64: String)
     use aes_gcm::{Aes256Gcm, Key, Nonce};
     use base64::Engine;
     use rand::RngCore;
+    // No account: kept on this computer, in Downloads › Smart Jelly.
+    if crate::own_ai::server_off() {
+        let name = name.trim().split(['/', '\\']).last().unwrap_or("file").to_string();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(bytes_b64.as_bytes()).map_err(|_| "could not read the file".to_string())?;
+        if bytes.len() > 15 * 1024 * 1024 {
+            return Err("Files up to 15 MB.".into());
+        }
+        let app = app().ok_or("The file could not be kept.")?;
+        let k = crate::local_library::keep_bytes(&app.state::<Storage>(), &id, &name, &bytes, crate::local_library::ADDED, "", None)?;
+        crate::local_library::changed(app, &id);
+        return Ok(crate::local_library::items(&app.state::<Storage>(), &id).into_iter().find(|i| i.id == k.id).ok_or("The file could not be kept.")?);
+    }
     let Some(token) = crate::backend::session_token() else {
         return Err(crate::own_ai::or_account("Sign in first.").into());
     };
@@ -1221,6 +1305,13 @@ pub async fn agent_library_add_file(id: String, name: String, bytes_b64: String)
 
 #[tauri::command]
 pub async fn agent_library_remove(id: String, item: String) -> Result<(), String> {
+    // No account: off the list; the file stays where it is.
+    if crate::own_ai::server_off() {
+        if let Some(a) = app() {
+            crate::local_library::remove(&a.state::<Storage>(), &id, &item);
+        }
+        return Ok(());
+    }
     let Some(token) = crate::backend::session_token() else {
         return Err(crate::own_ai::or_account("Sign in first.").into());
     };
@@ -1233,13 +1324,22 @@ pub async fn agent_library_remove(id: String, item: String) -> Result<(), String
 
 #[tauri::command]
 pub async fn agent_sign_out(id: String, site: String) -> Result<(), String> {
-    let Some(token) = crate::backend::session_token() else {
-        return Err(crate::own_ai::or_account("Sign in first.").into());
-    };
     let site = site.trim().to_lowercase();
     if site.is_empty() || !site.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
         return Err("not a site".into());
     }
+    // No account: the agents' browser on this computer forgets the site's
+    // sign-in (its cookies and stored data), for every agent, as they share it.
+    if crate::own_ai::server_off() {
+        crate::local_browser::sign_out_site(&site).await?;
+        if let Some(a) = app() {
+            let _ = a.emit("agent-logins-changed", ());
+        }
+        return Ok(());
+    }
+    let Some(token) = crate::backend::session_token() else {
+        return Err(crate::own_ai::or_account("Sign in first.").into());
+    };
     let res = client().delete(format!("{}/{id}/login/{site}", base())).bearer_auth(token).send().await.map_err(net_err)?;
     if !res.status().is_success() {
         return Err(err_of(res).await);
@@ -1394,6 +1494,11 @@ fn notice_for(app: &AppHandle, agent_id: &str, name: &str, turn: &AgentTurn, tas
 /// The last task frame for an agent, for the Open Loops card and the panel.
 #[tauri::command(async)]
 pub fn agent_current_task(app: AppHandle, id: String) -> Option<serde_json::Value> {
+    // No account: the job its browser is doing on this computer
+    // (local_browser.rs); the mirror below is filled only by the server.
+    if crate::own_ai::server_off() {
+        return crate::local_browser::job(&app.state::<Storage>(), &id);
+    }
     serde_json::from_str(&app.state::<Storage>().get_string_setting(&format!("agent_task_{id}"), "")).ok().filter(|v: &serde_json::Value| !v.is_null())
 }
 
@@ -1412,6 +1517,15 @@ pub fn learned_by_agents(storage: &Storage) -> Vec<(String, String, String)> {
 /// Reads what the agents learned from their server (sealed with the
 /// person's key, opened here) and keeps it. From a thread, never the UI's.
 pub fn refresh_learned_by_agents(storage: &Storage) {
+    // No account: kept on this computer as the agents learn
+    // (`add_learned_by_agent`); what they learned about sites before that
+    // was written here is added once.
+    if crate::own_ai::server_off() {
+        for (site, text) in crate::local_browser::site_notes_all(storage) {
+            add_learned_by_agent(storage, "An agent", &site, &text);
+        }
+        return;
+    }
     let Some(token) = crate::backend::session_token() else { return };
     let Ok(key) = data_key() else { return };
     let got: Option<serde_json::Value> = crate::rt::block_on(async {
@@ -1437,6 +1551,31 @@ pub fn refresh_learned_by_agents(storage: &Storage) {
 
 pub fn keep_learned_by_agents(storage: &Storage, list: &[(String, String, String)]) {
     storage.set_string_setting(LEARNED_KEY, &serde_json::to_string(list).unwrap_or_else(|_| "[]".into()));
+}
+
+/// Lines kept of what agents learned on this computer; the oldest go.
+const LEARNED_MAX: usize = 300;
+
+/// No account: one line an agent learned on this computer (how a site
+/// behaves), kept with the rest for Jelly's library. The same line again
+/// is kept once. True when it was new.
+pub fn add_learned_by_agent(storage: &Storage, agent: &str, site: &str, text: &str) -> bool {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let text = text.trim();
+    if text.is_empty() {
+        return false;
+    }
+    let mut list = learned_by_agents(storage);
+    if list.iter().any(|(_, _, t)| t.trim().eq_ignore_ascii_case(text)) {
+        return false;
+    }
+    let who = if site.trim().is_empty() { agent.to_string() } else { format!("{agent} ({})", site.trim()) };
+    list.push((chrono::Utc::now().to_rfc3339(), who, text.to_string()));
+    let over = list.len().saturating_sub(LEARNED_MAX);
+    list.drain(..over);
+    keep_learned_by_agents(storage, &list);
+    true
 }
 
 const EVENTS_SINCE_KEY: &str = "agent_events_since";
@@ -2228,6 +2367,33 @@ fn regex_yes(text: &str) -> bool {
     matches!(t.as_str(), "yes" | "y" | "ok" | "okay" | "sure" | "confirm" | "go ahead" | "do it" | "place it" | "pay" | "haan" | "ha" | "ho" | "yes please" | "yes, place it")
 }
 
+/// The agent a stop card is for, by its own name, and what it is doing
+/// when it is working: its newest job, else its last line.
+pub fn stop_card_words(name: &str) -> Result<(String, String), String> {
+    let a = find_agent(name)?;
+    let doing = match a.state.as_str() {
+        "working" | "waiting" | "paused" => jobs_of(&a.id).into_iter().next().or_else(|| a.last_line.clone()).unwrap_or_default(),
+        _ => String::new(),
+    };
+    Ok((a.name, doing.chars().take(200).collect()))
+}
+
+/// Why an agent cannot be made, said before its card is shown: the same
+/// words `tool_make_agent` says. `None`: the card can ask.
+pub fn make_agent_refusal(name: &str, brief: &str) -> Option<String> {
+    let (name, brief) = (name.trim(), brief.trim());
+    if name.is_empty() || brief.is_empty() {
+        return Some("An agent needs a short name and a brief (what it does, what it may use, what it never does).".into());
+    }
+    let names: Vec<String> = if crate::own_ai::server_off() {
+        APP.get().map(|app| crate::local_agents::list(&app.state::<Storage>()).into_iter().map(|a| a.name).collect()).unwrap_or_default()
+    } else {
+        // Not reachable now: the press finds out, and says so.
+        agents_recent().and_then(|r| r.ok()).unwrap_or_default().into_iter().map(|a| a.name).collect()
+    };
+    names.into_iter().find(|n| n.eq_ignore_ascii_case(name)).map(|same| format!("There is already an agent called {same}; message it instead."))
+}
+
 pub fn tool_stop_agent(name: &str) -> String {
     let a = match find_agent(name) { Ok(a) => a, Err(e) => return e };
     if crate::own_ai::server_off() {
@@ -2307,7 +2473,7 @@ pub fn tool_make_agent(name: &str, brief: &str) -> String {
     }
 }
 
-const FIT_SYSTEM: &str = crate::named_prompt!("agents.fit_system", r#"You get an AGENT (one of the user's AI agents), ITS BRIEF, WHAT IT IS DOING OR LAST SAID, WHAT THEY SAID and THE MESSAGE meant for it. Give the agent and the message one kind of work each: shopping, booking, research, writing, marketing, coding, official or other. follow_up: the message only answers a question the agent asked. chose_this_agent: the user's last line in WHAT THEY SAID singles out this agent. Respond with JSON only: {"agent_kind": "...", "job_kind": "...", "follow_up": true|false, "chose_this_agent": true|false}"#);
+const FIT_SYSTEM: &str = crate::named_prompt!("agents.fit_system", "You get an AGENT (one of the user's AI agents), ITS BRIEF, WHAT IT IS DOING OR LAST SAID, WHAT THEY SAID and THE MESSAGE meant for it. Label the message, and the agent itself, by kind of work. Use exactly one of these kinds for each: shopping (ordering or buying anything from any shop or site, food or not, and checking orders, carts or an account at a shop), booking (tables, travel, appointments), research, writing, marketing, coding, official (police, government, legal, forms), other. A shop named in a brief does not change the kind. follow_up: the message only answers a question the agent asked (a new job is never that). chose_this_agent: their last line in WHAT THEY SAID picks out this one agent, by its name (even a little misheard) or as \"that agent\" (\"one of my agents\" picks out none). Respond with JSON only: {\"agent_kind\": \"...\", \"job_kind\": \"...\", \"follow_up\": true|false, \"chose_this_agent\": true|false}");
 
 /// Whether a job belongs with this agent, read by a model from its brief,
 /// what it is doing and what they said. Judged by the kind of work, with a
@@ -2378,6 +2544,10 @@ fn every_text(minutes: Option<i64>, daily_at: Option<&str>) -> String {
 
 #[tauri::command]
 pub async fn agent_routines(id: String) -> Result<Vec<AgentRoutine>, String> {
+    // No account: its routines and check-backs on this computer (local_routines.rs).
+    if crate::own_ai::server_off() {
+        return Ok(crate::local_routines::list_view(&APP.get().ok_or(crate::own_ai::NEEDS_ACCOUNT)?.state::<Storage>(), &id));
+    }
     let Some(token) = crate::backend::session_token() else {
         return Ok(Vec::new());
     };
@@ -2459,6 +2629,9 @@ pub struct AgentRoutineRuns {
 
 #[tauri::command]
 pub async fn agent_routine_runs(id: String) -> Result<AgentRoutineRuns, String> {
+    if crate::own_ai::server_off() {
+        return Ok(crate::local_routines::runs_view(&APP.get().ok_or(crate::own_ai::NEEDS_ACCOUNT)?.state::<Storage>(), &id));
+    }
     let Some(token) = crate::backend::session_token() else {
         return Ok(AgentRoutineRuns::default());
     };
@@ -2475,6 +2648,9 @@ pub async fn agent_routine_runs(id: String) -> Result<AgentRoutineRuns, String> 
 /// Run now: one run at once, its schedule unchanged.
 #[tauri::command]
 pub async fn agent_routine_run(id: String, routine_id: String) -> Result<(), String> {
+    if crate::own_ai::server_off() {
+        return crate::local_routines::run_now(APP.get().ok_or(crate::own_ai::NEEDS_ACCOUNT)?, &id, &routine_id);
+    }
     let Some(token) = crate::backend::session_token() else {
         return Err(crate::own_ai::or_account("Sign in first.").into());
     };
@@ -2487,6 +2663,9 @@ pub async fn agent_routine_run(id: String, routine_id: String) -> Result<(), Str
 
 #[tauri::command]
 pub async fn agent_routine_set(id: String, routine_id: String, enabled: bool) -> Result<(), String> {
+    if crate::own_ai::server_off() {
+        return crate::local_routines::set_enabled_now(&APP.get().ok_or(crate::own_ai::NEEDS_ACCOUNT)?.state::<Storage>(), &id, &routine_id, enabled);
+    }
     let Some(token) = crate::backend::session_token() else {
         return Err(crate::own_ai::or_account("Sign in first.").into());
     };
@@ -2499,6 +2678,9 @@ pub async fn agent_routine_set(id: String, routine_id: String, enabled: bool) ->
 
 #[tauri::command]
 pub async fn agent_routine_delete(id: String, routine_id: String) -> Result<(), String> {
+    if crate::own_ai::server_off() {
+        return crate::local_routines::delete(&APP.get().ok_or(crate::own_ai::NEEDS_ACCOUNT)?.state::<Storage>(), &id, &routine_id);
+    }
     let Some(token) = crate::backend::session_token() else {
         return Err(crate::own_ai::or_account("Sign in first.").into());
     };

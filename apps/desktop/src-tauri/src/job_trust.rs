@@ -58,7 +58,20 @@ pub struct Plan {
 }
 
 /// The plan a person agrees to before a job starts.
-const PLAN_SYSTEM: &str = crate::named_prompt!("job_trust.plan_system", "You write the plan a person approves before a coding job runs. Input: THE JOB, WHAT JELLY KNOWS, THE PROJECT, THEIR OTHER PROJECTS and THE RECORD (how past jobs ended here).\n\nReply with JSON only, in plain words: {\"asked\": their request, \"change\": what changes and in which projects, \"untouched\": what stays as it is, \"done_means\": [2 to 4 results that can be seen or tested], \"projects\": [listed names of the projects needed], \"kind\": short label for the type of job, \"sensitive\": true for sign in, accounts, payments, secrets or private data, \"ask\": true or false, \"why\": one sentence if ask is false}. ask is false only for a small, familiar job that is not sensitive. When unsure, ask is true.");
+const PLAN_SYSTEM: &str = crate::named_prompt!("job_trust.plan_system", "You write the short plan a person agrees to before a coding job starts on their project, so they never have to read code to trust it. Input: THE JOB (as their assistant wrote it), WHAT JELLY KNOWS (their own words, earlier jobs on it, their rules and skills), THE PROJECT it runs in, THEIR OTHER PROJECTS (what each is), and THE RECORD (how earlier jobs of each kind ended in this project).\n\
+\n\
+Write, for the person, in plain short sentences, no code words:\n\
+- asked: what they asked for, in their own words when you have them.\n\
+- change: what will change and where, naming the projects by name (for example \"the phone app's screens, in web-app, and how the desktop app reads notes, in desktop-app\").\n\
+- untouched: what it will not touch.\n\
+- done_means: two to four concrete checks a person could see or that tests show (\"On the phone, a Notes tab lists the notes Jelly wrote\").\n\
+- projects: the names of every project the job needs, the one it runs in first, taken from the lists.\n\
+- kind: two or three words for the kind of job.\n\
+- sensitive: true when it touches sign in, accounts, payments, keys, secrets or people's private data.\n\
+- ask: false only when the job is small and familiar: a confirmed skill fits it, or the record shows this kind going well in this project, and it is not sensitive. Otherwise true. When unsure, true.\n\
+- why: when ask is false, one short sentence on why it can start at once.\n\
+\n\
+Reply with JSON only: {\"asked\": \"...\", \"change\": \"...\", \"untouched\": \"...\", \"done_means\": [\"...\"], \"projects\": [\"...\"], \"kind\": \"...\", \"sensitive\": false, \"ask\": true, \"why\": \"...\"}");
 
 /// The plan as the model wrote it, kept sound: a few checks, known projects
 /// only, and never started unasked when it is sensitive or cannot be done
@@ -285,7 +298,7 @@ fn plan_for(app: &AppHandle, storage: &Storage, agent_id: &str, job_id: &str, fo
 }
 
 /// Reads the person's answer to a plan.
-const REPLY_SYSTEM: &str = crate::named_prompt!("job_trust.reply_system", "A person read THE PLAN for a coding job and gave THEIR ANSWER. Reply with JSON only: {\"start\": true or false, \"change\": \"...\" or null}. start is true only when they clearly approve the plan as written. change is one plain sentence with whatever they want done differently or answered first, and null when there is nothing of the kind, which includes turning the job down.");
+const REPLY_SYSTEM: &str = crate::named_prompt!("job_trust.reply_system", "A person read THE PLAN for a coding job and gave THEIR ANSWER. Say whether they clearly agree to start it as planned, or ask for a change (then give the change in one plain sentence, in their words). A question about the plan is a change: put the question as the change. When they do not want the job done at all, start is false and change is null. Reply with JSON only: {\"start\": true or false, \"change\": \"...\" or null}");
 
 /// What their answer through the agent says: start as planned, or with a
 /// change. Unclear or unread answers count as a change in their words, so
@@ -426,7 +439,9 @@ pub fn without_check_lines(summary: &str) -> String {
 }
 
 /// Chooses the screens to screenshot as proof of a change.
-const SHOTS_SYSTEM: &str = crate::named_prompt!("job_trust.shots_system", "Choose the screens to screenshot as proof of what a coding job changed for a person. Input: THE JOB, CHANGED FILES and SCRIPTS (package.json script names, or none). Reply with JSON only: {\"shots\": [...]}, at most 4, empty when nothing visible can be opened in a browser. Each shot is {\"how\": \"page\", \"file\": a changed standalone .html file, \"size\": \"phone\" | \"desktop\"} or {\"how\": \"url\", \"script\": the listed script that starts the dev server, \"path\": \"/page\", \"size\": \"phone\" | \"desktop\"}.");
+const SHOTS_SYSTEM: &str = crate::named_prompt!("job_trust.shots_system", "A coding job changed files in a project. Decide which screens a person will see differently, so Smart Jelly can take screenshots of them as proof. Input: THE JOB, CHANGED FILES and SCRIPTS (the project's package.json script names, or none).\n\
+\n\
+Each shot is either {\"how\": \"page\", \"file\": \"<a changed self contained .html file that opens on its own in a browser>\", \"size\": \"phone\" | \"desktop\"} or {\"how\": \"url\", \"script\": \"<the listed script that starts the dev server>\", \"path\": \"/the/page\", \"size\": \"phone\" | \"desktop\"} for a page a web project's dev server serves. At most 4, the most telling first. Return none when nothing a person sees changed, or when the screen only runs inside a desktop app shell and cannot be opened in a browser on its own. Reply with JSON only: {\"shots\": [...]}");
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shot {

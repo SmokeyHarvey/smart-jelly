@@ -1530,6 +1530,14 @@ pub fn structure_event_now(app: &AppHandle, event_id: i64, annotated: Vec<Parsed
     }
     let identities = storage.get_self_identities();
     for (title, messages) in by_thread {
+        // A chat named only by its app ("WhatsApp" when the chat's own
+        // name was not read) is no one chat: lines from many chats and
+        // groups met there, and its digest credited them all to the one
+        // person named in it (2026-12-15, owner: "Aditya didn't share any
+        // file, instead I shared that in group").
+        if title.trim().eq_ignore_ascii_case(event.app_name.trim()) {
+            continue;
+        }
         let url = if title == structured.title { structured.url.as_deref() } else { None };
         let thread_key = conversation_thread_key(&event.app_name, &title, url);
         let conversation_id = storage.upsert_conversation(&event.app_name, &thread_key, &title, url, event.ts_utc);

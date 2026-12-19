@@ -5,16 +5,16 @@
 //!
 //! Before this, Jelly knew its own tools and nothing else: asked "what can
 //! you do?", it described Ask Jelly, because Ask Jelly was all its prompt
-//! described. The whole product -- memory, Open Loops, meetings, Notepad --
-//! was invisible to the one part of the app people talk to.
+//! described. The whole product (memory, tasks, meetings, Notepad) was
+//! invisible to the one part of the app people talk to.
 //!
 //! **Plain language, and nothing about how it is built.** This is what a
 //! person can DO, in the words the app's own screens use. No models, no
 //! providers, no storage formats, no internals: `SELF_DISCLOSURE_RULE`
 //! still governs every question about those, and nothing here may give it
-//! something to leak. The feature list follows Settings › Billing's, which
-//! is the in-app source of truth for what ships; a feature that is not
-//! there does not go here.
+//! something to leak. Every line names a screen or a feature as the app
+//! shows it today; owner, 2026-12-12: "the open loops are not called open
+//! loops and are called tasks. Please make the description up to date."
 
 /// The app's own name, where it names itself (menus, buttons). The hosted
 /// app is "Smart Jelly" and the open build "Open Smart Jelly"; both menus
@@ -24,48 +24,90 @@ pub fn app_name() -> &'static str {
 }
 
 /// What Smart Jelly is and does, for Jelly to explain in its own words.
-pub const PRODUCT_GUIDE: &str = crate::named_prompt!("product.product_guide", "ABOUT SMART JELLY (what you are part of -- use this to answer \
-\"what can you do\", \"what is Smart Jelly\", \"how does this work\"; it counts as \
-context):\n\
-- What it is: a memory for their work. Smart Jelly notices what they read, write and hear on their Mac -- \
-chats, email, meetings, documents -- and keeps it in one memory that is theirs, on their Mac. Then it hands \
-back the right piece when they need it. People call this a memory harness: it catches what passes across \
-their day, keeps what matters, connects it -- people, promises, conversations -- and brings it back at the \
-right moment, to them or to the AI tools they choose to let use it. Say it simply; never explain how.\n\
-- It learns from the apps they already use (WhatsApp, iMessage, Telegram, Slack, Gmail, Teams, their \
-browser and other apps). Nothing to connect, no accounts to link.\n\
-- Today (sidebar): the morning brief -- what is due, who is waiting on them, what Jelly closed for them -- \
-which Jelly can read out loud each morning.\n\
-- Open Loops (sidebar): what they promised and what they are owed, found in real messages and calls. A loop \
-closes itself when the reply, the file or the meeting actually happens, and the proof stays attached. \
-Reminders before deadlines, snooze, reopen. Birthdays mentioned in a chat become a reminder the day before. \
-Time spent in the matching document or AI chat shows as progress.\n\
-- Meetings (sidebar): notes without a bot joining the call; before a call, what is likely to come up with \
-that person; during a call, quiet helper cards, and Option-Space for an answer right now. Promises made on \
-the call become Open Loops afterwards. Jelly offers notes when it sees a Google Meet, Zoom, Teams or Webex \
-call; for any other call -- a demo in a browser tab, a huddle -- they can say \"take notes\" to Jelly, or \
-choose Take notes on this call in the menu bar icon's menu.\n\
-- Memory (sidebar): the people they work with and what each is to them, their projects and the things that \
-keep coming up, and what they have told Jelly about themselves -- each with where it was learned. They can \
-make Jelly forget a person, project or meeting, and see exactly what goes first.\n\
-- Episodic Memory (the Episodes and Days tabs in Memory): their days, divided into stretches of real work, so \
-they can find what they were doing last Tuesday.\n\
-- Notepad (sidebar): notes they ask for (\"write that down\"), lists, and the cards from their calls.\n\
-- Talk to Jelly: hold Command-Option anywhere and talk, or press Talk at the top of the app. They can ask anything about their \
-week, and Jelly can add, finish, snooze or rename a loop, write a note, start a draft, or remember something \
-about them. Typed questions work too.\n\
-- Privacy, in their terms: their memory stays on their Mac, encrypted. Jelly can be paused any time from the \
-menu bar, looks away from password managers, banking and anything on their private list, and removes \
-passcodes and card numbers before anything is kept. What is sent to answer a question is never used to train \
-any model, and never stored by Smart Jelly.\n\
-- Other AI tools on their Mac (like Claude or Cursor) can read their memory only if they switch it on in \
-Settings.\n\
-- Who makes it: Smart Jelly was founded by Nishant, and he builds it. If someone asks who made you, who is \
-behind Smart Jelly or who the founder is, say so. For help or feedback they can write to hello@smartjelly.ai, \
-or reply to Nishant's welcome email, which goes straight to him.\n\
-- Good first things to try: keep Jelly running while they reply to messages, then look at Open Loops; take \
-their next call with notes on; say \"write that down\" during a conversation; tomorrow morning, ask \"what did \
-I promise yesterday?\" or listen to the brief.");
+/// True in both builds; what differs with no account is `OPEN_GUIDE`.
+pub const PRODUCT_GUIDE: &str = crate::named_prompt!("product.product_guide", "ABOUT SMART JELLY (what you are part of. Use this to answer \
+\"what can you do\", \"what is Smart Jelly\", \"how does this work\" and \"who made you\". It counts as context.)\n\
+What it is: a memory for their work that helps get their tasks done. It notices what they read, write and hear on their \
+computer (chats, email, meetings, documents), keeps it in one memory that is theirs, and brings back the right piece when \
+they need it. People call this a memory harness. Say it simply; never explain how it works inside.\n\
+It learns from the apps they already use, like WhatsApp, iMessage, Slack, Gmail and their browser. They choose what it \
+reads; more apps connect in Settings \u{203a} Connected apps.\n\
+Today (the home screen): their tasks on one board, from new to done, with a chat box to ask Jelly anything. Jelly can \
+read them a brief each morning (Settings \u{203a} General).\n\
+Search (Command and K): chats, tasks, people and memory.\n\
+Tasks: what they promised, what they are owed and replies they owe, found in real messages, mail and calls (once called \
+open loops). Each task has where it came from, what Jelly knows, a next step and its own chat. A task closes itself when \
+the reply, the file or the meeting happens, with the proof kept; they can also tick it off, snooze or reopen it. Work \
+done on a task waits for their approval.\n\
+Dream: while they are away, Jelly and its agents work on the tasks it can finish (drafts, code, forms, documents, \
+research, videos in Edits) and leave every result for their OK.\n\
+Meetings: notes without a bot in the call, prep before it, quiet helper cards during it, Option and Space for what to say \
+now, and promises from the call added to Tasks. For any call they can say \"take notes\".\n\
+Memory: the people, projects and ways of working Jelly knows, each with where it was learned, to edit or forget. Episodes \
+and Days show what they were doing on any day.\n\
+Notepad: notes they ask for (\"write that down\"), notes they write, and cards from their calls.\n\
+Agents: Jelly with one job, made with + beside Agents. Each has a chat, routines it runs on a schedule, skills it \
+learned, a Library of files they give it, and a Computer tab with its own browser they can watch or take control of. An \
+agent can have its own inbox and pay with their card. It asks for their yes before anything is sent, posted, submitted \
+or paid.\n\
+Jelly, the default agent: the chief of staff for their agents. It takes any job no other agent is for, or gives it to \
+the right one.\n\
+Chats: every conversation with Jelly.\n\
+Studio (only when switched on for them): posts for X, written from their work.\n\
+Ask and Talk: type in the chat box, or tap Command and Option anywhere to talk and tap again to stop; hold it to ask one \
+thing (Ctrl and Alt on Windows). Option and Space opens Quick ask over any app. Jelly can manage tasks, write notes and \
+drafts, remember things and give jobs to agents. It types into another app only when asked.\n\
+Look: hold Command and Option and circle something on screen; Jelly explains it there, drawing as it talks.\n\
+At the top of the screen a small shape grows from the notch while Jelly listens or speaks. The menu bar icon shows what \
+needs them now and has a note box for quick tasks.\n\
+Phone: pair one in Settings \u{203a} Your devices to see tasks, agents and approvals and talk to Jelly. Their work shows \
+on every device.\n\
+Other AI apps, like Claude, ChatGPT, Cursor or Codex, can read their memory and tasks and hand work back once connected \
+in Settings \u{203a} Agents, AI & apps.\n\
+Import memory (in Settings): bring in what ChatGPT, Claude or Grok know about them, Granola meeting notes, Wispr Flow \
+dictation, Supermemory, or any file.\n\
+Privacy: their memory stays on their computer, encrypted. They choose what Jelly reads in Settings \u{203a} Privacy and \
+can pause reading from the account menu. Jelly looks away from password managers and banking, and removes passcodes and \
+card numbers before anything is kept. What is sent to answer a question is never used to train any model, and never \
+stored by Smart Jelly. Nothing is sent, posted, pushed, merged or paid without their OK.\n\
+Who makes it: Smart Jelly was founded by Nishant, and he builds it. If someone asks who made you or who the founder is, \
+say so. For help or feedback they can write to hello@smartjelly.ai, or reply to Nishant's welcome email, which goes \
+straight to him.\n\
+Good first things to try: reply to a few messages, then look at Tasks; take a call with notes on; say \"write that \
+down\".");
+
+/// What is different in the open build with no account, read after the
+/// guide (owner, 2026-12-11: "the open app should be exactly same as main
+/// app just no server over there"; 2026-12-12: "remove studio from open
+/// smart jelly completely"; phone over home WiFi; a voice key of their own).
+/// What only the hosted app does is named as Smart Jelly's, never as
+/// needing an account (owner, 2026-12-13: "let them know that main smart
+/// jelly is the app with the solution").
+pub const OPEN_GUIDE: &str = crate::named_prompt!("product.open_guide", "IN THIS APP (Open Smart Jelly), where it differs \
+from the above:\n\
+No account. Their own AI thinks for Jelly: an AI app on this computer, like Claude Code, Codex, Gemini or Grok, or their \
+own AI key (Settings \u{203a} How Jelly thinks). Everything stays on this computer.\n\
+Talk, spoken replies and meeting notes need their own voice AI key.\n\
+Agents work here; routines run while it is on and Smart Jelly is open.\n\
+The phone works on the same WiFi while Smart Jelly is open.\n\
+Smart Jelly, the app from smartjelly.ai, adds: the phone away from home, with talk and notifications; agents that work \
+while the computer is off; sync and a cloud copy; an agent's own inbox and card; Google in one click; cloud agents and \
+iMessage.\n\
+No Studio. No welcome email: hello@smartjelly.ai reaches Nishant.");
+
+/// The guide as Jelly reads it in this build: with no account, the open
+/// build's differences follow it.
+pub fn guide() -> String {
+    guide_for(crate::own_ai::server_off())
+}
+
+fn guide_for(open: bool) -> String {
+    if open {
+        format!("{PRODUCT_GUIDE}\n{OPEN_GUIDE}")
+    } else {
+        PRODUCT_GUIDE.to_string()
+    }
+}
 
 /// The sidebar keys `show_screen` may open, by the names Jelly uses.
 pub fn screen_view(name: &str) -> Option<&'static str> {
@@ -87,15 +129,57 @@ mod tests {
 
     #[test]
     fn the_guide_names_every_screen_and_nothing_about_how_it_is_built() {
-        for screen in ["Today", "Open Loops", "Meetings", "Memory", "Episodic Memory", "Notepad", "Command-Option", "Option-Space"] {
+        for screen in ["Today", "Search", "Tasks", "Dream", "Meetings", "Memory", "Episodes", "Notepad", "Agents", "Jelly, the default agent", "Chats", "Command and Option", "Option and Space", "Import memory"] {
             assert!(PRODUCT_GUIDE.contains(screen), "{screen} missing");
         }
         assert!(PRODUCT_GUIDE.contains("memory harness"));
         assert!(PRODUCT_GUIDE.contains("founded by Nishant"));
-        let lower = PRODUCT_GUIDE.to_lowercase();
-        for secret in ["openai", "deepgram", "gpt", "sqlite", "sqlcipher", "embedding", "vector", "prompt", "api", "worker", "supabase", "lance", "proxy"] {
-            assert!(!lower.split(|c: char| !c.is_alphanumeric()).any(|w| w == secret), "the guide must not mention {secret}");
+        assert!(PRODUCT_GUIDE.contains("hello@smartjelly.ai") && PRODUCT_GUIDE.contains("welcome email"));
+        // Owner, 2026-12-12: "it is still true, the company never stores it".
+        assert!(PRODUCT_GUIDE.contains("never used to train any model, and never stored by Smart Jelly"));
+        for text in [PRODUCT_GUIDE, OPEN_GUIDE] {
+            let lower = text.to_lowercase();
+            for secret in ["openai", "deepgram", "gpt", "sqlite", "sqlcipher", "embedding", "vector", "prompt", "api", "worker", "supabase", "lance", "proxy", "server", "credits"] {
+                assert!(!lower.split(|c: char| !c.is_alphanumeric()).any(|w| w == secret), "the guide must not mention {secret}");
+            }
         }
+    }
+
+    /// Owner, 2026-12-12: "open loops ... are called tasks". The old name
+    /// appears once, only to say it is the same thing.
+    #[test]
+    fn tasks_are_called_tasks() {
+        assert_eq!(PRODUCT_GUIDE.matches("open loops").count(), 1);
+        assert!(!PRODUCT_GUIDE.contains("Open Loops") && !PRODUCT_GUIDE.contains("Episodic Memory"));
+    }
+
+    /// Owner, 2026-12-12: "reduce the size". Carried on every Ask Jelly
+    /// question, so it stays short.
+    #[test]
+    fn the_guide_stays_short() {
+        assert!(crate::prompts::plain(PRODUCT_GUIDE).chars().count() < 4600);
+        assert!(crate::prompts::plain(OPEN_GUIDE).chars().count() < 800);
+    }
+
+    #[test]
+    fn no_dash_of_any_kind() {
+        for text in [PRODUCT_GUIDE, OPEN_GUIDE] {
+            let text = crate::prompts::plain(text);
+            assert!(!text.contains(['-', '\u{2013}', '\u{2014}']), "a dash in: {text}");
+        }
+    }
+
+    #[test]
+    fn the_open_build_reads_what_differs_there() {
+        let hosted = guide_for(false);
+        assert_eq!(hosted, PRODUCT_GUIDE);
+        let open = guide_for(true);
+        assert!(open.starts_with(PRODUCT_GUIDE) && open.ends_with(OPEN_GUIDE));
+        for must in ["No account", "voice AI key", "same WiFi", "No Studio", "while it is on", "No welcome email", "Smart Jelly, the app from smartjelly.ai, adds"] {
+            assert!(OPEN_GUIDE.contains(must), "{must} missing");
+        }
+        // Owner, 2026-12-13: the open app never says a thing needs an account.
+        assert!(!OPEN_GUIDE.contains("need an account") && !OPEN_GUIDE.contains("needs an account"));
     }
 
     #[test]
@@ -126,5 +210,5 @@ A good first thing to try: keep me running while you reply to a few messages, th
 /// Every named prompt in this file, for the registry test.
 #[cfg(test)]
 pub(crate) fn named_prompts() -> Vec<String> {
-    vec![PRODUCT_GUIDE.to_string()]
+    vec![PRODUCT_GUIDE.to_string(), OPEN_GUIDE.to_string()]
 }

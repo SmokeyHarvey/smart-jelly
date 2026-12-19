@@ -128,7 +128,150 @@ fn instructions() -> String {
     }
 }
 
+/// The run's key to the agents' browser, when Smart Jelly started this
+/// relay for its own work with no account (`local_browser.rs` in the app).
+/// Without it the browser's tools are not listed and cannot be called.
+fn browser_key() -> Option<String> {
+    std::env::var("JELLY_BROWSER").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
+}
+
+/// The agents' browser, for a run Smart Jelly started (`local_browser.rs`).
+fn browser_tools() -> Vec<serde_json::Value> {
+    let id = serde_json::json!({ "type": "number", "description": "The element's number from the latest page." });
+    let obj = |props: serde_json::Value, required: &[&str]| serde_json::json!({ "type": "object", "properties": props, "required": required });
+    let tool = |name: &str, description: &str, schema: serde_json::Value| serde_json::json!({ "name": name, "description": description, "inputSchema": schema });
+    vec![
+        tool("browser_open", "Open a web address in your tab of the agents' browser. Answers with the page: its text and a numbered list of its elements, and what agents learned about the site before.", obj(serde_json::json!({ "url": { "type": "string", "description": "The address. A bare host means https." } }), &["url"])),
+        tool("browser_look", "The page in your tab as it is now: its text and a numbered list of its elements.", obj(serde_json::json!({}), &[])),
+        tool("browser_screenshot", "A picture of the page as it shows now, for what the element list does not show. Card and password fields are drawn as dots.", obj(serde_json::json!({}), &[])),
+        tool("browser_click", "Click an element by its number, as a person would. Answers with what changed and the page now.", obj(serde_json::json!({ "id": id }), &["id"])),
+        tool("browser_type", "Type text into a box by its number, replacing what it holds. enter: true presses Enter afterwards. Never a password or a card number.", obj(serde_json::json!({ "id": id, "text": { "type": "string" }, "enter": { "type": "boolean" } }), &["id", "text"])),
+        tool("browser_select", "Choose an option of a dropdown by its number and the option's words.", obj(serde_json::json!({ "id": id, "option": { "type": "string" } }), &["id", "option"])),
+        tool("browser_keys", "Into whatever has the keyboard: text typed key by key (a code split across separate boxes), and or one key pressed: Enter, Tab, Escape, Backspace or an arrow.", obj(serde_json::json!({ "text": { "type": "string" }, "key": { "type": "string" } }), &[])),
+        tool("browser_scroll", "Scroll what the content is in: a preview, a dialog, a thread, else the page.", obj(serde_json::json!({ "dir": { "type": "string", "enum": ["down", "up"] } }), &["dir"])),
+        tool("browser_back", "Go back one page.", obj(serde_json::json!({}), &[])),
+        tool("browser_read_all", "The page's whole text at once: an article, a draft, a thread or a list, instead of scrolling through it.", obj(serde_json::json!({}), &[])),
+        tool("browser_click_at", "Click a point of the latest picture (browser_screenshot), for a button the element list does not have.", obj(serde_json::json!({ "x": { "type": "number" }, "y": { "type": "number" } }), &["x", "y"])),
+        tool("browser_type_at", "Click a point of the latest picture, then type into the box that took the keyboard. Says which box and what it holds now.", obj(serde_json::json!({ "x": { "type": "number" }, "y": { "type": "number" }, "text": { "type": "string" } }), &["x", "y", "text"])),
+        tool("browser_fill_login", "The person's saved login for this site, typed into the username box and the password box by Smart Jelly. You never see it. Give either number alone for a site that asks one at a time. approved: true only after the person said yes to a login the answer said needs their yes.", obj(serde_json::json!({ "user_id": id, "password_id": id, "approved": { "type": "boolean" } }), &[])),
+        tool("browser_ask_person", "Ask the person in your chat and wait for their answer: a choice, a code, a sign-in, or their yes before the last step that submits, sends, posts, books or pays. next names that last step; its label becomes the button they tap. watch makes the page itself the answer: when it shows what watch names, you carry on without their reply.", obj(serde_json::json!({
+            "question": { "type": "string", "description": "One or two short sentences." },
+            "choices": { "type": "array", "items": { "type": "string" }, "description": "Up to four other answers, never a yes." },
+            "watch": { "type": "string", "description": "When only the person can finish this step (pay by scanning a code, approve in their app): one line on what this page will show once it is done. Not with next." },
+            "next": { "type": "object", "description": "The last step you stopped before.", "properties": {
+                "label": { "type": "string", "description": "The button, two to four words starting with the verb." },
+                "step": { "type": "string", "description": "What you will press and where, and whether it pays, posts, sends or is free." },
+                "check": { "type": "string", "description": "What the page must show afterwards." },
+                "doing": { "type": "string", "description": "The step while it runs." } } }
+        }), &["question"])),
+        tool("browser_learn", "Keep one line every agent should know about a site: how its form, sign-in or checkout behaves.", obj(serde_json::json!({ "site": { "type": "string" }, "text": { "type": "string" } }), &["site", "text"])),
+        tool("browser_secure_form", "Ask the person to type a private detail (card details, an ID or account number, a password a site asks for again, a code sent to them) in a secure form in your chat. It goes straight into the box by its number; you never see it. Waits for them.", obj(serde_json::json!({
+            "id": id,
+            "title": { "type": "string", "description": "One short line on what it is for, like: Your card number for the order." },
+            "label": { "type": "string", "description": "The box's label, like: Card number." },
+            "field": { "type": "string", "enum": ["card", "phone", "code", "password", "email", "text"], "description": "card for any card detail, which then holds back clicks until the person says yes to paying." }
+        }), &["id", "title", "label", "field"])),
+        tool(SAVE_SPREADSHEET, "Save a table as a .csv spreadsheet file in the person's Downloads, in the Smart Jelly folder. Excel, Numbers and Google Sheets open it. For any spreadsheet, Excel or CSV the person asks for.", obj(serde_json::json!({
+            "title": { "type": "string", "description": "The file's name, without .csv." },
+            "columns": { "type": "array", "items": { "type": "string" }, "description": "The column names, in order." },
+            "rows": { "type": "array", "items": { "type": "array", "items": { "type": ["string", "number", "boolean", "null"] } }, "description": "Each row's cells, in the columns' order." }
+        }), &["title", "columns", "rows"])),
+        tool("plan", "Keep your plan for this job before the first step, and again when it changes: its lines, what counts as done, what to avoid. You are shown it every twelve steps.", obj(serde_json::json!({
+            "lines": { "type": "array", "items": { "type": "string" }, "description": "Three to eight sub-goals in order, each with how you will do it." },
+            "done_when": { "type": "string", "description": "One sentence: what counts as finished." },
+            "avoid": { "type": "string", "description": "What wastes steps or failed before." }
+        }), &["lines", "done_when"])),
+        tool("found", "Keep one result the moment you have it: a name with its link, a figure, a draft. Once per result.", obj(serde_json::json!({ "text": { "type": "string" } }), &["text"])),
+        tool("save_skill", "Save how to do a kind of task as your skill, when the person asks you to make or save a skill. Rewrites your skill with the same id or title.", obj(serde_json::json!({
+            "title": { "type": "string", "description": "A few words naming the task." },
+            "when": { "type": "string", "description": "One line: the requests it is for." },
+            "text": { "type": "string", "description": "Markdown: where it lives, the route, what does not work, done when." },
+            "sites": { "type": "array", "items": { "type": "string" } },
+            "id": { "type": "string", "description": "Your skill's id, to rewrite it." }
+        }), &["title", "text"])),
+        tool("read_skill", "Read a skill in full by its id: yours or another agent's.", obj(serde_json::json!({ "id": { "type": "string" } }), &["id"])),
+        tool("note", "Keep one line to remember for this person on every later job: a preference, a decision, a correction.", obj(serde_json::json!({ "text": { "type": "string" } }), &["text"])),
+        tool("check_back", "Come back to this job yourself later: when (tomorrow at 9, in 2 hours, Monday) and what to do then.", obj(serde_json::json!({ "when": { "type": "string" }, "what": { "type": "string" } }), &["when", "what"])),
+        tool("routine", "Set work you do on a schedule from now on, when the person asks for something regular. Runs while this computer is on and Smart Jelly is open.", obj(serde_json::json!({
+            "what": { "type": "string", "description": "The work each time, in full." },
+            "schedule": { "type": "string", "description": "In plain words: every weekday at 9, each Friday at 5 pm, every 2 hours." }
+        }), &["what", "schedule"])),
+        tool("code", "Start a coding job on one of the person's projects: a program written or changed, or pictures built from a product's real screens. Jelly writes its plan first and picks where it runs (on this computer on a branch of its own, or in their own cloud coding service). Waits for it and answers with what it made. The change waits on its card for the person to push; you never push.", obj(serde_json::json!({
+            "task": { "type": "string", "description": "The whole job, with everything the coder needs. Carrying a job on: what to do next, or the person's exact answer to its plan." },
+            "folder": { "type": "string", "description": "The project: its folder's full path, its name, or its repository. Leave out to carry a job on." },
+            "tool": { "type": "string", "enum": ["claude", "codex"], "description": "Only when the person asked for Claude Code or Codex by name." },
+            "job_id": { "type": "string", "description": "Carry on this job of yours (from YOUR CODING JOBS) instead of starting a new one." },
+            "stop": { "type": "boolean", "description": "true stops your running coding job (job_id, or the newest), when the person asks you to stop it." }
+        }), &[])),
+        tool("look_at", "Open a file from your Library by its name: see a picture, or read a text file such as a skill or notes.", obj(serde_json::json!({
+            "name": { "type": "string" },
+            "from": { "type": "integer", "description": "Where the next part of a long text file starts, as the last part said." }
+        }), &["name"])),
+        tool("stop_routine", "End one of your routines or check-backs by its name, when the person asks you to stop it.", obj(serde_json::json!({ "name": { "type": "string" } }), &["name"])),
+        tool("set_identity", "Name yourself from your first task while you are still called New agent, or when the person says what to call you or what you are for: a name of one to three words and a brief of what you do.", obj(serde_json::json!({
+            "name": { "type": "string", "description": "One to three words drawn from the task: Inbox watcher, LinkedIn outreach, Food orders." },
+            "brief": { "type": "string", "description": "What you do for this person, what you use, what you never do." }
+        }), &["name", "brief"])),
+        tool("make_image", "Make a picture from a description and save it in your Library.", obj(serde_json::json!({
+            "prompt": { "type": "string" },
+            "size": { "type": "string", "enum": ["square", "portrait", "landscape"] }
+        }), &["prompt"])),
+        tool("google", "Read the person's Google apps connected on this computer, live: mail with Gmail's own search (any date), calendar between two dates, contacts, Drive documents by name. Only when Google is connected and your Google switch is on.", obj(serde_json::json!({
+            "app": { "type": "string", "enum": ["mail", "calendar", "contacts", "drive"] },
+            "query": { "type": "string", "description": "mail: a Gmail search, e.g. from:name after:2026/09/01; contacts: a name, email or company; drive: words in the document's name. Leave out for recent mail." },
+            "start_date": { "type": "string", "description": "calendar: YYYY-MM-DD, inclusive. Default today." },
+            "end_date": { "type": "string", "description": "calendar: YYYY-MM-DD, inclusive. Default the start date." },
+            "days": { "type": "number", "description": "mail with no query: how many days back, 1 to 30." },
+            "max": { "type": "number", "description": "mail with a query: how many mails at most." }
+        }), &["app"])),
+        tool("connector", "The other apps the person connected in Smart Jelly (Settings, Connected apps), each by its own tools: Notion, Linear, GitHub and any they added. With no connector, lists the apps you may use and their tools. A tool that changes something there shows the person what it will do and waits for their yes in your chat, then runs.", obj(serde_json::json!({
+            "connector": { "type": "string", "description": "The app's name as the list gives it." },
+            "tool": { "type": "string", "description": "The tool's name as the list gives it." },
+            "args": { "type": "object", "description": "The tool's own arguments." }
+        }), &[])),
+        tool("jelly", "Smart Jelly's own tools for the person: read their open loops, people and notes; draft or send an email from their Gmail, add, move or cancel a calendar event, make a Google Doc, Sheet or deck, add or close a task, save a note, message or make an agent, type into their app. Whatever sends, books, makes or changes something shows them exactly what it will do and waits for their yes in your chat, then does it. With no tool, lists them all.", obj(serde_json::json!({
+            "tool": { "type": "string", "description": "The tool's name, e.g. draft_email or open_loops." },
+            "args": { "type": "object", "description": "The tool's own arguments. draft_email also takes send: true to send it once they say yes; without it a draft is saved." }
+        }), &[])),
+    ]
+}
+
+/// The agents' own tools beside the browser (agent_tools.rs), on the same key.
+const AGENT_TOOLS: &[&str] = &["plan", "found", "save_skill", "read_skill", "note", "check_back", "routine", "code", "make_image", "look_at", "stop_routine", "set_identity", "google", "jelly", "connector"];
+
+/// The key to Ask Jelly's own tools for one answer, when Smart Jelly
+/// started this relay for that answer with no account (`own_engine.rs`).
+fn ask_key() -> Option<String> {
+    std::env::var("JELLY_ASK").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
+}
+
 fn tool_list() -> serde_json::Value {
+    let mut list = base_tool_list();
+    if browser_key().is_some() {
+        if let Some(tools) = list.get_mut("tools").and_then(|t| t.as_array_mut()) {
+            tools.extend(browser_tools());
+        }
+    }
+    if let Some(key) = ask_key() {
+        let more = ask(serde_json::json!({ "method": "ask_tools", "key": key })).ok().and_then(|v| v.get("tools").and_then(|t| t.as_array()).cloned()).unwrap_or_default();
+        add_unlisted(&mut list, more);
+    }
+    list
+}
+
+/// Tools added to the list, each only when no tool of its name is there.
+fn add_unlisted(list: &mut serde_json::Value, more: Vec<serde_json::Value>) {
+    if let Some(tools) = list.get_mut("tools").and_then(|t| t.as_array_mut()) {
+        for t in more {
+            let name = t.get("name").and_then(|n| n.as_str()).unwrap_or("");
+            if !name.is_empty() && !tools.iter().any(|x| x.get("name").and_then(|n| n.as_str()) == Some(name)) {
+                tools.push(t);
+            }
+        }
+    }
+}
+
+fn base_tool_list() -> serde_json::Value {
     let limit_arg = serde_json::json!({
         "type": "object",
         "properties": {
@@ -141,14 +284,15 @@ fn tool_list() -> serde_json::Value {
                 "name": "search_memory",
                 "description": "Search everything Smart Jelly remembers about the user: messages and conversations, mail, documents and pages they read, \
 meetings and calls, notes, people, summaries of their days. Returns the best matches, each with a ref to open it in full with read_memory. \
-Ask in plain words; a period in the query ('last week', 'in August', 'yesterday') is understood.",
+Ask in plain words: a name, a project, a phrase someone used. When the first results are thin, search again with different words from the question. \
+A period in the query ('last week', 'in August', 'yesterday') is understood; give start_date and end_date only for an exact span the user named.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "query": { "type": "string", "description": "What to find: a question, a name, a project, a phrase someone used." },
-                        "start_date": { "type": "string", "description": "YYYY-MM-DD, only for an exact span. Inclusive." },
-                        "end_date": { "type": "string", "description": "YYYY-MM-DD, with start_date. Inclusive." },
-                        "kind": { "type": "string", "enum": ["people", "events", "all"], "description": "people: who someone is. events: what happened or was said. Leave out to let the query decide." },
+                        "start_date": { "type": "string", "description": "YYYY-MM-DD, inclusive. Only when the user named an exact period." },
+                        "end_date": { "type": "string", "description": "YYYY-MM-DD, inclusive. Only with start_date." },
+                        "kind": { "type": "string", "enum": ["people", "events", "all"], "description": "people: who someone is, what Smart Jelly knows. events: what happened, what was said or seen. all: both. Leave out to let the query decide." },
                         "limit": { "type": "number", "description": "How many results, 1-25 (default 10)." }
                     },
                     "required": ["query"]
@@ -171,8 +315,8 @@ a meeting's notes and transcript, a conversation's latest messages, a note, a pe
             },
             {
                 "name": "related_memories",
-                "description": "What is most associated with a person, project or thing right now: the people, work, meetings and tasks connected to it.",
-                "inputSchema": { "type": "object", "properties": { "about": { "type": "string", "description": "A person's name, a project or a thing." } }, "required": ["about"] }
+                "description": "What comes to mind around a person, a piece of work, or a thing: the workstreams, people, meetings and tasks most strongly associated with it right now. Use this to connect things: who is on what, what a call was about.",
+                "inputSchema": { "type": "object", "properties": { "about": { "type": "string", "description": "A person's name, a workstream or project, or a thing Smart Jelly knows." } }, "required": ["about"] }
             },
             {
                 "name": "recent_activity",
@@ -187,49 +331,53 @@ a meeting's notes and transcript, a conversation's latest messages, a note, a pe
             },
             {
                 "name": "recent_notes",
-                "description": "The user's meetings (with notes), cards shown during calls, and notes they asked Smart Jelly to keep, newest first, each with a ref for read_memory.",
+                "description": "The user's meetings (with notes), the cards Smart Jelly showed during their calls, and what they asked Smart Jelly to write down, newest first, each with a ref for read_memory. Use for 'what did I write down', 'what did we decide on the call', 'what was that note about'. search_memory finds these by meaning too; this lists them by time.",
                 "inputSchema": { "type": "object", "properties": { "days": { "type": "number", "description": "How many days back, 1-365 (default 14)." } } }
             },
             {
                 "name": "how_they_work",
-                "description": "How the user does things, learned from what they actually do: routines, usual workflows, how they write to each person and in each app. \
-Use before drafting something in their voice or planning their day.",
+                "description": "How the user does things, learned from what they actually do: their routines, the steps of their usual workflows, how they write in each app \
+and to each person (with examples of their own wording), how they like to be helped, and mistakes not to repeat. \
+Use before drafting anything in their voice, planning their day, or doing a piece of work they do regularly.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "query": { "type": "string", "description": "What they are doing, e.g. 'reply to a client on email'." },
-                        "person": { "type": "string", "description": "The person it involves, if any." }
+                        "query": { "type": "string", "description": "What they are doing: 'reply to a client on email', 'weekly review', 'ship a release'." },
+                        "person": { "type": "string", "description": "The person it involves, when there is one." }
                     },
                     "required": ["query"]
                 }
             },
             {
                 "name": "calendar",
-                "description": "The user's Google Calendar between two dates: times, titles, who is invited, call links.",
+                "description": "The user's Google Calendar events between two dates: times, titles, who is invited, call links. Use for anything about their schedule, meetings or plans on given days.",
                 "inputSchema": { "type": "object", "properties": {
-                    "start_date": { "type": "string", "description": "YYYY-MM-DD, inclusive. Default today." },
-                    "end_date": { "type": "string", "description": "YYYY-MM-DD, inclusive. Default the start date." } } }
+                    "start_date": { "type": "string", "description": "YYYY-MM-DD, inclusive. Default: today." },
+                    "end_date": { "type": "string", "description": "YYYY-MM-DD, inclusive. Default: the start date." } } }
             },
             {
                 "name": "documents",
-                "description": "List or count the user's Google Docs, Sheets and Slides (last six months), newest first, optionally by name.",
+                "description": "The user's Google Docs, Sheets and Slides (edited in the last six months): how many there are and which, newest first. \
+Use to list or count documents, spreadsheets or presentations. Give a name to find one; when one document matches, its full text is returned too: \
+use that to summarise or answer questions about it.",
                 "inputSchema": { "type": "object", "properties": {
                     "kind": { "type": "string", "enum": ["docs", "sheets", "slides", "all"] },
-                    "name": { "type": "string", "description": "Words in the document's name." } } }
+                    "name": { "type": "string", "description": "Words in the document's name, to narrow the list." } } }
             },
             {
                 "name": "mail",
-                "description": "The user's Gmail: recent mail newest first, or with needs_attention the mail worth their attention and replies they owe.",
+                "description": "The user's Gmail. With needs_attention, the mail Smart Jelly judged worth their attention (requests, bills, security, deadlines) \
+and replies they owe. Otherwise their recent mail, newest first: who wrote, the subject, when, and how it starts. Use for any question about their email or inbox.",
                 "inputSchema": { "type": "object", "properties": {
                     "needs_attention": { "type": "boolean" },
-                    "days": { "type": "number", "description": "1-30, default 7." },
-                    "about": { "type": "string", "description": "A sender, subject or words." } } }
+                    "days": { "type": "number", "description": "How many days back, 1 to 30. Default 7." },
+                    "about": { "type": "string", "description": "A sender, subject or words to narrow to." } } }
             },
             {
                 "name": "whats_true_now",
                 "description": "What is true NOW about one of the user's projects or pieces of work: what it is, who it is for, the current pitch or plan, \
-what was decided and when, what was replaced (old claim, new claim, dates) and open questions. Read it first before answering about a \
-project or writing anything for it; memories that disagree with it are older.",
+what was decided and when, what was replaced (old claim, new claim, dates) and open questions. Call it first before answering about a \
+project or writing anything for it (a script, pitch, email, post, plan), then search_memory for their recent words on it. A memory that disagrees with it is older, never current.",
                 "inputSchema": { "type": "object", "properties": { "about": { "type": "string", "description": "The project or piece of work, by name or in a few words." } }, "required": ["about"] }
             },
             {
@@ -310,7 +458,29 @@ fn hand_back_request(name: &str, args: &serde_json::Value) -> serde_json::Value 
     serde_json::json!({ "method": name, "task_id": text("task_id"), "summary": text("summary"), "result": text("result") })
 }
 
+/// A browser tool's answer: its words, and the page's picture when it took one.
+fn browser_result(v: &serde_json::Value) -> serde_json::Value {
+    let mut content = vec![serde_json::json!({ "type": "text", "text": v.get("text").and_then(|t| t.as_str()).unwrap_or("") })];
+    if let Some(data) = v.get("image").and_then(|i| i.as_str()) {
+        content.push(serde_json::json!({ "type": "image", "data": data, "mimeType": v.get("mime").and_then(|m| m.as_str()).unwrap_or("image/jpeg") }));
+    }
+    serde_json::json!({ "content": content, "isError": false })
+}
+
+/// Saving a spreadsheet goes with the browser's tools: by the run's key.
+const SAVE_SPREADSHEET: &str = "save_spreadsheet";
+
 fn call_tool(name: &str, args: &serde_json::Value) -> serde_json::Value {
+    if name.starts_with("browser_") || name == SAVE_SPREADSHEET || AGENT_TOOLS.contains(&name) {
+        let Some(key) = browser_key() else {
+            return text_result(&format!("There is no tool called {name:?}."), true);
+        };
+        return match ask(serde_json::json!({ "method": "browser", "key": key, "tool": name, "args": args })) {
+            Ok(v) if v.get("ok").and_then(|o| o.as_bool()) == Some(true) => browser_result(&v),
+            Ok(v) => text_result(v.get("error").and_then(|e| e.as_str()).unwrap_or("Smart Jelly refused the request"), true),
+            Err(e) => text_result(&e, true),
+        };
+    }
     let forwarded = if MEMORY_TOOLS.contains(&name) {
         Some(serde_json::json!({ "method": "tool", "name": name, "args": args }))
     } else if HAND_BACK_TOOLS.contains(&name) {
@@ -318,7 +488,7 @@ fn call_tool(name: &str, args: &serde_json::Value) -> serde_json::Value {
     } else if name == TELL_TOOL {
         Some(serde_json::json!({ "method": TELL_TOOL, "args": args }))
     } else {
-        None
+        ask_key().map(|key| serde_json::json!({ "method": "ask_tool", "key": key, "tool": name, "args": args }))
     };
     if let Some(req) = forwarded {
         return match ask(req) {
@@ -475,6 +645,32 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), n, "each tool once");
+    }
+
+    #[test]
+    fn the_browser_is_listed_only_for_a_run_smart_jelly_started() {
+        // Without the key (any app connected by the person) it is not there.
+        if browser_key().is_none() {
+            let list = tool_list();
+            assert!(!list["tools"].as_array().unwrap().iter().any(|t| { let n = t["name"].as_str().unwrap_or(""); n.starts_with("browser_") || n == SAVE_SPREADSHEET || AGENT_TOOLS.contains(&n) }));
+            assert_eq!(call_tool("plan", &serde_json::json!({ "lines": ["a"], "done_when": "b" }))["isError"], true);
+            assert_eq!(call_tool("browser_open", &serde_json::json!({ "url": "example.com" }))["isError"], true);
+            assert_eq!(call_tool(SAVE_SPREADSHEET, &serde_json::json!({ "title": "x", "columns": ["a"], "rows": [["1"]] }))["isError"], true);
+        }
+        let names: Vec<String> = browser_tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(names.len(), 17 + AGENT_TOOLS.len());
+        assert!(names.iter().all(|n| n.starts_with("browser_") || n == SAVE_SPREADSHEET || AGENT_TOOLS.contains(&n.as_str())));
+        assert!(AGENT_TOOLS.iter().all(|t| names.iter().any(|n| n == t)), "each agent tool is listed");
+        let v = browser_result(&serde_json::json!({ "ok": true, "text": "page", "image": "abc", "mime": "image/jpeg" }));
+        assert_eq!(v["content"][1]["type"], "image");
+    }
+
+    #[test]
+    fn ask_jellys_tools_are_added_once_each() {
+        let mut list = serde_json::json!({ "tools": [{ "name": "search_memory" }] });
+        add_unlisted(&mut list, vec![serde_json::json!({ "name": "draft_email" }), serde_json::json!({ "name": "search_memory" }), serde_json::json!({ "name": "" })]);
+        let names: Vec<&str> = list["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["search_memory", "draft_email"]);
     }
 
     #[test]

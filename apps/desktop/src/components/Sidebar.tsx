@@ -10,6 +10,7 @@ import type { Agent, ChatSummary, GuardState, NavView } from "../types";
 import { AgentJelly, distinctTints, nextTint } from "./AgentJelly";
 import { useAgentActions, AgentMenu, AgentRenameInput } from "./AgentActions";
 import { onPlan, planNow, refreshPlan } from "../lib/plan";
+import { useNoAccount } from "../lib/accountMode";
 import { Moon } from "./Dream";
 
 const TINT_SENT = new Set<string>();
@@ -128,7 +129,18 @@ function AgentRow({ agent: a, active, news, onOpen, onChanged }: { agent: Agent;
     window.addEventListener("mousedown", close);
     return () => window.removeEventListener("mousedown", close);
   }, [actions.menu]);
-  if (actions.renaming) return <AgentRenameInput actions={actions} className="cg-chat-rename ag-rename" />;
+  // Renamed in place: the row keeps its jelly and the box takes the
+  // name's spot, so nothing jumps (owner, 2026-12-11: "fix this UI").
+  if (actions.renaming) {
+    return (
+      <div className="cg-chat-row ag-row-wrap is-renaming">
+        <div className="ag-row is-renaming">
+          <AgentJelly mark={a.mark} logo={a.is_default} size={30} state="idle" />
+          <span className="ag-row-text"><AgentRenameInput actions={actions} className="ag-row-rename" /></span>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={`cg-chat-row ag-row-wrap${active ? " is-active" : ""}`} ref={rowRef}>
       <button type="button" className={`ag-row${active ? " is-active" : ""}`} onClick={onOpen}>
@@ -177,7 +189,10 @@ export function Sidebar({
   // than that sends nothing, which reads as included.
   const [plan, setPlan] = useState(planNow());
   useEffect(() => { void refreshPlan(); return onPlan(setPlan); }, []);
-  const agentsIncluded = plan?.agents_included !== false;
+  // No account: agents live on this computer and no plan applies, even
+  // with a plan left from an earlier sign-in.
+  const noAccount = useNoAccount();
+  const agentsIncluded = noAccount || plan?.agents_included !== false;
   const shown = (key: NavView) => {
     const f = VIEW_FEATURE[key];
     return !f || on(f);

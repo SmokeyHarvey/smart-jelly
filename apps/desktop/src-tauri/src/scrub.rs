@@ -820,13 +820,25 @@ pub fn log_content(label: &str, body: &str) {
 /// PAN and IBAN shapes, and a one-time code near a word that says so.
 /// The ledger (`egress.rs`) records what left, so it records this.
 pub fn for_model(input: &str) -> String {
+    for_model_keeping(input, "")
+}
+
+/// `for_model`, except that an email address the person wrote themselves
+/// in `theirs` goes as written: they told their own agent "use
+/// hello@smartjelly.ai" and it arrived as "[email]" (owner, 2026-12-10:
+/// "I told it exactly to use hello@smartjelly.ai. Still it is asking me
+/// which email to use"). Any other address is still hidden.
+pub fn for_model_keeping(input: &str, theirs: &str) -> String {
+    let kept: std::collections::HashSet<String> = email_pattern().find_iter(theirs).map(|m| m.as_str().to_lowercase()).collect();
     let mut text = scrub(input).text;
     text = credential_assignment_pattern().replace_all(&text, "$1: [redacted]").into_owned();
     text = one_time_code_near_word_pattern().replace_all(&text, "$1[redacted]").into_owned();
     text = long_hex_pattern().replace_all(&text, "[redacted]").into_owned();
     text = pan_pattern().replace_all(&text, "[redacted]").into_owned();
     text = iban_pattern().replace_all(&text, "[redacted]").into_owned();
-    text = email_pattern().replace_all(&text, "[email]").into_owned();
+    text = email_pattern()
+        .replace_all(&text, |c: &regex::Captures| if kept.contains(&c[0].to_lowercase()) { c[0].to_string() } else { "[email]".to_string() })
+        .into_owned();
     crate::export::mask_phone_numbers_for_model(&text)
 }
 
@@ -887,6 +899,13 @@ mod for_model_tests {
         }
         assert!(sent.contains("[email]") && sent.contains("[phone ending"), "{sent}");
         assert!(sent.contains("password: [redacted]"), "{sent}");
+    }
+
+    #[test]
+    fn an_address_the_person_wrote_goes_and_others_stay_hidden() {
+        let sent = for_model_keeping("THE MESSAGE: use Hello@SmartJelly.ai for Search Console\n\nKNOWN: Asha is asha@northwind.co", "use Hello@SmartJelly.ai for Search Console");
+        assert!(sent.contains("Hello@SmartJelly.ai") && !sent.contains("asha@northwind.co") && sent.contains("[email]"), "{sent}");
+        assert_eq!(for_model_keeping("mail hello@smartjelly.ai", ""), "mail [email]");
     }
 
     #[test]

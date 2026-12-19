@@ -374,6 +374,24 @@ fn answer(app: &AppHandle, req: &serde_json::Value, cloud: Option<crate::agent_a
             let _ = app.emit("mcp-client-seen", client);
         }
     }
+    // The agents' browser, for a run Smart Jelly started itself with no
+    // account: allowed by the key it gave that run, never from the cloud.
+    if method == "browser" {
+        return if cloud.is_some() { serde_json::json!({ "ok": false, "error": "The browser is only for work Smart Jelly started on this computer." }) } else { crate::local_browser::from_relay(app, req) };
+    }
+    // Ask Jelly's own tools for one answer its AI app is giving
+    // (`own_engine::Acting`): by the key that answer gave, never from the cloud.
+    if method == "ask_tools" || method == "ask_tool" {
+        if cloud.is_some() {
+            return serde_json::json!({ "ok": false, "error": "These tools are only for an answer Smart Jelly started on this computer." });
+        }
+        let key = req.get("key").and_then(|k| k.as_str()).unwrap_or("");
+        if method == "ask_tools" {
+            return serde_json::json!({ "ok": true, "tools": crate::own_engine::act_tools(key) });
+        }
+        let tool = req.get("tool").and_then(|t| t.as_str()).unwrap_or("");
+        return crate::own_engine::act_call(key, tool, req.get("args").unwrap_or(&serde_json::Value::Null));
+    }
     // What the person allowed this app in its Manage dialog:
     // a switch that is off refuses that kind of request.
     let why = match cloud {

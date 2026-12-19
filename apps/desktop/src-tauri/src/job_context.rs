@@ -227,7 +227,11 @@ pub struct Picks {
 }
 
 /// Chooses, from what was gathered, the context a job is handed.
-const PICK_SYSTEM: &str = crate::named_prompt!("job_context.pick_system", "You choose the background a coding tool gets with a job. Input: JOB, THEIR WORDS (the person's request) and numbered lists: A (their chat lines), M (their memory), S (skills and briefs), J (earlier jobs here), C (recent commits). Pick only items that matter for this job. Picking none is fine.\n\nReply with JSON only: {\"A\": [numbers], \"M\": [numbers], \"S\": [numbers], \"J\": [numbers], \"C\": [numbers]}, best first, at most 4 A, 10 M, 3 S, 8 J and 6 C.");
+const PICK_SYSTEM: &str = crate::named_prompt!("job_context.pick_system", "You prepare a coding job for a person's coding tool by choosing the background it gets. Input: the JOB (what the tool is asked to do), THEIR WORDS (what the person said when they asked), and numbered candidates: A (their lines in the agent's chat today, some about other jobs), M (their preferences, lessons and rules from memory), S (saved ways of doing jobs: this agent's own skills, every other skill Jelly has learned for this person, and briefs of their ongoing work), J (what earlier jobs in this project did and learned), C (recent commits in the project).\n\
+\n\
+Pick only what bears on THIS change: their lines that ask for or shape this job, a rule the change must follow, a decision it must respect, an earlier job on the same thing or the same part of the product, a lesson about how this project builds or where things live, a skill for this kind of job, a commit that touched the same feature. Leave out everything about other topics, however true. When nothing in a list bears on it, pick none from that list.\n\
+\n\
+Reply with JSON only: {\"A\": [numbers], \"M\": [numbers], \"S\": [numbers], \"J\": [numbers], \"C\": [numbers]}, most relevant first, at most 4 A, 10 M, 3 S, 8 J and 6 C.");
 
 /// The model's picks; None when it couldn't be asked.
 fn pick(job: &str, g: &Gathered) -> Option<Picks> {

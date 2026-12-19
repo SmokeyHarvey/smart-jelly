@@ -362,7 +362,7 @@ fn worker_loop(app: AppHandle, running: Arc<AtomicBool>) {
             // embedding jobs wait, untried, and run once something can.
             // Failing them asked again every minute for ever, and search
             // works on the words meanwhile.
-            if !crate::openai::is_available() {
+            if !crate::openai::can_embed() {
                 let held = storage.hold_jobs_of_kind(KIND_EMBED_EVENT, &[job.id], now_ms() + EMBED_HOLD_MS);
                 if !embeds_held {
                     println!("[jobs] no way to embed yet -- {held} embedding job(s) wait");
@@ -597,6 +597,10 @@ fn run_job(app: &AppHandle, job: &Job) -> Result<(), String> {
             let Some((app_name, title, digest)) = storage.conversation_digest(conversation_id, 30) else {
                 return Ok(());
             };
+            // Such a chat already kept is no one chat either (conversations.rs).
+            if title.trim().eq_ignore_ascii_case(app_name.trim()) {
+                return Ok(());
+            }
             // The world model must not fill with strangers. A channel the
             // reader isn't addressed in taught the world view ~90%
             // irrelevant entities (live 2026-09-06) -- so digest only
@@ -964,6 +968,33 @@ mod tests {
                 {
                     continue;
                 }
+                // The phone on the home Wi-Fi with no server (phone_lan.rs):
+                // the pairing link and the page's own address on this Mac's
+                // local network, which has no certificates. Nothing is
+                // fetched by it.
+                if path.file_name().and_then(|n| n.to_str()) == Some("phone_lan.rs") && code.contains("const HTTP: &str = \"http://\";") {
+                    continue;
+                }
+                // The agents' browser with no account (local_browser.rs):
+                // a bare host the agent opens is read as https, as a
+                // browser's address bar does. Nothing is fetched by it.
+                if path.file_name().and_then(|n| n.to_str()) == Some("local_browser.rs") && code.contains("const HTTPS: &str = \"https://\";") {
+                    continue;
+                }
+                // A connector the person adds by a bare host (connectors.rs
+                // `reached_by`) is read as https; nothing is fetched by it
+                // (owner, 2026-12-12: "provide every app connection which
+                // has automation/mcp/api option open").
+                if path.file_name().and_then(|n| n.to_str()) == Some("connectors.rs") && code.contains("const HTTPS: &str = \"https://\";") {
+                    continue;
+                }
+                // The yes card's Open button (actions.rs `first_link`): the
+                // link a connected app gives back for what it made, read
+                // from its answer. Nothing is fetched by it (owner,
+                // 2026-12-12: "go with A").
+                if path.file_name().and_then(|n| n.to_str()) == Some("actions.rs") && code.contains("const HTTPS: &str = \"https://\";") {
+                    continue;
+                }
                 // Claude Code's official install command (coding_setup.rs):
                 // text shown for the person to copy
                 // into Terminal when the tool isn't installed. The app never
@@ -1013,6 +1044,25 @@ mod tests {
                 // entry rather than a prefix match on the host, so a new
                 // OpenAI endpoint still has to be added here deliberately.
                 if code.contains("https://api.openai.com/v1/embeddings") {
+                    continue;
+                }
+                // Pictures with no account (local_images.rs, owner
+                // 2026-12-11: "The open app should not lack with anything";
+                // 2026-12-12: "any ai key"): only with the person's own key
+                // for pictures (OpenAI, Google or xAI), sent only what is to
+                // be drawn, and each service's list of models to tell a
+                // pasted key's service. Pinned per address, in that file.
+                if path.file_name().and_then(|n| n.to_str()) == Some("local_images.rs")
+                    && [
+                        "const OPENAI_IMAGES_URL: &str = \"https://api.openai.com/v1/images/generations\";",
+                        "const OPENAI_MODELS_URL: &str = \"https://api.openai.com/v1/models\";",
+                        "const GOOGLE_API: &str = \"https://generativelanguage.googleapis.com/v1beta/\";",
+                        "const XAI_IMAGES_URL: &str = \"https://api.x.ai/v1/images/generations\";",
+                        "const XAI_IMAGE_MODELS_URL: &str = \"https://api.x.ai/v1/image-generation-models\";",
+                    ]
+                    .iter()
+                    .any(|a| code.contains(a))
+                {
                     continue;
                 }
                 // The Responses API, added 2026-09-30 for one thing: the
@@ -1121,6 +1171,33 @@ mod tests {
                 if file == "meeting_brief.rs"
                     && (code.contains("w.starts_with(\"https://meet.google.com/\")") || code.contains("Their company's website is most likely https://{d}"))
                 {
+                    continue;
+                }
+                // The open app's one voice key (voice_key.rs, owner
+                // 2026-12-12: "a general voice model key where user can add
+                // any key of his choice for voice"): straight to the service
+                // the person chose, with their key. Only those services' API hosts.
+                if file == "voice_key.rs"
+                    && code.trim_start().starts_with("const ")
+                    && ["\"https://api.deepgram.com/v1/", "\"https://api.openai.com/v1/", "\"https://api.elevenlabs.io/v1/", "\"https://api.fish.audio/"].iter().any(|h| code.contains(h))
+                {
+                    continue;
+                }
+                // A deck's pictures with no account (deck.rs, owner
+                // 2026-12-13: "they should be able to do all the things they
+                // can do with main app"): put in the person's own Google
+                // Drive, fetched by Slides from Drive's link while the deck
+                // is built, then deleted. Pinned per address, in that file.
+                if file == "deck.rs"
+                    && ["const DRIVE_FETCH: &str = \"https://drive.google.com/uc?export=download&id=\";", "const DRIVE_UPLOAD: &str = \"https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id\";"].iter().any(|a| code.contains(a))
+                {
+                    continue;
+                }
+                // Photos for an article and Look's real pictures with no
+                // account (screen_look.rs, same owner words): Openverse's
+                // search of openly licensed pictures, which needs no key;
+                // only the search words are sent. Pinned, in that file.
+                if file == "screen_look.rs" && code.contains("const OPENVERSE_SEARCH: &str = \"https://api.openverse.org/v1/images/\";") {
                     continue;
                 }
                 if matches!(file.as_ref(), "google_auth.rs" | "google_sync.rs" | "actions.rs" | "deck.rs")

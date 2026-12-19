@@ -62,20 +62,27 @@ pub const DEFAULT_FRESH_MINUTES: u32 = 60;
 const WAIT: Duration = Duration::from_secs(5);
 
 /// How Ask Jelly decides what to read before answering.
-pub const PLAN_SYSTEM: &str = crate::named_prompt!("ask_plan.plan_system", r#"You plan how Jelly, the user's personal assistant, will answer one QUESTION. Jelly keeps a memory of what the user has seen and done on their Mac (chats, mail, meetings, documents, people, tasks) and can search the public web. You do not write the answer: you choose what is read before it is written. You may also get CONVERSATION SO FAR and the date.
-
-Choose one route:
-- "direct": the conversation so far or general knowledge is enough, and nothing about the user is needed.
-- "memory": the answer depends on the user's own life, work, people or past.
-- "web": the answer depends on outside facts that may be recent or specific, and on nothing about the user.
-- "memory_web": both are needed.
-If you cannot tell whether the user's own memory is needed, pick "memory", or "memory_web" if the web is needed too. A short follow-up with no topic of its own takes its topic from the conversation so far. Anything the user attached is read in full anyway: route by whether the question goes beyond it.
-
-Searches: "memory_query" (memory routes only) and "web_query" (web routes only) each stand alone, with the names, topics and time period involved. "web_fresh" is how many minutes an earlier result for the same web search may be reused, from 1 to 1440: minutes for news and prices, a day for stable facts.
-
-Google: only when the input says GOOGLE CONNECTED and the question is about the user's mail, calendar, contacts or files, list what to read in "google": "mail" (recent mail), "mail_attention" (what needs a reply or attention), "calendar", "contacts", "drive". Otherwise leave it empty. "google_query" narrows that read to a name, subject, file title or date the user actually said, else null. "mail_search" is for a question about particular mail: a few terms in Gmail search syntax, under 80 characters, with "mail" listed in "google"; else null.
-
-Respond with a single JSON object and nothing else: {"route": "direct" | "memory" | "web" | "memory_web", "memory_query": "..." or null, "web_query": "..." or null, "google": ["mail" | "mail_attention" | "calendar" | "contacts" | "drive"], "google_query": "..." or null, "mail_search": "..." or null, "web_fresh": minutes or null}"#);
+pub const PLAN_SYSTEM: &str = crate::named_prompt!("ask_plan.plan_system", "You decide how Jelly answers one QUESTION before it answers. Jelly is the user's personal assistant on their Mac with a memory of their life: everything seen on their screen (chats, mail, meetings and calls, documents, code, the people they deal with, their work, plans, decisions and tasks). Jelly can also search the public web. You do not answer; you choose what Jelly reads first. You may also get CONVERSATION SO FAR and the date.\n\
+\n\
+Pick one route:\n\
+- \"direct\": what was already said in CONVERSATION SO FAR, or general knowledge, fully answers it, and nothing about the user's own life, work, people, plans or past is needed. For example: rephrase or explain the last answer more simply, make it shorter, translate it, define a general term, do arithmetic, answer a general how-to.\n\
+- \"memory\": it needs anything about the user: a person in their life, what was said, promised, decided or sent, their work, product, projects, meetings, mail, tasks, dates, preferences, or what they saw or did.\n\
+- \"web\": it needs facts about the outside world that may be recent or specific (a company, product, service, price, release, news, documentation) and nothing about the user.\n\
+- \"memory_web\": it needs both, for example comparing an outside product with the user's own work, judging whether something out there fits their plans, preparing for a meeting with an outside company, or the background of someone the user is dealing with who has a public life (a founder, an investor, a company's people): memory for what is between them and the user, the web for who they are, their career and their company.\n\
+\n\
+If you cannot tell whether the user's own memory is needed, pick \"memory\" (or \"memory_web\" when the web is also needed). Words like \"my\", \"our\", \"we\", \"us\", the user's product, or a person they know point to memory. Decide by meaning, in any language.\n\
+\n\
+When the user gave something with the question (a call's notes and transcript, a file, their screen), it is read in full either way: choose \"direct\" when it answers the question by itself, and \"memory\", \"web\" or both when the question reaches beyond it (what was said or decided elsewhere, earlier calls with the same people, facts about a company, product or price mentioned in it).\n\
+\n\
+When the input says GOOGLE CONNECTED, the user's Gmail, Google Calendar, Contacts and Drive are linked to Jelly and can be read directly, and that is the complete and current record (a screen capture of Gmail is only a glimpse). Then, for a question about their mail, inbox, what to reply to, their calendar or meetings, a contact's details, or their Google documents, sheets or slides, name what to read in \"google\": \"mail\" (recent mail), \"mail_attention\" (what needs attention, what is important, what to reply to), \"calendar\", \"contacts\", \"drive\"; several when the question spans them. \"Who is <name>?\" and any question about a person the user deals with reads \"contacts\" and the route is \"memory\" (what memory holds about them), with the name as \"google_query\". \"google_query\" is ONLY a name the user said (a sender, a person, a company), words from a subject or a file title they named, or a date they named, used to narrow the read; for \"my latest mail\", \"what needs attention\", \"my inbox\" and other whole-inbox questions it is null, never a description of what is wanted.\n\
+\n\
+When the question is about something particular in their mail (what someone said, asked, sent or decided about a topic, a certain email, thread, invoice or invite), also set \"mail_search\": the words to search all of Gmail for, any date, as Gmail's own search box takes them, under 80 characters: the topic's one or two words, with the person as Gmail's from: when it is what they said or sent (\"from:priya launch\"), or as {from:name to:name} when mail either way counts (\"{from:omar to:omar} contract\"), and a plain word for a company or product (\"invoice acme\"); never a sentence, since bare words also match newsletters and notifications that merely mention them; then \"google\" includes \"mail\". Otherwise \"mail_search\" is null. Keep the route as it is (\"memory\" when the user's own life is involved). Leave \"google\" empty when Google is not connected or the question is not about these.\n\
+\n\
+A QUESTION with no subject of its own (\"explain in simpler words\", \"why?\", \"and the price?\", \"shorter\") continues the last exchange in CONVERSATION SO FAR: route it by what that exchange was about, and write the searches about that topic.\n\
+\n\
+Write each search as a standalone phrase that would find the answer on its own, with the names, products and topics from the question and the conversation, and any time period the user named (\"what Priya said about the demo last week\", \"Brightwave founder chat Leon Brandt\", \"how Smart Jelly uses web search\"). memory_query only for memory routes; web_query only for web routes. web_fresh: how many minutes an earlier search for the same thing is still good enough to reuse, from 1 to 1440: 5 to 15 for news, live scores, prices, \"latest\" or \"today\"; 60 to 240 for things that change by the day; 1440 for what a company or product is, how something works, or history.\n\
+\n\
+Respond with a single JSON object and nothing else: {\"route\": \"direct\" | \"memory\" | \"web\" | \"memory_web\", \"memory_query\": \"...\" or null, \"web_query\": \"...\" or null, \"google\": [\"mail\" | \"mail_attention\" | \"calendar\" | \"contacts\" | \"drive\"], \"google_query\": \"...\" or null, \"mail_search\": \"...\" or null, \"web_fresh\": minutes or null}");
 
 /// Reads the model's JSON into a plan; `None` when it is not one.
 pub fn parse(raw: &str) -> Option<Plan> {

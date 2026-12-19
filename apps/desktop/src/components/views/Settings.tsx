@@ -1,5 +1,5 @@
 import { SettingsDream } from "../Dream";
-import { APP_NAME } from "../../lib/appName";
+import { APP_NAME, OPEN_BUILD } from "../../lib/appName";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { SettingCard, SettingRow } from "./SettingsRows";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -53,6 +53,14 @@ export function settingsSectionFrom(s: string): SettingsSection {
   return (OLD[s] ?? s) as SettingsSection;
 }
 
+/// The open build syncs nothing: it says what works and names the app
+/// that syncs (owner, 2026-12-13).
+const DEVICES_BLURB = OPEN_BUILD
+  ? "Your phone works with Jelly on the same Wi-Fi. Smart Jelly, the app from our website, adds your other devices, in sync."
+  : "Everything you do on one device shows on the others: chats, notes, tasks and your agents' work.";
+/// The open build has no account or plan.
+const ACCOUNT_BLURB = OPEN_BUILD ? "The app's version, its updates and the activity log." : "Who is signed in, your plan and what is used this month.";
+
 interface Section {
   key: SettingsSection;
   label: string;
@@ -93,18 +101,18 @@ const GROUPS: { label: string; items: Section[] }[] = [
       { key: "apps", label: "Connected apps", title: "Connected apps", blurb: "Connect an app once. Then choose which agents may use it.", icon: "memory", index: "connect app apps catalogue coding code claude codex repositories repository pull request notion linear github stripe atlassian jira confluence asana sentry supabase cloudflare intercom hubspot canva clueso video gmail calendar contacts drive custom connector which agents may use it" },
       { key: "line", label: "Jelly on iMessage", title: "Jelly on iMessage", blurb: "Text Jelly from your phone; it answers from your memory and does things in its own browser.", icon: "compose", feature: "line", index: "imessage phone text message number link code unlink jelly on imessage" },
       // Computers and phones together.
-      { key: "phone", label: "Your devices", title: "Your devices", blurb: "Everything you do on one device shows on the others: chats, notes, tasks and your agents' work.", icon: "display", index: "your devices phone iphone android tablet pair add a phone qr code home screen mobile app computer mac windows pc add this computer code sync" },
+      { key: "phone", label: "Your devices", title: "Your devices", blurb: DEVICES_BLURB, icon: "display", index: "your devices phone iphone android tablet pair add a phone qr code home screen mobile app computer mac windows pc add this computer code sync" },
       { key: "google", label: "Google apps", title: "Google apps", blurb: `Gmail, Calendar, Contacts and Drive, read to this ${OS.computer}.`, icon: "plus", feature: "google_apps", index: "google gmail calendar contacts drive connect disconnect" },
       { key: "calendly", label: "Calendly", title: "Calendly", blurb: `Meetings people book with you, read to this ${OS.computer}.`, icon: "history", index: "calendly booking bookings meetings schedule connect disconnect" },
       { key: "supermemory", label: "Supermemory", title: "Supermemory", blurb: `Your Supermemory, searched when you ask and read to this ${OS.computer}.`, icon: "layers", index: "supermemory memory connect disconnect documents notion search keep a copy save bring import" },
       // Its own page: the one place memory is imported.
-      { key: "import", label: "Import memory", title: "Import memory", blurb: "Add what your AI apps, files and other apps already know about you.", icon: "arrow-down", index: "import memory bring chatgpt claude grok gemini another ai app supermemory granola wispr flow meeting notes export dictation history agent memory file csv zip paste notes transcripts" },
+      { key: "import", label: "Import memory", title: "Import memory", blurb: "Add what your AI apps, files and other apps already know about you.", icon: "arrow-down", index: "import memory bring chatgpt claude grok gemini another ai app supermemory granola wispr flow meeting notes export dictation history agent memory file csv zip paste notes transcripts smart jelly bring over copy" },
       { key: "edits", label: "Edits", title: "Edits", blurb: `Your agents cut videos in Instagram's Edits app, on this ${OS.computer}.`, icon: "video", index: "edits instagram video reel clips export captions agent token automation" },
       { key: "applenotes", label: "Apple Notes", title: "Apple Notes", blurb: "Today, written as a journal entry. Your recent notes are read only when you ask.", icon: "notes", feature: "apple_notes", index: "apple notes journal export read recent notes to-dos" },
       { key: "otherapps", label: "What AI apps can see", title: "What AI apps can see", blurb: "How much the agents, AI apps and IDEs you connect can see.", icon: "memory", feature: "mcp", index: "mcp sharing titles standard everything stop other apps" },
       { key: "agents", label: "Agents, AI & apps", title: "Agents, AI & apps", blurb: `${APP_NAME} works with the agents, AI apps, IDEs and apps you already use. Each one sees your tasks and hands work back for your OK.`, icon: "bot", index: "agents ai apps ide ides chatgpt claude code cursor visual studio code vs code codex edits connect manage disconnect set up" },
       { key: "logins", label: "Logins", title: "Logins", blurb: "Passwords your agents use to sign in to sites while they do your tasks.", icon: "lock", index: `logins passwords sign in saved login username email ${onOs("keychain", "credential manager")} 1password bitwarden password manager` },
-      { key: "ownkeys", label: "Your own keys", title: "Your own keys", blurb: `Use ${APP_NAME} with your own OpenAI and Deepgram keys, with no app limits.`, icon: "feather", index: "openai deepgram api key model relay byok" },
+      { key: "ownkeys", label: "Your own keys", title: "Your own keys", blurb: OPEN_BUILD ? "Your own AI, voice and image keys." : `Use ${APP_NAME} with your own OpenAI and Deepgram keys, with no app limits.`, icon: "feather", index: "openai deepgram api key model relay byok voice image key" },
     ],
   },
 ];
@@ -124,7 +132,7 @@ interface Page {
 
 const PAGES: Page[] = [
   { key: "general", label: "General", title: "General", blurb: "Appearance, startup, and every key the app answers to.", icon: "settings", parts: ["general", "shortcuts"] },
-  { key: "account", label: "Account & plan", title: "Account & plan", blurb: "Who is signed in, your plan and what is used this month.", icon: "signout", parts: ["account", "usage"] },
+  { key: "account", label: "Account & plan", title: "Account & plan", blurb: ACCOUNT_BLURB, icon: "signout", parts: ["account", "usage"] },
   // The credits used, by day, kind and agent.
   { key: "credits", label: "Usage", title: "Usage", blurb: "The credits Jelly and your agents used.", icon: "chart", parts: ["credits"] },
   { key: "thinks", label: "How Jelly thinks", title: "How Jelly thinks", blurb: "What does Jelly's reasoning, and where your words go.", icon: "activity", parts: ["thinks", "ownkeys"] },
@@ -136,7 +144,7 @@ const PAGES: Page[] = [
   { key: "privacy", label: "Privacy", title: "Privacy", blurb: "What Jelly reads, and what is kept.", icon: "eye", parts: ["privacy", "cloud"] },
   { key: "permissions", label: "Permissions", title: "Permissions", blurb: `What ${onOs("macOS", "Windows")} lets ${APP_NAME} do on this ${OS.computer}.`, icon: "shield", parts: ["permissions"] },
   // The computers and phones on the account, and adding a computer.
-  { key: "phone", label: "Your devices", title: "Your devices", blurb: "Everything you do on one device shows on the others: chats, notes, tasks and your agents' work.", icon: "display", parts: ["phone"] },
+  { key: "phone", label: "Your devices", title: "Your devices", blurb: DEVICES_BLURB, icon: "display", parts: ["phone"] },
   // A catalogue of
   // apps that connect by their own connector or Jelly's own connection.
   { key: "apps", label: "Connected apps", title: "Connected apps", blurb: "Connect an app once. Then choose which agents may use it.", icon: "memory", parts: ["apps", "line", "google", "calendly", "supermemory", "applenotes", "otherapps"] },

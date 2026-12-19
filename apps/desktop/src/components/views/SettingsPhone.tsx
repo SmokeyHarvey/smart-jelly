@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type PhoneDevice, type PhonePairing, type PhoneWaiting } from "../../lib/tauri";
 import { SettingCard, SettingRow } from "./SettingsRows";
+import { useNoAccount } from "../../lib/accountMode";
+import { OS } from "../../lib/os";
+import { OPEN_BUILD } from "../../lib/appName";
 
 /// Settings › Connected apps › Smart Jelly on your phone. "Add a phone" shows a QR
 /// with Jelly in its middle for ten minutes, with the steps and a
@@ -12,7 +15,9 @@ import { SettingCard, SettingRow } from "./SettingsRows";
 /// and five wrong tries end the request. Then it shows as paired, with New
 /// in the list. The phones each have Remove, and Remove
 /// all signs every one out. The store apps are coming; the phone's browser
-/// is the way today.
+/// is the way today. With no account (the open build) this computer is the
+/// phone's relay on the home Wi-Fi (phone_lan.rs; owner, 2026-12-12), and
+/// the card says so.
 
 function day(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -97,6 +102,8 @@ export function PhoneCard() {
   const [note, setNote] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const alive = useRef(true);
+  /// No server: the phone works on the same Wi-Fi as this computer.
+  const wifi = useNoAccount();
 
   const read = () => void api.phoneDevices().then((d) => alive.current && setDevices(d)).catch((e) => alive.current && setNote(String(e)));
 
@@ -251,14 +258,20 @@ export function PhoneCard() {
                     <li><i>3</i>Your phone shows four numbers. Type them here, then press Allow.</li>
                   </ol>
                   <div className="ph-ways">
-                    <div className="ph-way">
-                      <b><svg {...ICON}><path d="M10 3v9.5M6 9l4 4 4-4M4 16.5h12" /></svg>In the Smart Jelly app</b>
-                      <p>For iPhone and Android.</p>
-                      <span className="ph-soon">Coming soon</span>
-                    </div>
+                    {!wifi && (
+                      <div className="ph-way">
+                        <b><svg {...ICON}><path d="M10 3v9.5M6 9l4 4 4-4M4 16.5h12" /></svg>In the Smart Jelly app</b>
+                        <p>For iPhone and Android.</p>
+                        <span className="ph-soon">Coming soon</span>
+                      </div>
+                    )}
                     <div className="ph-way">
                       <b><svg {...ICON}><circle cx="10" cy="10" r="7" /><path d="M3 10h14M10 3c2 2 2.8 4.4 2.8 7s-.8 5-2.8 7c-2-2-2.8-4.4-2.8-7S8 5 10 3z" /></svg>In your phone's browser</b>
-                      <p>No app needed. The camera opens Smart Jelly in Safari or Chrome. Add it to your Home Screen to keep it.</p>
+                      <p>
+                        {wifi
+                          ? `No app needed. Your phone must be on the same Wi-Fi as this ${OS.computer}. The camera opens Smart Jelly in Safari or Chrome. Add it to your Home Screen to keep it.`
+                          : "No app needed. The camera opens Smart Jelly in Safari or Chrome. Add it to your Home Screen to keep it."}
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -300,7 +313,7 @@ export function PhoneCard() {
               </span>
               <div className="ph-done-text">
                 <h4>{pair.device.name} is paired</h4>
-                <p>Your tasks, agents and approvals are on it now.</p>
+                <p>{wifi ? `Your tasks, agents and approvals are on it now. It works while your phone is on the same Wi-Fi as this ${OS.computer} and Smart Jelly is open.` : "Your tasks, agents and approvals are on it now."}</p>
               </div>
               <button type="button" className="set-row-button is-primary" onClick={() => setPair(null)}>Done</button>
             </div>
@@ -353,6 +366,14 @@ export function PhoneCard() {
               control={<button type="button" className="set-row-action" onClick={() => setAskAll(true)}>Remove all</button>}
             />
           )
+        )}
+        {wifi && devices && (
+          <div className="set-note">
+            Your phone works while it is on the same Wi-Fi as this {OS.computer} and Smart Jelly is open. {OPEN_BUILD
+              // The open build names the app that adds these (owner, 2026-12-13).
+              ? "Smart Jelly, the app from our website, adds your phone away from home, talking to Jelly on it and notifications."
+              : "Talking to Jelly and notifications on the phone need a Smart Jelly account."}
+          </div>
         )}
         {!devices && !note && <div className="set-note">Checking…</div>}
         {note && <div className="set-note">{note}</div>}

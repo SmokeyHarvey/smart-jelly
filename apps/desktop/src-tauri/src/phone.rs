@@ -104,6 +104,10 @@ fn phone_origin(body: &serde_json::Value) -> String {
 #[tauri::command]
 pub async fn phone_pair(app: AppHandle) -> Result<PhonePairing, String> {
     use base64::Engine as _;
+    // No server: this Mac is the relay, on the home Wi-Fi (phone_lan.rs).
+    if crate::own_ai::server_off() {
+        return crate::phone_lan::pair(app).await;
+    }
     let token = crate::backend::session_token().ok_or(crate::own_ai::or_account("Sign in first."))?;
     let (mk, ps) = blocking(&app, |a| {
         let mac = crate::phone_e2e::mac_key()?;
@@ -125,7 +129,10 @@ pub async fn phone_pair(app: AppHandle) -> Result<PhonePairing, String> {
 }
 
 #[tauri::command]
-pub async fn phone_devices() -> Result<Vec<PhoneDevice>, String> {
+pub async fn phone_devices(app: AppHandle) -> Result<Vec<PhoneDevice>, String> {
+    if crate::own_ai::server_off() {
+        return blocking(&app, |a| crate::phone_lan::devices(&a.state::<Storage>())).await;
+    }
     let token = crate::backend::session_token().ok_or(crate::own_ai::or_account("Sign in first."))?;
     let body = answer_of(client().get(format!("{}/devices", base())).bearer_auth(token).send().await).await?;
     Ok(serde_json::from_value(body.get("devices").cloned().unwrap_or(Value::Null)).unwrap_or_default())
@@ -133,6 +140,9 @@ pub async fn phone_devices() -> Result<Vec<PhoneDevice>, String> {
 
 #[tauri::command]
 pub async fn phone_revoke(app: AppHandle, id: String) -> Result<(), String> {
+    if crate::own_ai::server_off() {
+        return blocking(&app, move |a| crate::phone_lan::revoke(&a.state::<Storage>(), &id)).await;
+    }
     let token = crate::backend::session_token().ok_or(crate::own_ai::or_account("Sign in first."))?;
     answer_of(client().post(format!("{}/revoke", base())).bearer_auth(token).json(&json!({ "id": id })).send().await).await?;
     // Gone here too, whatever the line says later.
@@ -201,6 +211,10 @@ pub async fn phone_check_code(app: AppHandle, id: String, code: String) -> Resul
 /// nothing of the person's (before, a phone that
 /// only claimed the code got memory, notes and Talk from the server).
 async fn phone_allow(id: &str) -> Result<(), String> {
+    // No server: Allow on this Mac is all there is (phone_lan.rs).
+    if crate::own_ai::server_off() {
+        return Ok(());
+    }
     let token = crate::backend::session_token().ok_or(crate::own_ai::or_account("Sign in first."))?;
     answer_of(client().post(format!("{}/allow", base())).bearer_auth(token).json(&json!({ "id": id })).send().await).await.map(|_| ())
 }
@@ -232,7 +246,10 @@ pub async fn phone_confirm(app: AppHandle, id: String, yes: bool, code: String) 
 /// Cancel on the Mac ends the code on the server too, so a phone that
 /// scans it later is turned away.
 #[tauri::command]
-pub async fn phone_pair_cancel() -> Result<(), String> {
+pub async fn phone_pair_cancel(app: AppHandle) -> Result<(), String> {
+    if crate::own_ai::server_off() {
+        return blocking(&app, |a| crate::phone_lan::cancel(&a.state::<Storage>())).await;
+    }
     let token = crate::backend::session_token().ok_or(crate::own_ai::or_account("Sign in first."))?;
     answer_of(client().post(format!("{}/pair/cancel", base())).bearer_auth(token).json(&json!({})).send().await).await.map(|_| ())
 }
@@ -240,6 +257,9 @@ pub async fn phone_pair_cancel() -> Result<(), String> {
 /// Remove all phones: every phone and tablet signed out.
 #[tauri::command]
 pub async fn phone_revoke_all(app: AppHandle) -> Result<(), String> {
+    if crate::own_ai::server_off() {
+        return blocking(&app, |a| crate::phone_lan::revoke_all(&a.state::<Storage>())).await;
+    }
     let token = crate::backend::session_token().ok_or(crate::own_ai::or_account("Sign in first."))?;
     answer_of(client().post(format!("{}/revoke", base())).bearer_auth(token).json(&json!({ "all": true })).send().await).await?;
     // Gone here too: every phone's key is forgotten on this Mac.
@@ -308,6 +328,9 @@ async fn answer_from_with(app: &AppHandle, op: &str, args: &Value, dev: &str, pa
             blocking(app, move |a| crate::phone_notes::edit(a, &a.state::<Storage>(), &id, &title, &body)).await.and_then(|r| r)
         }
         "agent_send" => agent_send(app, &s("agent_id"), &s("text"), &files_of(args, dev)).await,
+        // A photo or file from the phone on the home Wi-Fi, sealed like a
+        // question and kept here for the message that names it (phone_lan.rs).
+        "upload" if crate::own_ai::server_off() => crate::phone_lan::keep_given(dev, args),
         // A result's pictures, phone sized or full size.
         "pictures" => pictures(&s("agent_id"), args).await,
         // Asking Jelly and the thread, answered here and sent sealed, so a
@@ -349,6 +372,19 @@ pub async fn answer_sealed(app: &AppHandle, sealed: &Value) -> String {
 /// phone asked to see the answer word by word; each part goes back as it is written,
 /// sealed for that phone only, ahead of the whole sealed answer.
 pub async fn answer_sealed_streamed(app: &AppHandle, sealed: &Value, stream: Option<String>) -> String {
+    let to_line = stream.map(|id| -> PartSink { std::sync::Arc::new(move |n: u64, sealed: Value| {
+            crate::line::send_frame_public(json!({ "type": "part", "id": id, "n": n, "sealed": sealed }));
+        })
+    });
+    answer_sealed_to(app, sealed, to_line).await
+}
+
+/// Where each sealed part of an answer goes, with its number: the line's
+/// socket, or the phone itself on the home Wi-Fi (phone_lan.rs).
+pub type PartSink = std::sync::Arc<dyn Fn(u64, Value) + Send + Sync>;
+
+/// As `answer_sealed`, with each part sealed for the phone handed to `sink`.
+pub async fn answer_sealed_to(app: &AppHandle, sealed: &Value, sink: Option<PartSink>) -> String {
     let frame = sealed.clone();
     let opened = match blocking(app, move |a| crate::phone_e2e::open(&a.state::<Storage>(), &frame, crate::jobs::now_ms())).await {
         Ok(Ok(o)) => o,
@@ -360,7 +396,7 @@ pub async fn answer_sealed_streamed(app: &AppHandle, sealed: &Value, stream: Opt
     };
     // How long each tap waits on this Mac, for perf.log.
     let started = std::time::Instant::now();
-    let parts = stream.map(|id| part_sender(opened.part_sealer(), id));
+    let parts = sink.map(|to| part_sender(opened.part_sealer(), to));
     let plain = answer_from_with(app, &opened.op, &opened.args, &opened.dev, parts).await;
     let line = format!("[phone] {} answered in {} ms", opened.op, started.elapsed().as_millis());
     println!("{line}");
@@ -372,9 +408,9 @@ pub async fn answer_sealed_streamed(app: &AppHandle, sealed: &Value, stream: Opt
 /// enough to read as words arriving, without a frame per token.
 const PART_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// Sends the answer so far to the line, sealed, at most every `PART_EVERY`.
+/// Sends the answer so far to the phone, sealed, at most every `PART_EVERY`.
 /// What is held back is in the whole answer that follows.
-fn part_sender(sealer: crate::phone_e2e::PartSealer, id: String) -> Parts {
+fn part_sender(sealer: crate::phone_e2e::PartSealer, to: PartSink) -> Parts {
     let state = std::sync::Mutex::new((0u64, None::<std::time::Instant>));
     std::sync::Arc::new(move |so_far: &str| {
         let mut st = state.lock().unwrap();
@@ -385,7 +421,7 @@ fn part_sender(sealer: crate::phone_e2e::PartSealer, id: String) -> Parts {
         st.1 = Some(std::time::Instant::now());
         let text = crate::deliberation::plain_answer(so_far);
         let sealed = sealer.seal(st.0, json!({ "text": text }).to_string().as_bytes());
-        crate::line::send_frame_public(json!({ "type": "part", "id": id, "n": st.0, "sealed": sealed }));
+        to(st.0, sealed);
     })
 }
 
@@ -1409,6 +1445,10 @@ pub fn seal_fresh(bytes: &[u8]) -> Result<(Vec<u8>, [u8; 32]), String> {
 
 /// A sealed picture to the server for the phone; where it is kept.
 async fn send_out(sealed: Vec<u8>) -> Result<String, String> {
+    // No server: kept on this Mac for the phone on the Wi-Fi to fetch.
+    if crate::own_ai::server_off() {
+        return Ok(crate::phone_lan::keep_out(sealed));
+    }
     let token = crate::backend::session_token().ok_or(crate::own_ai::or_account("Sign in first."))?;
     let res = client().post(format!("{}/out", base())).bearer_auth(token).header("content-type", "application/octet-stream").body(sealed).send().await;
     let body = answer_of(res).await?;
@@ -2185,7 +2225,7 @@ pub fn files_of(args: &Value, dev: &str) -> Vec<PhoneFile> {
 /// How much of a document an agent is handed in its message.
 const AGENT_FILE_CHARS: usize = 20_000;
 
-const PHOTO_SYSTEM: &str = crate::named_prompt!("phone.photo_system", r#"Write down what a photo from the person's phone shows, for their assistant to answer from. One line on what it is, then every word written in it in reading order, then briefly anything else that matters. Never guess at what is cut off or unclear, and add nothing. Plain text only."#);
+const PHOTO_SYSTEM: &str = crate::named_prompt!("phone.photo_system", "You write down what a photo shows, for the person's assistant to answer their question from. The person took it or picked it on their phone. Be exact and complete; never guess at what is cut off or blurred, and never add anything that is not there.\nFirst one line saying what it is (a whiteboard, a receipt, a screenshot of a chat, a page of a document, a product).\nThen every word written in it, in reading order, keeping lists, names, numbers, dates and what is written next to what.\nThen, briefly, anything else in the picture that matters.\nPlain text only.");
 
 fn cut_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
@@ -2198,6 +2238,10 @@ fn cut_chars(text: &str, max: usize) -> String {
 async fn phone_file(place: &str) -> Result<Vec<u8>, String> {
     use aes_gcm::aead::{Aead, KeyInit};
     use aes_gcm::{Aes256Gcm, Key, Nonce};
+    // On the home Wi-Fi it came here sealed and is kept opened (phone_lan.rs).
+    if crate::own_ai::server_off() {
+        return crate::phone_lan::given_file(place).ok_or_else(|| "That photo or file isn't here any more. Attach it again.".to_string());
+    }
     let token = crate::backend::session_token().ok_or(crate::own_ai::or_account("Sign in first."))?;
     // The place is "<phone id>/<file id>", letters, digits and dashes.
     if !place.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '/') {
@@ -2261,11 +2305,85 @@ pub fn read_given(name: &str, mime: &str, bytes: &[u8]) -> Result<String, String
             return Err("Jelly can't read that kind of document on this computer yet. Save it as .docx or send a photo of the page.".into());
         }
     }
+    if mime.contains("spreadsheetml") || lower.ends_with(".xlsx") {
+        return xlsx_text(bytes);
+    }
     let text = String::from_utf8_lossy(bytes).to_string();
     if text.contains('\u{0}') {
         return Err("Jelly couldn't read that file.".into());
     }
     Ok(text)
+}
+
+/// An Excel workbook's cells, each sheet as CSV under its name, so a
+/// spreadsheet the person gives an agent is read like a .csv (owner,
+/// 2026-12-15: "I simply asked to read the csv"). Values as stored: a
+/// date shows as Excel's day number.
+pub(crate) fn xlsx_text(bytes: &[u8]) -> Result<String, String> {
+    use std::io::Read;
+    let bad = || "Jelly couldn't read that spreadsheet. Save it as .csv and give it again.".to_string();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| bad())?;
+    let mut read = |name: &str| -> Option<String> {
+        let mut s = String::new();
+        zip.by_name(name).ok()?.read_to_string(&mut s).ok()?;
+        Some(s)
+    };
+    let unescape = |s: &str| -> String {
+        let s = regex::Regex::new(r"&#(x?)([0-9A-Fa-f]+);").unwrap().replace_all(s, |c: &regex::Captures| {
+            u32::from_str_radix(&c[2], if c[1].is_empty() { 10 } else { 16 }).ok().and_then(char::from_u32).map(String::from).unwrap_or_default()
+        });
+        s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    };
+    let texts = regex::Regex::new(r"(?s)<t\b[^>]*>(.*?)</t>").unwrap();
+    let joined = |xml: &str| texts.captures_iter(xml).map(|c| unescape(&c[1])).collect::<String>();
+    let shared: Vec<String> = read("xl/sharedStrings.xml")
+        .map(|x| regex::Regex::new(r"(?s)<si>(.*?)</si>").unwrap().captures_iter(&x).map(|c| joined(&c[1])).collect())
+        .unwrap_or_default();
+    let names: Vec<String> = read("xl/workbook.xml")
+        .map(|x| regex::Regex::new(r#"<sheet\b[^>]*\bname="([^"]*)""#).unwrap().captures_iter(&x).map(|c| unescape(&c[1])).collect())
+        .unwrap_or_default();
+    let mut sheets: Vec<(u32, String)> = (1..=200).filter_map(|n| read(&format!("xl/worksheets/sheet{n}.xml")).map(|x| (n, x))).collect();
+    if sheets.is_empty() {
+        return Err(bad());
+    }
+    sheets.sort_by_key(|(n, _)| *n);
+    let row_re = regex::Regex::new(r"(?s)<row\b[^>]*>(.*?)</row>").unwrap();
+    let cell_re = regex::Regex::new(r"(?s)<c\b([^>]*?)(?:/>|>(.*?)</c>)").unwrap();
+    let col_re = regex::Regex::new(r#"\br="([A-Z]+)\d+""#).unwrap();
+    let kind_re = regex::Regex::new(r#"\bt="(\w+)""#).unwrap();
+    let v_re = regex::Regex::new(r"(?s)<v>(.*?)</v>").unwrap();
+    let csv = |v: &str| if v.contains([',', '"', '\n']) { format!("\"{}\"", v.replace('"', "\"\"")) } else { v.to_string() };
+    let mut out = Vec::new();
+    for (i, (_, xml)) in sheets.iter().enumerate() {
+        let mut rows = Vec::new();
+        for r in row_re.captures_iter(xml) {
+            let mut cells: Vec<String> = Vec::new();
+            for c in cell_re.captures_iter(&r[1]) {
+                let attrs = &c[1];
+                let inner = c.get(2).map(|m| m.as_str()).unwrap_or("");
+                let raw = v_re.captures(inner).map(|v| unescape(&v[1])).unwrap_or_default();
+                let value = match kind_re.captures(attrs).map(|k| k[1].to_string()).as_deref() {
+                    Some("s") => raw.parse::<usize>().ok().and_then(|n| shared.get(n).cloned()).unwrap_or_default(),
+                    Some("inlineStr") => joined(inner),
+                    Some("b") => if raw == "1" { "TRUE".into() } else { "FALSE".into() },
+                    _ => raw,
+                };
+                // Blank cells are left out of the file; keep each value in its column.
+                if let Some(col) = col_re.captures(attrs).map(|m| m[1].bytes().fold(0usize, |n, b| n * 26 + (b - b'A' + 1) as usize) - 1) {
+                    while cells.len() < col {
+                        cells.push(String::new());
+                    }
+                }
+                cells.push(csv(&value));
+            }
+            if cells.iter().any(|c| !c.is_empty()) {
+                rows.push(cells.join(","));
+            }
+        }
+        let name = names.get(i).cloned().unwrap_or_else(|| format!("Sheet {}", i + 1));
+        out.push(format!("Sheet \"{name}\" ({} rows):\n{}", rows.len(), rows.join("\n")));
+    }
+    Ok(out.join("\n\n"))
 }
 
 /// A Word document's words: its word/document.xml, a paragraph a line.
@@ -2985,6 +3103,28 @@ mod tests {
         }
         assert!(read_given("empty.pdf", "application/pdf", b"%PDF-1.4 nothing").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An Excel workbook reads as CSV per sheet: shared and inline text,
+    /// numbers, a blank cell kept in its column, a comma quoted.
+    #[test]
+    fn a_spreadsheet_reads_as_csv() {
+        use std::io::Write;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let o = zip::write::SimpleFileOptions::default();
+            z.start_file("xl/workbook.xml", o).unwrap();
+            z.write_all(br#"<workbook><sheets><sheet name="Creators" sheetId="1" r:id="rId1"/></sheets></workbook>"#).unwrap();
+            z.start_file("xl/sharedStrings.xml", o).unwrap();
+            z.write_all(br#"<sst><si><t>handle</t></si><si><t>followers</t></si><si><r><t>@rahul</t></r></si><si><t>Pune, IN</t></si></sst>"#).unwrap();
+            z.start_file("xl/worksheets/sheet1.xml", o).unwrap();
+            z.write_all(br#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c><c r="C2" t="s"><v>3</v></c><c r="D2"><v>42000</v></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>R&amp;D</t></is></c></row></sheetData></worksheet>"#).unwrap();
+            z.finish().unwrap();
+        }
+        assert_eq!(xlsx_text(buf.get_ref()).unwrap(), "Sheet \"Creators\" (3 rows):\nhandle,followers\n@rahul,,\"Pune, IN\",42000\nR&D");
+        assert!(read_given("list.xlsx", "application/octet-stream", buf.get_ref()).is_ok());
+        assert!(xlsx_text(b"not a zip").is_err());
     }
 
     /// The PC's own reader of a Word document, and what a PC cannot read.

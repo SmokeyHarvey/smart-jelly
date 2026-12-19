@@ -450,6 +450,13 @@ fn wire_skills(skills: &[BroughtSkill]) -> serde_json::Value {
 
 /// Hands the kept skills to the agents; remembers whether it worked.
 fn share_skills(storage: &Storage) -> bool {
+    // No account: the agents on this computer read the kept skills at each
+    // run (local_skills.rs `brought_for_prompt`); nothing goes anywhere, and
+    // nothing is left to send again later.
+    if crate::own_ai::server_off() {
+        storage.set_string_setting(SKILLS_SENT_KEY, "1");
+        return true;
+    }
     let body = wire_skills(&kept_skills(storage));
     let ok = crate::rt::block_on(call(reqwest::Method::PUT, "/your-skills", Some(body))).is_ok();
     storage.set_string_setting(SKILLS_SENT_KEY, if ok { "1" } else { "" });

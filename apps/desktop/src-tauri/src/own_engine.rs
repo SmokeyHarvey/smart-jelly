@@ -14,8 +14,9 @@
 //! request and reads its answer. It never reads, copies or handles that
 //! app's sign-in, and it calls no provider address itself here: the app
 //! does its own talking. The plan behind it is the person's, so use is
-//! kept light: one request at a time, background work spaced out, and
-//! background work stopped while the app says its limit is reached. A
+//! kept light: background work one at a time (two while the plan has room),
+//! spaced out, never beside a request the person waits for, and stopped
+//! while the app says its limit is reached. A
 //! to-do's long run holds back only background work and another run: a
 //! request the person is waiting for is answered beside it.
 
@@ -34,6 +35,10 @@ use crate::storage::Storage;
 
 /// The server name the memory relay is given to the app under.
 const SERVER: &str = "smart-jelly";
+/// The variable the relay reads the browser's key from (jellysync_mcp.rs).
+pub(crate) const BROWSER_KEY_ENV: &str = "JELLY_BROWSER";
+/// The relay's key to Ask Jelly's own tools for one answer (`Acting`).
+const ASK_KEY_ENV: &str = "JELLY_ASK";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Engine {
@@ -77,12 +82,20 @@ impl Engine {
 
     pub(crate) const ALL: [Engine; 4] = [Engine::Claude, Engine::Codex, Engine::Gemini, Engine::Grok];
 
-    /// Jelly's memory tools can reach the app through its relay: only
-    /// where the app takes a server for one run without its own settings
-    /// being changed. Antigravity and Grok Build take one only from their
-    /// own settings files, which Jelly does not write.
-    fn takes_relay(self) -> bool {
-        matches!(self, Engine::Claude | Engine::Codex)
+    /// Its own web tools, as it is told to use them. Each app searches the
+    /// web with its own built-in tools when a request turns them on: Claude
+    /// Code's WebSearch and WebFetch, Codex's live web search (`-c
+    /// web_search="live"`, what its `--search` sets; seen in its 0.171
+    /// help), Antigravity's own search_web and read_url_content (in its
+    /// default tools; no flag turns them on or off), Grok Build's
+    /// web_search and web_fetch (`--tools`, its help).
+    fn web_tools(self) -> &'static str {
+        match self {
+            Engine::Claude => "WebSearch and WebFetch",
+            Engine::Codex => "your own web search",
+            Engine::Gemini => "your own search_web and read_url_content",
+            Engine::Grok => "your own web_search and web_fetch",
+        }
     }
 
     fn idx(self) -> usize {
@@ -217,6 +230,11 @@ fn binary(engine: Engine) -> Option<PathBuf> {
     crate::coding::find(engine.id())
 }
 
+/// Whether Jelly's relay is here to be given to the app.
+pub(crate) fn has_relay_now() -> bool {
+    relay().is_some()
+}
+
 fn relay() -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(t) = TEST.with(|t| t.borrow().clone()) {
@@ -309,7 +327,7 @@ pub enum Tier {
 /// The purposes the app's own table gives its smallest model
 /// (`openai::model_for_full`), plus this file's own check. A test keeps
 /// the two lists the same.
-const SMALL: &[&str] = &["classify_mail", "needs_reply", "person_kind", "review", "status_kind", "route", "look_answered", "session_title", "progress_judge", CHECK_PURPOSE];
+const SMALL: &[&str] = &["classify_mail", "needs_reply", "person_kind", "review", "status_kind", "route", "look_answered", "judge", "session_title", "progress_judge", CHECK_PURPOSE];
 
 pub fn tier_for(purpose: &str) -> Tier {
     if SMALL.contains(&purpose) {
@@ -398,22 +416,36 @@ fn option_keys(engine: Engine) -> (&'static str, &'static str) {
 /// what they are doing. Everything else is background.
 pub fn waited_for(purpose: &str) -> bool {
     const STARTS: &[&str] = &["ask", "look_", "talk_", "type_", "act_", "meeting_assist", "meeting_helper"];
-    const IS: &[&str] = &["route", "agent_fit", "who_is_meant", "screen_read", "photo_read", "voice_rewrite", "voice_check", "voice_write", "agent_reply", "task_help", "jelly_picker", "code_plan_reply", "checkin_answer", CHECK_PURPOSE];
+    const IS: &[&str] = &["route", "judge", "agent_fit", "who_is_meant", "screen_read", "photo_read", "voice_rewrite", "voice_check", "voice_write", "agent_reply", "task_help", "jelly_picker", "code_plan_reply", "checkin_answer", "picture_way", "picture_draw", CHECK_PURPOSE];
     IS.contains(&purpose) || STARTS.iter().any(|s| purpose.starts_with(s))
 }
 
 struct GateState {
-    busy: bool,
+    /// Requests a person waits for, answering now.
+    people: usize,
+    /// Background requests, answering now.
+    background: usize,
     /// A to-do's long run is going (`run_task`).
     running: bool,
     waiting_people: usize,
+    /// When background work last started or ended.
     last_background: Option<Instant>,
 }
 
-/// One request at a time. A waited-for request goes ahead of background
-/// ones, and background ones start at least `gap` apart. A to-do's run
-/// takes minutes, so it does not hold the request turn: it stops only
-/// background requests and another run, never what a person waits for.
+/// Requests a person waits for answer side by side, up to this many: each
+/// is a question of theirs (Look asks for its plan and its picture at
+/// once), so it never waits behind background work or another of theirs.
+/// The plan is spent the same either way: only when, not how much. A
+/// to-do's run already answered beside them this way.
+const PEOPLE_AT_ONCE: usize = 3;
+
+/// A waited-for request never waits for background work. Background
+/// requests start only while nobody's request is answering or waiting,
+/// at least `gap` apart, one at a time unless the plan has room for two
+/// (`background_lanes`): background use stays light, since the plan is the
+/// person's. A to-do's run takes minutes, so it does not hold the request
+/// turn: it stops only background requests and another run, never what a
+/// person waits for.
 struct Gate {
     state: Mutex<GateState>,
     changed: Condvar,
@@ -432,7 +464,7 @@ struct RunPass<'a> {
 
 impl Gate {
     const fn new(gap: Duration) -> Self {
-        Gate { state: Mutex::new(GateState { busy: false, running: false, waiting_people: 0, last_background: None }), changed: Condvar::new(), gap }
+        Gate { state: Mutex::new(GateState { people: 0, background: 0, running: false, waiting_people: 0, last_background: None }), changed: Condvar::new(), gap }
     }
 
     /// The turn for a to-do's run: taken as background work is, then held
@@ -443,7 +475,7 @@ impl Gate {
         let started = Instant::now();
         loop {
             let rest = s.last_background.map(|at| self.gap.saturating_sub(at.elapsed())).unwrap_or_default();
-            if !s.busy && !s.running && s.waiting_people == 0 && rest.is_zero() {
+            if s.people == 0 && s.background == 0 && !s.running && s.waiting_people == 0 && rest.is_zero() {
                 s.running = true;
                 return Some(RunPass { gate: self });
             }
@@ -455,23 +487,31 @@ impl Gate {
         }
     }
 
-    /// None when background work waited longer than `patience`.
+    /// None when background work waited longer than `patience`. One
+    /// background request at a time.
+    #[cfg(test)]
     fn enter(&self, foreground: bool, patience: Duration) -> Option<Pass<'_>> {
+        self.enter_with(foreground, 1, patience)
+    }
+
+    /// The same, with up to `lanes` background requests side by side.
+    fn enter_with(&self, foreground: bool, lanes: usize, patience: Duration) -> Option<Pass<'_>> {
         let mut s = self.state.lock().unwrap();
         if foreground {
             s.waiting_people += 1;
-            while s.busy {
+            while s.people >= PEOPLE_AT_ONCE {
                 s = self.changed.wait(s).unwrap();
             }
             s.waiting_people -= 1;
-            s.busy = true;
+            s.people += 1;
             return Some(Pass { gate: self, background: false });
         }
         let started = Instant::now();
         loop {
             let rest = s.last_background.map(|at| self.gap.saturating_sub(at.elapsed())).unwrap_or_default();
-            if !s.busy && !s.running && s.waiting_people == 0 && rest.is_zero() {
-                s.busy = true;
+            if s.people == 0 && s.waiting_people == 0 && !s.running && s.background < lanes.max(1) && rest.is_zero() {
+                s.background += 1;
+                s.last_background = Some(Instant::now());
                 return Some(Pass { gate: self, background: true });
             }
             if started.elapsed() >= patience {
@@ -486,9 +526,11 @@ impl Gate {
 impl Drop for Pass<'_> {
     fn drop(&mut self) {
         let mut s = self.gate.state.lock().unwrap();
-        s.busy = false;
         if self.background {
+            s.background -= 1;
             s.last_background = Some(Instant::now());
+        } else {
+            s.people -= 1;
         }
         drop(s);
         self.gate.changed.notify_all();
@@ -509,6 +551,17 @@ static GATE: Gate = Gate::new(Duration::from_millis(if cfg!(test) { 30 } else { 
 /// Background work gives up after this long in line; its job tries again
 /// on its own schedule.
 const PATIENCE: Duration = Duration::from_secs(600);
+
+/// Background requests side by side: two while the app's own report, from
+/// the last quarter hour, says under half of every limit of the plan is
+/// used; else one, as before. Only Claude's app reports it (`note_usage`),
+/// so the others stay at one.
+fn background_lanes(engine: Engine) -> usize {
+    match usage_of(engine) {
+        Some(u) if now_ms() - u.checked_at < 15 * 60_000 && u.windows.iter().all(|w| w.used_percent.is_some_and(|p| p < 50.0)) => 2,
+        _ => 1,
+    }
+}
 
 /// Until when background work is stopped, in ms (0 when it is not), and
 /// whether the app gave that time itself. One for each account.
@@ -1071,11 +1124,15 @@ fn read_grok(r: &mut Reading, line: &str) -> bool {
 /// the prompt: Antigravity takes one message as a JSON line, the others
 /// take the text as it is.
 fn input_for(engine: Engine, system: &str, prompt: &str) -> Vec<u8> {
-    let text = format!("{system}\n\n{prompt}");
+    let text = input_text(system, prompt);
     match engine {
         Engine::Gemini => format!("{}\n", serde_json::json!({ "event": "user", "message": { "content": text } })).into_bytes(),
         _ => text.into_bytes(),
     }
+}
+
+fn input_text(system: &str, prompt: &str) -> String {
+    format!("{system}\n\n{prompt}")
 }
 
 /// Antigravity's own tools are held to what needs no OK: in its default
@@ -1083,8 +1140,12 @@ fn input_for(engine: Engine, system: &str, prompt: &str) -> Vec<u8> {
 /// refused and the run goes on (its headless documentation). The
 /// terminal sandbox contains it further. Its documentation gives no flag
 /// to keep a conversation from being saved.
+/// Default mode is `"agentMode": ""` in its settings, given for this run
+/// only: `--mode` takes only accept-edits, auto or plan, and its own
+/// default became Auto (agy 2026-12-12 warns on `--mode default` and
+/// ignores it; its changelog names the setting).
 fn gemini_args(model: Option<&str>, effort: Option<&str>) -> Vec<String> {
-    let mut args: Vec<String> = ["--input-format", "stream-json", "--output-format", "stream-json", "--mode", "default", "--sandbox", "--disable-slash-commands"].map(String::from).to_vec();
+    let mut args: Vec<String> = ["--input-format", "stream-json", "--output-format", "stream-json", "--settings", r#"{"agentMode":""}"#, "--sandbox", "--disable-slash-commands"].map(String::from).to_vec();
     if let Some(m) = model {
         args.extend(["--model".to_string(), m.to_string()]);
     }
@@ -1099,13 +1160,21 @@ fn gemini_args(model: Option<&str>, effort: Option<&str>) -> Vec<String> {
 /// person's files, start a helper of its own or reach another server.
 /// Every flag is one its user guide lists for headless runs. It keeps
 /// each run as a session; the guide gives no flag against that.
-fn grok_args(prompt_file: &str, turns: usize, web: bool, model: Option<&str>, effort: Option<&str>) -> Vec<String> {
+/// `mcp`: Jelly's tools this run may use, as `server__tool`; under
+/// dontAsk every other MCP tool stays refused (its guide, MCP Rules).
+fn grok_args(prompt_file: &str, turns: usize, web: bool, model: Option<&str>, effort: Option<&str>, mcp: &[String]) -> Vec<String> {
     let mut args: Vec<String> = vec!["--prompt-file".into(), prompt_file.into()];
     args.extend(["--output-format", "streaming-json", "--no-auto-update", "--no-memory", "--max-turns"].map(String::from));
     args.push(turns.to_string());
     args.extend(["--permission-mode", "dontAsk", "--disallowed-tools", "Agent"].map(String::from));
-    for rule in ["Bash", "Edit", "Write", "Read", "Grep", "MCPTool"] {
+    for rule in ["Bash", "Edit", "Write", "Read", "Grep"] {
         args.extend(["--deny".to_string(), rule.to_string()]);
+    }
+    if mcp.is_empty() {
+        args.extend(["--deny".to_string(), "MCPTool".to_string()]);
+    }
+    for tool in mcp {
+        args.extend(["--allow".to_string(), format!("MCPTool({tool})")]);
     }
     if web {
         args.extend(["--tools".to_string(), "web_search,web_fetch".to_string()]);
@@ -1151,12 +1220,18 @@ fn tool_names(tools: &[&str]) -> String {
 /// Said to the app with Ask Jelly's instructions, which were written for
 /// tools Jelly runs itself: the acting tools among those (drafting,
 /// sending, opening, starting jobs) do not exist in these engines yet.
-fn tools_sentence(have: bool) -> String {
+/// `web`: the app's own web tools, by the names it knows them under.
+fn tools_sentence(have: bool, acting: &[String], web: Option<&str>) -> String {
     if have {
+        let acts = if acting.is_empty() { String::new() } else { format!(" These do things, each as described above: {}.", acting.join(", ")) };
+        let web = web.map(|w| format!(" For the web, use {w}.")).unwrap_or_default();
+        let only = if acts.is_empty() && web.is_empty() { "The only tools" } else { "The tools" };
         format!(
-            "The only tools you have here are these, for reading the person's memory: {}. Each is named with mcp__{SERVER}__ in front. Any other tool named above does not exist here: never call one or say you used one. If the person asks for something only such a tool could do, say it is not available while Jelly thinks with their own AI app.",
+            "{only} you have here are these, for reading the person's memory: {}.{acts} Each is named with mcp__{SERVER}__ in front.{web} Any other tool named above does not exist here: never call one or say you used one. If the person asks for something only such a tool could do, say it is not available while Jelly thinks with their own AI app.",
             READ_TOOLS.join(", ")
         )
+    } else if let Some(w) = web {
+        format!("The only tools you have here are {w}, for the web, when the question needs it. Answer the rest from what is given above. Any other tool named above does not exist here: never call one or say you used one. If the person asks for something only such a tool could do, say it is not available while Jelly thinks with their own AI app.")
     } else {
         "You have no tools here. Answer from what is given above. Any tool named above does not exist here: never say you used one. If the person asks for something only a tool could do, say it is not available while Jelly thinks with their own AI app.".to_string()
     }
@@ -1183,12 +1258,93 @@ struct Ask<'a> {
     limit: Duration,
     /// Ask this app whether or not it is the one in use (`check`).
     engine: Option<Engine>,
+    /// Jelly's own tools beyond reading, run here while the app answers.
+    acting: Option<Acting<'a>>,
+    /// The app's own web search and page reading.
+    web: bool,
 }
 
 impl<'a> Ask<'a> {
     fn new(system: &'a str, prompt: &'a str, purpose: &'static str) -> Self {
-        Ask { system, prompt, purpose, wants_json: false, jpeg: None, tools: false, on_text: None, stop: None, limit: crate::deliberation::GENERATE_TIMEOUT, engine: None }
+        Ask { system, prompt, purpose, wants_json: false, jpeg: None, tools: false, on_text: None, stop: None, limit: crate::deliberation::GENERATE_TIMEOUT, engine: None, acting: None, web: false }
     }
+}
+
+// ---- Ask Jelly's own tools, through the relay ---------------------------------------------
+
+/// Ask Jelly's tools that do things (memory_tools.rs: a draft, a document,
+/// typing for them, an agent), for one answer: listed by the relay, run by
+/// Jelly on the answer's own thread, as with an account (owner,
+/// 2026-12-10: yes to "Ask Jelly's acting tools and web lookups through
+/// the person's own AI app"). Every one keeps its own rule: a draft waits
+/// for their yes, typing only when asked.
+#[derive(Clone, Copy)]
+pub(crate) struct Acting<'a> {
+    /// The tools, as Ask Jelly offers them (`{"type": "function", ...}`).
+    pub tools: &'a [serde_json::Value],
+    pub run: &'a dyn Fn(&str, &serde_json::Value) -> String,
+}
+
+/// One call the relay handed in, and where its answer goes.
+struct ActCall {
+    tool: String,
+    args: serde_json::Value,
+    reply: std::sync::mpsc::Sender<String>,
+}
+
+type ActRun = (Vec<serde_json::Value>, std::sync::mpsc::Sender<ActCall>);
+
+fn act_runs() -> &'static Mutex<std::collections::HashMap<String, ActRun>> {
+    static R: std::sync::OnceLock<Mutex<std::collections::HashMap<String, ActRun>>> = std::sync::OnceLock::new();
+    R.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+/// The tools the relay lists for this answer: the acting ones only, as
+/// MCP shapes. Reading is the relay's own; the web is the app's own.
+fn act_shapes(tools: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    tools
+        .iter()
+        .filter_map(|t| {
+            let f = t.get("function")?;
+            let name = f.get("name")?.as_str()?;
+            if READ_TOOLS.contains(&name) || name == crate::memory_tools::WEB_TOOL {
+                return None;
+            }
+            Some(serde_json::json!({
+                "name": name,
+                "description": f.get("description").cloned().unwrap_or_else(|| serde_json::json!("")),
+                "inputSchema": f.get("parameters").cloned().unwrap_or_else(|| serde_json::json!({ "type": "object" })),
+            }))
+        })
+        .collect()
+}
+
+/// The relay asking which tools this answer has.
+pub(crate) fn act_tools(key: &str) -> Vec<serde_json::Value> {
+    act_runs().lock().unwrap_or_else(|e| e.into_inner()).get(key).map(|(t, _)| t.clone()).unwrap_or_default()
+}
+
+/// One tool, from the relay: handed to the answer's thread, which runs it,
+/// and waited for. Blocking, on the socket's thread.
+pub(crate) fn act_call(key: &str, tool: &str, args: &serde_json::Value) -> serde_json::Value {
+    let Some(tx) = act_runs().lock().unwrap_or_else(|e| e.into_inner()).get(key).map(|(_, tx)| tx.clone()) else {
+        return serde_json::json!({ "ok": false, "error": "That answer has ended." });
+    };
+    let (reply, got) = std::sync::mpsc::channel();
+    if tx.send(ActCall { tool: tool.to_string(), args: args.clone(), reply }).is_err() {
+        return serde_json::json!({ "ok": false, "error": "That answer has ended." });
+    }
+    match got.recv_timeout(Duration::from_secs(10 * 60)) {
+        Ok(text) => serde_json::json!({ "ok": true, "text": text }),
+        Err(_) => serde_json::json!({ "ok": false, "error": "The tool did not finish." }),
+    }
+}
+
+thread_local! {
+    /// This thread is inside an answer: a tool it runs may ask the app
+    /// again (a document is written by the model) without waiting on the
+    /// turn the answer itself holds.
+    static IN_ASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn fail(words: impl Into<String>) -> DeliberationError {
@@ -1215,8 +1371,31 @@ fn ask(a: Ask) -> Result<String, DeliberationError> {
         return Err(fail(format!("{name} can't look at pictures here. Pick Claude or ChatGPT in Settings \u{203a} How Jelly thinks for that.")));
     }
     let relay = if a.tools && engine == Engine::Claude { relay() } else { None };
+    // Ask Jelly's own tools for this answer, listed by the relay under a
+    // key of its own; the calls arrive on `calls` and run on this thread.
+    let acting = a.acting.filter(|_| relay.is_some());
+    let shapes = acting.map(|x| act_shapes(x.tools)).unwrap_or_default();
+    let act_names: Vec<String> = shapes.iter().filter_map(|t| t.get("name").and_then(|n| n.as_str()).map(str::to_string)).collect();
+    let web = a.web;
+    let (act_key, calls) = if acting.is_some() && !shapes.is_empty() {
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        let (tx, rx) = std::sync::mpsc::channel::<ActCall>();
+        act_runs().lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), (shapes, tx));
+        (Some(key), Some(rx))
+    } else {
+        (None, None)
+    };
+    struct Ends(Option<String>);
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            if let Some(k) = &self.0 {
+                act_runs().lock().unwrap_or_else(|e| e.into_inner()).remove(k);
+            }
+        }
+    }
+    let _ends = Ends(act_key.clone());
     if a.tools {
-        system = format!("{system}\n\n{}", tools_sentence(relay.is_some()));
+        system = format!("{system}\n\n{}", tools_sentence(relay.is_some(), if act_key.is_some() { &act_names } else { &[] }, web.then(|| engine.web_tools())));
     }
     if a.wants_json {
         system = format!("{system}\n\n{JSON_ONLY}");
@@ -1226,13 +1405,42 @@ fn ask(a: Ask) -> Result<String, DeliberationError> {
     let model = model_arg(engine, tier, model.as_deref());
     let effort = effort_arg(tier, effort.as_deref());
 
-    let Some(_pass) = GATE.enter(foreground, PATIENCE) else {
-        return Err(fail("Background work is waiting: the AI app is busy."));
+    // A tool of an answer asking again goes ahead: the answer holds the turn.
+    let nested = IN_ASK.with(|c| c.get());
+    let _pass = if nested {
+        None
+    } else {
+        match GATE.enter_with(foreground, background_lanes(engine), PATIENCE) {
+            Some(p) => Some(p),
+            None => return Err(fail("Background work is waiting: the AI app is busy.")),
+        }
     };
+    struct Inside(bool);
+    impl Drop for Inside {
+        fn drop(&mut self) {
+            IN_ASK.with(|c| c.set(self.0));
+        }
+    }
+    let _inside = Inside(nested);
+    IN_ASK.with(|c| c.set(true));
+    // The run's stop is looked at every tenth of a second: the tools the
+    // relay handed in run then, here.
+    let act = acting.map(|x| x.run);
+    let stop_and_act = || {
+        if let (Some(rx), Some(run)) = (calls.as_ref(), act) {
+            while let Ok(c) = rx.try_recv() {
+                println!("[own-ai] Ask tool {}", c.tool);
+                let _ = c.reply.send(run(&c.tool, &c.args));
+            }
+        }
+        a.stop.is_some_and(|s| s())
+    };
+    let stop: Option<&dyn Fn() -> bool> = if calls.is_some() || a.stop.is_some() { Some(&stop_and_act) } else { None };
+    let limit_floor = if act_key.is_some() { Duration::from_secs(10 * 60) } else { Duration::ZERO };
     crate::egress::note_text(a.purpose, false, engine.provider(), &format!("{}{}", crate::egress::render_simple(&system, &prompt), if a.jpeg.is_some() { "\n[a picture]" } else { "" }));
     let started_ms = crate::jobs::now_ms() as i64;
     let started = Instant::now();
-    let limit = a.limit.max(AT_LEAST);
+    let limit = a.limit.max(AT_LEAST).max(limit_floor);
     let cannot_start = |e: std::io::Error| {
         println!("[own-ai] {} could not be started: {e}", engine.name());
         fail(format!("{name} didn't start. Check it is installed, then try again."))
@@ -1257,15 +1465,30 @@ fn ask(a: Ask) -> Result<String, DeliberationError> {
                     args.push("--include-partial-messages".into());
                 }
                 args.extend(["--no-session-persistence", "--max-turns"].map(String::from));
-                args.push(if relay.is_some() { TOOL_TURNS.to_string() } else { "1".into() });
-                // None of the app's own tools, and no server but Jelly's.
-                args.extend(["--tools", "", "--strict-mcp-config", "--setting-sources", "project"].map(String::from));
+                args.push(if relay.is_some() || web { TOOL_TURNS.to_string() } else { "1".into() });
+                // None of the app's own tools but the web when asked for,
+                // and no server but Jelly's.
+                args.extend(["--tools".to_string(), if web { WEB_OWN_TOOLS.to_string() } else { String::new() }]);
+                args.extend(["--strict-mcp-config", "--setting-sources", "project"].map(String::from));
                 let mut config_file = None;
                 if let Some(relay) = &relay {
-                    let config = serde_json::json!({ "mcpServers": { SERVER: { "command": relay.to_string_lossy(), "args": ["--as", "Jelly"] } } });
+                    let mut server = serde_json::json!({ "command": relay.to_string_lossy(), "args": ["--as", "Jelly"] });
+                    if let Some(k) = &act_key {
+                        server["env"] = serde_json::json!({ ASK_KEY_ENV: k });
+                    }
+                    let config = serde_json::json!({ "mcpServers": { SERVER: server } });
                     let file = Private::write("memory.json", config.to_string().as_bytes()).map_err(cannot_start)?;
-                    args.extend(["--mcp-config".to_string(), file.arg(), "--allowedTools".to_string(), tool_names(READ_TOOLS), "--disallowedTools".to_string(), tool_names(WRITE_TOOLS)]);
+                    let mut allowed = tool_names(READ_TOOLS);
+                    if act_key.is_some() && !act_names.is_empty() {
+                        allowed = format!("{allowed},{}", act_names.iter().map(|n| format!("mcp__{SERVER}__{n}")).collect::<Vec<_>>().join(","));
+                    }
+                    if web {
+                        allowed = format!("{allowed},{WEB_OWN_TOOLS}");
+                    }
+                    args.extend(["--mcp-config".to_string(), file.arg(), "--allowedTools".to_string(), allowed, "--disallowedTools".to_string(), tool_names(WRITE_TOOLS)]);
                     config_file = Some(file);
+                } else if web {
+                    args.extend(["--allowedTools".to_string(), WEB_OWN_TOOLS.to_string()]);
                 }
                 if let Some(m) = &model {
                     args.extend(["--model".to_string(), m.clone()]);
@@ -1286,7 +1509,7 @@ fn ask(a: Ask) -> Result<String, DeliberationError> {
                     }
                     None => prompt.clone().into_bytes(),
                 };
-                let ran = run(command(engine, &bin, &args), stdin, limit, a.stop, &mut on_line).map_err(cannot_start);
+                let ran = run(command(engine, &bin, &args), stdin, limit, stop, &mut on_line).map_err(cannot_start);
                 drop((system_file, config_file));
                 ran?
             }
@@ -1310,10 +1533,14 @@ fn ask(a: Ask) -> Result<String, DeliberationError> {
                 if let Some(e) = &effort {
                     args.extend(["-c".to_string(), format!("model_reasoning_effort=\"{e}\"")]);
                 }
+                // Its own live web search, when asked for (`Engine::web_tools`).
+                if web {
+                    args.extend(["-c".to_string(), "web_search=\"live\"".to_string()]);
+                }
                 // The prompt is read from its input, instructions first.
                 args.push("-".into());
                 let stdin = format!("{system}\n\n{prompt}").into_bytes();
-                let ran = run(command(engine, &bin, &args), stdin, limit, a.stop, &mut on_line).map_err(cannot_start);
+                let ran = run(command(engine, &bin, &args), stdin, limit, stop, &mut on_line).map_err(cannot_start);
                 drop(picture);
                 ran?
             }
@@ -1322,15 +1549,15 @@ fn ask(a: Ask) -> Result<String, DeliberationError> {
                 // `read_gemini`): one message on its input, then its input
                 // closes, which ends the session.
                 let args = gemini_args(model.as_deref(), effort.as_deref());
-                run(command(engine, &bin, &args), input_for(engine, &system, &prompt), limit, a.stop, &mut on_line).map_err(cannot_start)?
+                run(command(engine, &bin, &args), input_for(engine, &system, &prompt), limit, stop, &mut on_line).map_err(cannot_start)?
             }
             Engine::Grok => {
                 // NOT RUN against a real, signed-in Grok Build (see
                 // `read_grok`): the prompt goes in a private file, not on
                 // its command line.
                 let file = Private::write("prompt.txt", &input_for(engine, &system, &prompt)).map_err(cannot_start)?;
-                let args = grok_args(&file.arg(), 1, false, model.as_deref(), effort.as_deref());
-                let ran = run(command(engine, &bin, &args), Vec::new(), limit, a.stop, &mut on_line).map_err(cannot_start);
+                let args = grok_args(&file.arg(), if web { TOOL_TURNS } else { 1 }, web, model.as_deref(), effort.as_deref(), &[]);
+                let ran = run(command(engine, &bin, &args), Vec::new(), limit, stop, &mut on_line).map_err(cannot_start);
                 drop(file);
                 ran?
             }
@@ -1421,15 +1648,49 @@ pub fn complete_with_image(system: &str, prompt: &str, jpeg: &[u8], purpose: &'s
 /// An Ask Jelly answer: the memory tools through the app's own relay when
 /// `tools`, the words handed to `sink` as they are written (all of them so
 /// far, each time), ended when `stop` says so.
-pub fn answer(system: &str, prompt: &str, purpose: &'static str, tools: bool, sink: Option<&dyn Fn(&str)>, stop: &dyn Fn() -> bool) -> Result<String, DeliberationError> {
+/// `acting`: Ask Jelly's own tools for this answer; with tools on, the
+/// app's own web search too.
+pub fn answer(system: &str, prompt: &str, purpose: &'static str, tools: bool, acting: Option<Acting<'_>>, sink: Option<&dyn Fn(&str)>, stop: &dyn Fn() -> bool) -> Result<String, DeliberationError> {
     let show = |so_far: &str| {
         if let Some(sink) = sink {
             sink(so_far);
         }
         true
     };
-    ask(Ask { tools, on_text: sink.is_some().then_some(&show as &dyn Fn(&str) -> bool), stop: Some(stop), ..Ask::new(system, prompt, purpose) })
+    ask(Ask { tools, acting: acting.filter(|_| tools), web: tools && acting.is_some(), on_text: sink.is_some().then_some(&show as &dyn Fn(&str) -> bool), stop: Some(stop), ..Ask::new(system, prompt, purpose) })
 }
+
+/// A web lookup on the app's own search, for Ask Jelly, meeting prep and
+/// the live helper, which go to our server or OpenAI otherwise
+/// (`meeting_assist::web_search_with_query`). Every app searches with its
+/// own web tools (`Engine::web_tools`); only Claude's have been run here,
+/// the others' are set as their help reads.
+pub fn web_answer(purpose: &'static str, instructions: &str, input: &str) -> Result<(String, Vec<(String, String)>), String> {
+    let engine = chosen().ok_or(crate::own_ai::ADD_YOUR_AI)?;
+    let how = match engine {
+        Engine::Claude => "Search the web with WebSearch and read pages with WebFetch as needed.".to_string(),
+        other => format!("Search the web with {} as needed, and read the pages you find.", other.web_tools()),
+    };
+    let system = format!("{instructions}\n\n{how} Answer from what the pages say, and end with a line \"Sources:\" listing the full address of each page you used.");
+    let text = ask(Ask { web: true, limit: Duration::from_secs(120), ..Ask::new(&system, input, purpose) }).map_err(|e| e.0)?;
+    // The pages it named, for the caller's sources.
+    let sources: Vec<(String, String)> = text
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | '.' | '<' | '>' | '[' | ']' | '"')))
+        .filter(|w| w.starts_with(HTTPS_SCHEME))
+        .map(|w| (w.to_string(), w.to_string()))
+        .fold(Vec::new(), |mut all, s| {
+            if !all.contains(&s) {
+                all.push(s);
+            }
+            all
+        });
+    let answer = text.rsplit_once("Sources:").map(|(a, _)| a.trim().to_string()).unwrap_or(text);
+    Ok((answer, sources.into_iter().take(6).collect()))
+}
+
+/// A web page's address starts so (`web_answer`).
+const HTTPS_SCHEME: &str = concat!("https", "://");
 
 /// A streamed answer with no tools, for the live meeting helper:
 /// `on_text` gets the words so far and may end the answer by saying false.
@@ -1441,14 +1702,28 @@ pub fn stream(system: &str, prompt: &str, purpose: &'static str, on_text: &dyn F
 
 /// The app's own tools a to-do may use: looking things up, nothing else.
 /// No file is written, no command is run and nothing is edited.
-const TASK_OWN_TOOLS: &str = "WebSearch,WebFetch";
+const TASK_OWN_TOOLS: &str = WEB_OWN_TOOLS;
+/// The app's own tools for the web: searching and reading a page.
+const WEB_OWN_TOOLS: &str = "WebSearch,WebFetch";
 /// The relay's writes a to-do needs: it says it started, and hands in.
 const TASK_WRITE_TOOLS: &[&str] = &["start_task", "hand_in_result"];
 const TASK_TURNS: usize = 30;
+/// A to-do in the browser takes many more steps: every click is one (the
+/// server allows a job 80 steps on one site).
+const BROWSER_TURNS: usize = 150;
+/// How long the app waits on one of Jelly's tools: a question to the
+/// person waits up to 15 minutes, a hold up to 30 (local_browser.rs).
+const TOOL_WAIT_MS: &str = "2100000";
+
+/// What a run on the person's own key is kept and named under: their AI,
+/// never a provider's name.
+pub(crate) const KEY_NAME: &str = "Your AI";
 
 /// The app for one to-do, found on the caller's thread.
 pub(crate) struct TaskSetup {
-    pub engine: Engine,
+    /// None: the person's own key does it, with the same tools
+    /// (`key_agent.rs`).
+    engine: Option<Engine>,
     bin: PathBuf,
     relay: Option<PathBuf>,
     model: Option<String>,
@@ -1456,12 +1731,66 @@ pub(crate) struct TaskSetup {
     /// Whether it may say it started a to-do and hand one in. An agent's
     /// chat (`local_agents.rs`) has no to-do: it only reads.
     hand_in: bool,
+    /// The run's key to the agents' browser, with no account
+    /// (`local_browser.rs`): its tools are offered with it.
+    browser: Option<String>,
+    /// For a video edit: the address of Edits' server for this run, served
+    /// by Jelly on this computer (`local_edits.rs`).
+    edits: Option<String>,
 }
 
 impl TaskSetup {
+    /// The AI app doing it; None for their own key.
+    pub(crate) fn engine(&self) -> Option<Engine> {
+        self.engine
+    }
+
+    /// The name its hand-ins are kept under.
+    pub(crate) fn name(&self) -> &'static str {
+        self.engine.map_or(KEY_NAME, Engine::name)
+    }
+
+    /// What a person calls it: their plan, not the tool.
+    pub(crate) fn says(&self) -> &'static str {
+        self.engine.map_or(KEY_NAME, Engine::says)
+    }
+
     /// Whether Jelly's tools reach the app in this run.
     pub fn has_relay(&self) -> bool {
         self.relay.is_some()
+    }
+
+    pub(crate) fn relay_path(&self) -> Option<&Path> {
+        self.relay.as_deref()
+    }
+
+    pub(crate) fn browser_key(&self) -> Option<&str> {
+        self.browser.as_deref().filter(|_| self.relay.is_some())
+    }
+
+    pub(crate) fn edits_url(&self) -> Option<&str> {
+        self.edits.as_deref()
+    }
+
+    /// The relay's tools this run may use, by name: reading, the to-do's
+    /// hand-in when it has one, and the browser and the agents' own tools
+    /// with the browser. The same list every engine is allowed.
+    pub(crate) fn relay_tools(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = READ_TOOLS.iter().chain(self.writes()).copied().collect();
+        if self.has_browser() {
+            out.extend(crate::local_browser::TOOLS.iter().chain(crate::agent_tools::NAMES).copied());
+        }
+        out
+    }
+
+    /// The relay's writes this run is refused.
+    fn refused_tools(&self) -> Vec<&'static str> {
+        WRITE_TOOLS.iter().copied().filter(|t| !self.writes().contains(t)).collect()
+    }
+
+    /// How many steps it may take.
+    pub(crate) fn turns(&self) -> usize {
+        if self.has_browser() { BROWSER_TURNS } else { TASK_TURNS }
     }
 
     /// For an agent's chat: Jelly's reading tools only, and none when the
@@ -1477,20 +1806,52 @@ impl TaskSetup {
     fn writes(&self) -> &'static [&'static str] {
         if self.hand_in { TASK_WRITE_TOOLS } else { &[] }
     }
+
+    /// The agents' browser for this run, by the key Jelly gave it.
+    pub(crate) fn set_browser(&mut self, key: String) {
+        self.browser = Some(key);
+    }
+
+    /// Whether this run has the browser.
+    pub(crate) fn has_browser(&self) -> bool {
+        self.browser.is_some() && self.relay.is_some()
+    }
+
+    /// Edits for this run, a video edit: offered beside Jelly's own tools.
+    pub(crate) fn set_edits(&mut self, url: String) {
+        self.edits = Some(url);
+    }
 }
 
-/// Finds the chosen app for a to-do. Refused, in words for the person,
-/// when no AI app is chosen, it is not here, or its limit is reached.
+/// Finds what does a to-do: the chosen app, or with none their own key.
+/// Refused, in words for the person, when nothing can think, the app is
+/// not here, or its limit is reached.
 pub(crate) fn task_setup() -> Result<TaskSetup, String> {
-    let engine = chosen().ok_or(crate::own_ai::ADD_YOUR_AI)?;
+    if let Some(engine) = chosen() {
+        return task_setup_for(engine);
+    }
+    // Their own key does the work itself, with the same tools (owner,
+    // 2026-12-13: "they should be able to do all the things").
+    if crate::own_ai::thinks_with() == Some(ThinksWith::Key) && crate::openai::is_available() {
+        return Ok(TaskSetup { engine: None, bin: PathBuf::new(), relay: relay(), model: None, effort: None, hand_in: true, browser: None, edits: None });
+    }
+    Err(crate::own_ai::ADD_YOUR_AI.into())
+}
+
+/// The same with one app, chosen to think or not: "Who does it" may name
+/// any app the person has installed, as the main app allows.
+/// Jelly's tools reach every app through its relay for one run, with none
+/// of its own settings changed: Claude Code's `--mcp-config`, Codex's `-c
+/// mcp_servers...`, Grok Build's project config in a private folder of
+/// Jelly's (`GrokRun`), Antigravity's ACP session (`run_acp`).
+pub(crate) fn task_setup_for(engine: Engine) -> Result<TaskSetup, String> {
     if limited_until_of(engine).is_some() {
         return Err(limit_sentence_of(engine));
     }
     let bin = binary(engine).ok_or_else(|| not_here(engine))?;
     let (model, effort) = picked(engine);
     // The person's own work: their model and effort, as their answers get.
-    let relay = if engine.takes_relay() { relay() } else { None };
-    Ok(TaskSetup { engine, bin, relay, model: model_arg(engine, Tier::Flagship, model.as_deref()), effort: effort_arg(Tier::Flagship, effort.as_deref()), hand_in: true })
+    Ok(TaskSetup { engine: Some(engine), bin, relay: relay(), model: model_arg(engine, Tier::Flagship, model.as_deref()), effort: effort_arg(Tier::Flagship, effort.as_deref()), hand_in: true, browser: None, edits: None })
 }
 
 /// How a to-do's run ended. At most one of the flags is set.
@@ -1510,18 +1871,20 @@ pub(crate) struct TaskRan {
 /// with the instructions ahead of the brief.
 fn task_args(setup: &TaskSetup, system_file: Option<&str>, config_file: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
-    match setup.engine {
+    let Some(engine) = setup.engine else { return args };
+    match engine {
         Engine::Claude => {
             args.extend(["-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--max-turns"].map(String::from));
-            args.push(TASK_TURNS.to_string());
+            args.push(setup.turns().to_string());
             // Looking things up only, and no server but Jelly's.
             args.extend(["--tools", TASK_OWN_TOOLS, "--strict-mcp-config", "--setting-sources", "project"].map(String::from));
             let mut allowed = TASK_OWN_TOOLS.to_string();
             if let Some(file) = config_file {
-                let writes = setup.writes();
-                allowed = if writes.is_empty() { format!("{},{allowed}", tool_names(READ_TOOLS)) } else { format!("{},{},{allowed}", tool_names(READ_TOOLS), tool_names(writes)) };
-                let refused: Vec<&str> = WRITE_TOOLS.iter().copied().filter(|t| !writes.contains(t)).collect();
-                args.extend(["--mcp-config".to_string(), file.to_string(), "--disallowedTools".to_string(), tool_names(&refused)]);
+                allowed = format!("{},{allowed}", tool_names(&setup.relay_tools()));
+                if setup.edits.is_some() {
+                    allowed = format!("{},{allowed}", crate::local_edits::allowed_tools());
+                }
+                args.extend(["--mcp-config".to_string(), file.to_string(), "--disallowedTools".to_string(), tool_names(&setup.refused_tools())]);
             }
             args.extend(["--allowedTools".to_string(), allowed]);
             if let Some(m) = &setup.model {
@@ -1538,14 +1901,27 @@ fn task_args(setup: &TaskSetup, system_file: Option<&str>, config_file: Option<&
             // NOT RUN against a real, signed-in Codex (see `read_codex`).
             // It may read and may not write, and of the relay's tools it
             // is given the same ones Claude is, through the allow list
-            // its settings document for a server.
+            // its settings document for a server. The browser's key goes
+            // in the server's own env, and a tool may wait as long as a
+            // question to the person does.
             args.extend(["exec", "--json", "-s", "read-only", "--skip-git-repo-check", "--ephemeral"].map(String::from));
             if let Some(relay) = &setup.relay {
                 let quoted = |v: serde_json::Value| v.to_string();
-                let allowed: Vec<&str> = READ_TOOLS.iter().chain(setup.writes()).copied().collect();
-                args.extend(["-c".to_string(), format!("mcp_servers.{SERVER}.command={}", quoted(serde_json::json!(relay.to_string_lossy())))]);
-                args.extend(["-c".to_string(), format!("mcp_servers.{SERVER}.args={}", quoted(serde_json::json!(["--as", setup.engine.name()])))]);
-                args.extend(["-c".to_string(), format!("mcp_servers.{SERVER}.enabled_tools={}", quoted(serde_json::json!(allowed)))]);
+                let mut set = |key: String, value: serde_json::Value| args.extend(["-c".to_string(), format!("{key}={}", quoted(value))]);
+                set(format!("mcp_servers.{SERVER}.command"), serde_json::json!(relay.to_string_lossy()));
+                set(format!("mcp_servers.{SERVER}.args"), serde_json::json!(["--as", engine.name()]));
+                set(format!("mcp_servers.{SERVER}.enabled_tools"), serde_json::json!(setup.relay_tools()));
+                if let Some(key) = setup.browser_key() {
+                    set(format!("mcp_servers.{SERVER}.env.{BROWSER_KEY_ENV}"), serde_json::json!(key));
+                    set(format!("mcp_servers.{SERVER}.tool_timeout_sec"), serde_json::json!(TOOL_WAIT_SECS));
+                }
+                // A video edit: Edits, as Jelly serves it to this run.
+                if let Some(url) = setup.edits_url() {
+                    let edits = crate::local_edits::SERVER;
+                    set(format!("mcp_servers.{edits}.url"), serde_json::json!(url));
+                    set(format!("mcp_servers.{edits}.enabled_tools"), serde_json::json!(crate::local_edits::NAMES));
+                    set(format!("mcp_servers.{edits}.tool_timeout_sec"), serde_json::json!(TOOL_WAIT_SECS));
+                }
             }
             if let Some(m) = &setup.model {
                 args.extend(["-m".to_string(), m.clone()]);
@@ -1556,11 +1932,248 @@ fn task_args(setup: &TaskSetup, system_file: Option<&str>, config_file: Option<&
             args.push("-".into());
         }
         // NOT RUN against the real apps (see `read_gemini`, `read_grok`).
-        // No relay: Jelly's tools are not given to them.
+        // Antigravity with the relay runs as an ACP session (`run_acp`);
+        // Grok Build finds the relay in its run's folder (`GrokRun`).
+        Engine::Gemini if setup.relay.is_some() => args = ["acp", "--sandbox"].map(String::from).to_vec(),
         Engine::Gemini => args = gemini_args(setup.model.as_deref(), setup.effort.as_deref()),
-        Engine::Grok => args = grok_args(system_file.unwrap_or_default(), TASK_TURNS, true, setup.model.as_deref(), setup.effort.as_deref()),
+        Engine::Grok => args = grok_args(system_file.unwrap_or_default(), setup.turns(), true, setup.model.as_deref(), setup.effort.as_deref(), &grok_mcp(setup)),
     }
     args
+}
+
+/// A tool may wait as long as a question to the person (`TOOL_WAIT_MS`).
+const TOOL_WAIT_SECS: u64 = 2100;
+
+/// Jelly's tools a Grok Build run is allowed, as `server__tool`.
+fn grok_mcp(setup: &TaskSetup) -> Vec<String> {
+    if setup.relay.is_none() {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = setup.relay_tools().iter().map(|t| format!("{SERVER}__{t}")).collect();
+    if setup.edits.is_some() {
+        out.extend(crate::local_edits::NAMES.iter().map(|t| format!("{}__{t}", crate::local_edits::SERVER)));
+    }
+    out
+}
+
+/// Grok Build's run in a folder of its own, under Jelly's own data, whose
+/// project config names Jelly's relay (and Edits): it takes a server only
+/// from a config file, and the person's own `~/.grok/config.toml` is never
+/// written. Folder trust is off for this one process, so the project's
+/// servers load without a prompt nobody can answer (its guide: "disabling
+/// folder-trust (GROK_FOLDER_TRUST=0 ...) ungates those surfaces"). The
+/// folder, which holds the browser's key, goes when the run ends.
+struct GrokRun(PathBuf);
+
+impl GrokRun {
+    fn new(setup: &TaskSetup) -> std::io::Result<Self> {
+        let dir = scratch_root().join("own-ai-tmp").join(format!("{}-grok", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".grok"))?;
+        let run = GrokRun(dir);
+        if let Some(relay) = &setup.relay {
+            // JSON strings are TOML basic strings.
+            let q = |s: &str| serde_json::json!(s).to_string();
+            let name = setup.name();
+            let mut toml = format!("[mcp_servers.{SERVER}]\ncommand = {}\nargs = [{}, {}]\nenabled = true\n", q(&relay.to_string_lossy()), q("--as"), q(name));
+            if let Some(key) = setup.browser_key() {
+                toml.push_str(&format!("tool_timeout_sec = {TOOL_WAIT_SECS}\n\n[mcp_servers.{SERVER}.env]\n{BROWSER_KEY_ENV} = {}\n", q(key)));
+            }
+            if let Some(url) = setup.edits_url() {
+                toml.push_str(&format!("\n[mcp_servers.{}]\nurl = {}\nenabled = true\ntool_timeout_sec = {TOOL_WAIT_SECS}\n", crate::local_edits::SERVER, q(url)));
+            }
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            options.open(run.0.join(".grok").join("config.toml"))?.write_all(toml.as_bytes())?;
+        }
+        Ok(run)
+    }
+}
+
+impl Drop for GrokRun {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Antigravity on a run with Jelly's tools: an ACP session (`agy acp`), the
+/// one way it takes a server for one run (its `--settings` refuses
+/// "mcpServers", seen 2026-12-13). The session starts in its Default mode,
+/// where whatever writes or runs asks first; those asks come here
+/// (`acp_permission`), and only Jelly's own tools and web lookups are
+/// allowed, each once. Seen live: it starts the relay with the run's key
+/// and lists its tools. NOT RUN on a whole to-do.
+fn run_acp(setup: &TaskSetup, text: &str, limit: Duration, stop: &dyn Fn() -> bool, reading: &mut Reading) -> std::io::Result<Ran> {
+    let Some(relay) = setup.relay.as_ref() else { return Err(std::io::Error::other("no relay")) };
+    let mut cmd = background_command(Engine::Gemini, &setup.bin, &task_args(setup, None, None));
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    TASK_CHILD.store(child.id(), Ordering::SeqCst);
+    let mut input = child.stdin.take().ok_or_else(|| std::io::Error::other("no input"))?;
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    if let Some(out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let stderr = Arc::new(Mutex::new(String::new()));
+    if let Some(mut err) = child.stderr.take() {
+        let stderr = stderr.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            while let Ok(n) = err.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let mut s = stderr.lock().unwrap();
+                if s.len() < 4_000 {
+                    s.push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+            }
+        });
+    }
+    let mut send = |v: serde_json::Value| writeln!(input, "{v}").and_then(|_| input.flush()).is_ok();
+    let request = |id: u64, method: &str, params: serde_json::Value| serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+    let mut env = Vec::new();
+    if let Some(key) = setup.browser_key() {
+        env.push(serde_json::json!({ "name": BROWSER_KEY_ENV, "value": key }));
+    }
+    let mut servers = vec![serde_json::json!({ "name": SERVER, "command": relay.to_string_lossy(), "args": ["--as", Engine::Gemini.name()], "env": env })];
+    if let Some(url) = setup.edits_url() {
+        servers.push(serde_json::json!({ "type": "http", "name": crate::local_edits::SERVER, "url": url, "headers": [] }));
+    }
+    let allowed: Vec<String> = setup.relay_tools().iter().map(|t| t.to_string()).chain(setup.edits.as_ref().map(|_| crate::local_edits::NAMES.iter().map(|t| t.to_string())).into_iter().flatten()).collect();
+    let refused: Vec<String> = setup.refused_tools().iter().map(|t| t.to_string()).collect();
+    let started = Instant::now();
+    let mut ran = Ran::default();
+    let mut session = String::new();
+    // A tool call after words starts the closing words over.
+    let mut after_tool = false;
+    let mut ok = send(request(1, "initialize", serde_json::json!({ "protocolVersion": 1, "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false } })));
+    while ok {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(line) => {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else { continue };
+                let id = v.get("id").cloned();
+                match (v.get("method").and_then(|m| m.as_str()), id.as_ref().and_then(|i| i.as_u64())) {
+                    // Its ask before a tool, answered here.
+                    (Some("session/request_permission"), _) => {
+                        let outcome = acp_permission(v.get("params").unwrap_or(&serde_json::Value::Null), &allowed, &refused);
+                        ok = send(serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": outcome }));
+                    }
+                    (Some("session/update"), _) => {
+                        let u = v.pointer("/params/update").unwrap_or(&serde_json::Value::Null);
+                        match u.get("sessionUpdate").and_then(|s| s.as_str()) {
+                            Some("agent_message_chunk") => {
+                                if after_tool {
+                                    reading.so_far.clear();
+                                    after_tool = false;
+                                }
+                                reading.so_far.push_str(u.pointer("/content/text").and_then(|t| t.as_str()).unwrap_or(""));
+                            }
+                            Some("tool_call") => {
+                                reading.used_tools.push(u.get("title").and_then(|t| t.as_str()).unwrap_or("").chars().take(60).collect());
+                                after_tool = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                    // Anything else it asks of a client this one does not do.
+                    (Some(_), _) if id.is_some() => {
+                        ok = send(serde_json::json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "not supported" } }));
+                    }
+                    (Some(_), _) => {}
+                    (None, Some(1)) => {
+                        ok = send(request(2, "session/new", serde_json::json!({ "cwd": work_dir().to_string_lossy(), "mcpServers": servers })));
+                    }
+                    (None, Some(2)) => {
+                        let Some(s) = v.pointer("/result/sessionId").and_then(|s| s.as_str()) else {
+                            reading.failed = Some(format!("no session: {}", v.pointer("/error/message").and_then(|m| m.as_str()).unwrap_or("?").chars().take(200).collect::<String>()));
+                            break;
+                        };
+                        session = s.to_string();
+                        // Their model and thinking, as its session offers them; a refusal changes nothing.
+                        if let Some(m) = &setup.model {
+                            send(request(10, "session/set_config_option", serde_json::json!({ "sessionId": session, "configId": "model", "value": m })));
+                        }
+                        if let Some(e) = &setup.effort {
+                            send(request(11, "session/set_config_option", serde_json::json!({ "sessionId": session, "configId": "thought_level", "value": e })));
+                        }
+                        ok = send(request(3, "session/prompt", serde_json::json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] })));
+                    }
+                    (None, Some(3)) => {
+                        match v.get("error") {
+                            Some(e) => {
+                                let words = e.get("message").and_then(|m| m.as_str()).unwrap_or("error");
+                                reading.limited |= limit_words_in(words);
+                                reading.failed = Some(words.chars().take(200).collect());
+                            }
+                            None => match v.pointer("/result/stopReason").and_then(|s| s.as_str()).unwrap_or("end_turn") {
+                                why @ ("refusal" | "cancelled") => reading.failed = Some(format!("ended: {why}")),
+                                _ => reading.result = Some(reading.so_far.trim().to_string()),
+                            },
+                        }
+                        ran.exit_ok = true;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        // An app that never opens a session is not waited on for the whole run.
+        if session.is_empty() && reading.failed.is_none() && started.elapsed() > AT_LEAST {
+            reading.failed = Some("no session was opened".into());
+            break;
+        }
+        ran.timed_out = started.elapsed() > limit;
+        ran.stopped = stop();
+        if ran.timed_out || ran.stopped {
+            if !session.is_empty() {
+                send(serde_json::json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } }));
+            }
+            break;
+        }
+    }
+    // It serves until ended.
+    end(&mut child);
+    TASK_CHILD.store(0, Ordering::SeqCst);
+    ran.stderr = stderr.lock().unwrap().clone();
+    Ok(ran)
+}
+
+/// What one of Antigravity's asks gets: Jelly's tools this run may use, and
+/// looking things up on the web, once; anything else refused once. Never
+/// "always", which it would keep in the person's own settings.
+fn acp_permission(params: &serde_json::Value, allowed: &[String], refused: &[String]) -> serde_json::Value {
+    let call = params.get("toolCall").unwrap_or(&serde_json::Value::Null);
+    let mut words = Vec::new();
+    fn strings<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a str>) {
+        match v {
+            serde_json::Value::String(s) => out.push(s),
+            serde_json::Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|x| strings(x, out)),
+            _ => {}
+        }
+    }
+    strings(call, &mut words);
+    // A tool named alone, as `server__tool`, `server/tool` or `mcp(server/tool)`.
+    let names = |tool: &str, s: &str| s == tool || [format!("__{tool}"), format!("/{tool}"), format!("/{tool})")].iter().any(|end| s.ends_with(end.as_str()));
+    let server = |s: &str| [SERVER, crate::local_edits::SERVER].iter().any(|n| s == *n || s.starts_with(&format!("{n}/")) || s.starts_with(&format!("{n}__")) || s.contains(&format!("mcp__{n}__")) || s.contains(&format!("mcp({n}/")));
+    let theirs_refused = words.iter().any(|s| refused.iter().any(|t| names(t, s)));
+    let ours = words.iter().any(|s| server(s)) && words.iter().any(|s| allowed.iter().any(|t| names(t, s)));
+    let web = matches!(call.get("kind").and_then(|k| k.as_str()), Some("fetch" | "search"));
+    let want = if !theirs_refused && (ours || web) { "allow_once" } else { "reject_once" };
+    let options = params.get("options").and_then(|o| o.as_array()).cloned().unwrap_or_default();
+    match options.iter().find(|o| o.get("kind").and_then(|k| k.as_str()) == Some(want)).and_then(|o| o.get("optionId")) {
+        Some(id) => serde_json::json!({ "outcome": { "outcome": "selected", "optionId": id } }),
+        None => serde_json::json!({ "outcome": { "outcome": "cancelled" } }),
+    }
 }
 
 /// Runs the app on one to-do to its end: background work, one run at a
@@ -1569,9 +2182,14 @@ fn task_args(setup: &TaskSetup, system_file: Option<&str>, config_file: Option<&
 /// its own short start of the app. The
 /// relay is named after the app, so what it hands in shows under its own
 /// name and under the switches the person set for it.
-pub(crate) fn run_task(setup: &TaskSetup, system: &str, prompt: &str, limit: Duration, stop: &dyn Fn() -> bool) -> TaskRan {
-    let (engine, name) = (setup.engine, setup.engine.name());
-    let prompt = crate::prompts::plain(&crate::scrub::for_model(prompt)).into_owned();
+/// `theirs`: what the person wrote themselves, whose email addresses go as
+/// written (`scrub::for_model_keeping`).
+pub(crate) fn run_task(setup: &TaskSetup, system: &str, prompt: &str, theirs: &str, limit: Duration, stop: &dyn Fn() -> bool) -> TaskRan {
+    let Some(engine) = setup.engine else {
+        return crate::key_agent::run(setup, system, prompt, theirs, limit, stop);
+    };
+    let name = engine.name();
+    let prompt = crate::prompts::plain(&crate::scrub::for_model_keeping(prompt, theirs)).into_owned();
     let system = crate::prompts::plain(system).into_owned();
     // In line behind what people wait for, giving up as other background work does.
     let waiting = Instant::now();
@@ -1600,16 +2218,40 @@ pub(crate) fn run_task(setup: &TaskSetup, system: &str, prompt: &str, limit: Dur
         Engine::Claude => (|| {
             let system_file = Private::write("instructions.txt", system.as_bytes())?;
             let config_file = match &setup.relay {
-                Some(relay) => Some(Private::write("memory.json", serde_json::json!({ "mcpServers": { SERVER: { "command": relay.to_string_lossy(), "args": ["--as", name] } } }).to_string().as_bytes())?),
+                Some(relay) => {
+                    let mut server = serde_json::json!({ "command": relay.to_string_lossy(), "args": ["--as", name] });
+                    // The browser's tools are listed only with the run's key.
+                    if let Some(key) = &setup.browser {
+                        server["env"] = serde_json::json!({ BROWSER_KEY_ENV: key });
+                    }
+                    let mut servers = serde_json::json!({ SERVER: server });
+                    // A video edit: Edits, as Jelly serves it to this run.
+                    if let Some(url) = &setup.edits {
+                        servers[crate::local_edits::SERVER] = serde_json::json!({ "type": "http", "url": url });
+                    }
+                    Some(Private::write("memory.json", serde_json::json!({ "mcpServers": servers }).to_string().as_bytes())?)
+                }
                 None => None,
             };
             let args = task_args(setup, Some(&system_file.arg()), config_file.as_ref().map(Private::arg).as_deref());
-            run_known(background_command(engine, &setup.bin, &args), prompt.clone().into_bytes(), limit, Some(stop), &mut on_line, Some(&TASK_CHILD))
+            let mut cmd = background_command(engine, &setup.bin, &args);
+            if setup.has_browser() {
+                cmd.env("MCP_TOOL_TIMEOUT", TOOL_WAIT_MS);
+            }
+            run_known(cmd, prompt.clone().into_bytes(), limit, Some(stop), &mut on_line, Some(&TASK_CHILD))
         })(),
+        Engine::Gemini if setup.relay.is_some() => run_acp(setup, &input_text(&system, &prompt), limit, stop, &mut reading),
         Engine::Codex | Engine::Gemini => run_known(background_command(engine, &setup.bin, &task_args(setup, None, None)), input_for(engine, &system, &prompt), limit, Some(stop), &mut on_line, Some(&TASK_CHILD)),
         Engine::Grok => (|| {
             let file = Private::write("prompt.txt", &input_for(engine, &system, &prompt))?;
-            run_known(background_command(engine, &setup.bin, &task_args(setup, Some(&file.arg()), None)), Vec::new(), limit, Some(stop), &mut on_line, Some(&TASK_CHILD))
+            let folder = GrokRun::new(setup)?;
+            let mut cmd = background_command(engine, &setup.bin, &task_args(setup, Some(&file.arg()), None));
+            if setup.relay.is_some() {
+                cmd.current_dir(&folder.0).env("GROK_FOLDER_TRUST", "0");
+            }
+            let ran = run_known(cmd, Vec::new(), limit, Some(stop), &mut on_line, Some(&TASK_CHILD));
+            drop(folder);
+            ran
         })(),
     };
     let ran = match ran {
@@ -1674,6 +2316,12 @@ pub(crate) fn end_task_now() {
 pub(crate) fn test_use(engine: Engine, bin: PathBuf, relay: Option<PathBuf>) {
     TEST.with(|t| *t.borrow_mut() = Some(TestSetup { engine, bin, relay }));
     Engine::ALL.into_iter().for_each(|e| set_picked(e, "", ""));
+}
+
+/// A run on the person's own key, for a test elsewhere.
+#[cfg(test)]
+pub(crate) fn test_key_setup(relay: Option<PathBuf>, browser: Option<String>, hand_in: bool) -> TaskSetup {
+    TaskSetup { engine: None, bin: PathBuf::new(), relay, model: None, effort: None, hand_in, browser, edits: None }
 }
 
 #[cfg(test)]
@@ -2168,6 +2816,48 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
+    /// An agent's run with the browser gets the person's connected apps
+    /// through Jelly's own server (the `connector` tool), never as servers
+    /// of their own: their tokens stay in the Keychain and a change waits
+    /// for the person's yes (local_actions.rs).
+    #[test]
+    fn an_agents_run_reaches_connected_apps_through_jellys_server_only() {
+        let setup = TaskSetup { engine: Some(Engine::Claude), bin: PathBuf::from("/nonexistent/claude"), relay: Some(PathBuf::from("/nonexistent/relay")), model: None, effort: None, hand_in: true, browser: Some("key".into()), edits: None };
+        let argv = task_args(&setup, Some("sys.txt"), Some("memory.json"));
+        let after = |flag: &str| argv.iter().position(|a| a == flag).and_then(|i| argv.get(i + 1)).cloned().unwrap_or_default();
+        assert_eq!(after("--mcp-config"), "memory.json");
+        assert!(argv.iter().any(|a| a == "--strict-mcp-config"), "{argv:?}");
+        let allowed = after("--allowedTools");
+        for t in ["connector", "google", "jelly", "browser_ask_person"] {
+            assert!(allowed.split(',').any(|a| a == format!("mcp__{SERVER}__{t}")), "{t} not allowed: {allowed}");
+        }
+        // Without the browser there are no agent tools, so no connector either.
+        let chat = TaskSetup { browser: None, ..setup };
+        let argv = task_args(&chat, Some("sys.txt"), Some("memory.json"));
+        let allowed = argv.iter().position(|a| a == "--allowedTools").and_then(|i| argv.get(i + 1)).cloned().unwrap_or_default();
+        assert!(!allowed.contains("__connector"), "{allowed}");
+    }
+
+    #[test]
+    fn ask_jellys_acting_tools_go_through_the_relay_and_reading_and_the_web_do_not() {
+        let f = |n: &str| serde_json::json!({ "type": "function", "function": { "name": n, "description": format!("{n} it"), "parameters": { "type": "object" } } });
+        let shapes = act_shapes(&[f("draft_email"), f("search_memory"), f(crate::memory_tools::WEB_TOOL), f("type_into_app")]);
+        let names: Vec<&str> = shapes.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["draft_email", "type_into_app"]);
+        assert_eq!(shapes[0]["inputSchema"]["type"], "object");
+        // A call the relay hands in reaches the answer's thread and back.
+        let (tx, rx) = std::sync::mpsc::channel::<ActCall>();
+        act_runs().lock().unwrap().insert("k-test".into(), (shapes, tx));
+        let answering = std::thread::spawn(|| act_call("k-test", "draft_email", &serde_json::json!({ "to": "Asha" })));
+        let c = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((c.tool.as_str(), c.args["to"].as_str()), ("draft_email", Some("Asha")));
+        c.reply.send("Drafted.".into()).unwrap();
+        assert_eq!(answering.join().unwrap(), serde_json::json!({ "ok": true, "text": "Drafted." }));
+        assert_eq!(act_tools("k-test").len(), 2);
+        act_runs().lock().unwrap().remove("k-test");
+        assert_eq!(act_call("k-test", "draft_email", &serde_json::json!({}))["ok"], false);
+    }
+
     /// A stand-in for the app: it writes down how it was started and what
     /// it was sent, then prints what the test canned for it.
     const FAKE: &str = r#"#!/bin/sh
@@ -2188,6 +2878,8 @@ for a in "$@"; do
   prev="$a"
 done
 pwd > "$me.cwd"
+if [ -f .grok/config.toml ]; then cat .grok/config.toml > "$me.grokconfig"; fi
+printf '%s' "$GROK_FOLDER_TRUST" > "$me.trust"
 cat > "$me.stdin"
 if [ -f "$me.sleep" ]; then sleep "$(cat "$me.sleep")"; fi
 cat "$me.out"
@@ -2355,12 +3047,12 @@ exit 0
         // The stream form gives the reset time.
         let resets = now_ms() / 1000 + 3_600;
         fake.set("out", &format!("{}\n{}\n", serde_json::json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "rejected", "resetsAt": resets, "utilization": 1.0 } }), r#"{"type":"result","subtype":"success","is_error":true,"result":"limit"}"#));
-        let e = answer("s", "p", "ask", false, Some(&|_| {}), &|| false).unwrap_err().0;
+        let e = answer("s", "p", "ask", false, None, Some(&|_| {}), &|| false).unwrap_err().0;
         assert!(e.starts_with("Your AI app has reached its usage limit. Try again after ") && e.ends_with("M."), "{e}");
         assert_eq!(limited_until(), Some(resets * 1000));
         // A warning is not a limit, and an answer lifts it.
         fake.set("out", &format!("{}\n{READY}\n", serde_json::json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "allowed_warning", "resetsAt": resets, "utilization": 0.99 } })));
-        assert_eq!(answer("s", "p", "ask", false, Some(&|_| {}), &|| false).unwrap(), "ready");
+        assert_eq!(answer("s", "p", "ask", false, None, Some(&|_| {}), &|| false).unwrap(), "ready");
         assert_eq!(limited_until(), None);
     }
 
@@ -2409,21 +3101,40 @@ exit 0
 
     #[test]
     fn one_at_a_time_and_a_waiting_person_goes_first() {
-        let gate = Arc::new(Gate::new(Duration::from_millis(1)));
-        let (inside, most) = (Arc::new(AtomicI64::new(0)), Arc::new(AtomicI64::new(0)));
-        let threads: Vec<_> = (0..8)
-            .map(|i| {
-                let (gate, inside, most) = (gate.clone(), inside.clone(), most.clone());
-                std::thread::spawn(move || {
-                    let _pass = gate.enter(i % 2 == 0, Duration::from_secs(20)).unwrap();
-                    most.fetch_max(inside.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_millis(5));
-                    inside.fetch_sub(1, Ordering::SeqCst);
+        // Background work alone: one at a time. People's requests: side by
+        // side, never more than PEOPLE_AT_ONCE.
+        let most_inside = |foreground: bool, lanes: usize| {
+            let gate = Arc::new(Gate::new(Duration::from_millis(1)));
+            let (inside, most) = (Arc::new(AtomicI64::new(0)), Arc::new(AtomicI64::new(0)));
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    let (gate, inside, most) = (gate.clone(), inside.clone(), most.clone());
+                    std::thread::spawn(move || {
+                        let _pass = gate.enter_with(foreground, lanes, Duration::from_secs(20)).unwrap();
+                        most.fetch_max(inside.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(40));
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                    })
                 })
-            })
-            .collect();
-        threads.into_iter().for_each(|t| t.join().unwrap());
-        assert_eq!(most.load(Ordering::SeqCst), 1);
+                .collect();
+            threads.into_iter().for_each(|t| t.join().unwrap());
+            most.load(Ordering::SeqCst)
+        };
+        assert_eq!(most_inside(false, 1), 1);
+        assert_eq!(most_inside(false, 2), 2, "two while the plan has room");
+        assert_eq!(most_inside(true, 1), PEOPLE_AT_ONCE as i64);
+
+        // A person never waits for background work, and background work
+        // never starts beside a person.
+        let gate = Gate::new(Duration::from_millis(1));
+        let background = gate.enter(false, PATIENCE).unwrap();
+        let waited = Instant::now();
+        let person = gate.enter(true, PATIENCE).unwrap();
+        assert!(waited.elapsed() < Duration::from_millis(50), "the person waited {:?}", waited.elapsed());
+        drop(background);
+        assert!(gate.enter_with(false, 2, Duration::from_millis(50)).is_none());
+        drop(person);
+        drop(gate.enter_with(false, 2, PATIENCE).unwrap());
 
         // Background work queued first still lets the person through first.
         let gate = Arc::new(Gate::new(Duration::from_millis(1)));
@@ -2474,6 +3185,84 @@ exit 0
         drop(gate.enter_run(PATIENCE).unwrap());
         assert!(waited_for("ask") && waited_for("type_check") && waited_for("look_explain") && waited_for(CHECK_PURPOSE));
         assert!(!waited_for("extraction") && !waited_for("chat_title") && !waited_for("episode") && !waited_for("classify_mail"));
+        // The live meeting helper's cards and their searches go ahead of background work.
+        assert!(waited_for("meeting_assist") && waited_for("meeting_assist_web") && waited_for("meeting_helper"));
+    }
+
+    /// Two background requests side by side only while the app's own fresh
+    /// report says under half of every limit is used.
+    #[test]
+    fn background_work_doubles_only_while_the_plan_has_room() {
+        let w = |kind: &'static str, used: Option<f64>| Window { kind, label: kind.into(), used_percent: used, left_percent: used.map(|u| 100.0 - u), resets_at: Some(now_ms() + 3_600_000) };
+        assert_eq!(background_lanes(Engine::Claude), 1, "nothing reported");
+        note_usage(Engine::Claude, &[w("five_hour", Some(21.0)), w("week", Some(3.0))]);
+        assert_eq!(background_lanes(Engine::Claude), 2);
+        note_usage(Engine::Claude, &[w("week", Some(55.0))]);
+        assert_eq!(background_lanes(Engine::Claude), 1, "one limit past half");
+        note_usage(Engine::Claude, &[w("week", None)]);
+        assert_eq!(background_lanes(Engine::Claude), 1, "a figure not given");
+        note_usage(Engine::Claude, &[w("week", Some(3.0))]);
+        assert_eq!(background_lanes(Engine::Claude), 2);
+        usages(|all| all[Engine::Claude.idx()].as_mut().unwrap().checked_at -= 20 * 60_000);
+        assert_eq!(background_lanes(Engine::Claude), 1, "an old report");
+        assert_eq!(background_lanes(Engine::Codex), 1, "an app that does not report");
+    }
+
+    /// Every app is given its own web search when a request asks for the
+    /// web, and none is given it otherwise.
+    #[test]
+    fn every_app_searches_the_web_with_its_own_tools() {
+        let sources = "It opened in 1931.\n\nSources: https://example.org/a https://example.org/a.";
+        let cases = [
+            (Engine::Claude, serde_json::json!({ "type": "result", "subtype": "success", "is_error": false, "result": sources }).to_string()),
+            (Engine::Codex, stream_lines(&[serde_json::json!({ "type": "item.completed", "item": { "type": "agent_message", "text": sources } })])),
+            (Engine::Gemini, stream_lines(&[gemini_result("SUCCESS", sources, None)])),
+            (Engine::Grok, stream_lines(&[serde_json::json!({ "type": "text", "data": sources }), serde_json::json!({ "type": "end", "usage": { "input_tokens": 1, "output_tokens": 1 } })])),
+        ];
+        for (engine, out) in cases {
+            let fake = Fake::new(engine, &out);
+            let (text, cites) = web_answer("meeting_assist_web", "Answer briefly.", "When did it open?").unwrap();
+            assert_eq!(text, "It opened in 1931.", "{engine:?}");
+            assert_eq!(cites, vec![("https://example.org/a".to_string(), "https://example.org/a".to_string())], "{engine:?}");
+            let argv = fake.argv();
+            let told = format!("{}{}{}", fake.got("system"), fake.got("stdin"), fake.got("promptfile"));
+            let named = if engine == Engine::Claude { "Search the web with WebSearch and read pages with WebFetch" } else { engine.web_tools() };
+            assert!(told.contains(named) && told.contains("Sources:"), "{engine:?}: {told}");
+            match engine {
+                Engine::Claude => assert_eq!((after(&argv, "--tools"), after(&argv, "--allowedTools")), (Some("WebSearch,WebFetch"), Some("WebSearch,WebFetch"))),
+                Engine::Codex => assert!(argv.windows(2).any(|w| w == ["-c", "web_search=\"live\""]), "{argv:?}"),
+                Engine::Gemini => assert_eq!(argv, gemini_args(None, None)),
+                Engine::Grok => {
+                    assert_eq!((after(&argv, "--tools"), after(&argv, "--max-turns")), (Some("web_search,web_fetch"), Some("8")));
+                    assert!(!argv.iter().any(|a| a == "--disable-web-search"), "{argv:?}");
+                }
+            }
+            // Without the web, nothing turns it on.
+            complete("s", "p", "ask", false).unwrap();
+            let argv = fake.argv();
+            assert!(!argv.iter().any(|a| a.contains("web_search") || a.contains("WebSearch")), "{engine:?}: {argv:?}");
+        }
+        // Ask Jelly on an app with no relay is told its only tools are its web ones.
+        let sentence = tools_sentence(false, &[], Some(Engine::Grok.web_tools()));
+        assert!(sentence.starts_with("The only tools you have here are your own web_search and web_fetch, for the web") && !sentence.contains('\u{2014}'), "{sentence}");
+        assert!(tools_sentence(true, &[], Some(Engine::Claude.web_tools())).contains(" For the web, use WebSearch and WebFetch."));
+        assert!(tools_sentence(false, &[], None).starts_with("You have no tools here."));
+    }
+
+    /// No account, thinking on their own OpenAI key: the web search goes
+    /// straight to OpenAI on that key (`meeting_assist::web_search_with_query`),
+    /// never to our server and never to an AI app.
+    #[test]
+    fn with_their_own_key_and_no_account_the_web_is_searched_on_the_key() {
+        let _g = crate::backend::test_lock();
+        crate::backend::set_session_token(None);
+        crate::own_ai::test_mode(Some(Some(ThinksWith::Key)));
+        crate::backend::set_own_openai_key(Some("sk-theirs".into()));
+        assert!(crate::own_ai::server_off() && chosen().is_none());
+        let r = crate::backend::route(crate::backend::Endpoint::Responses, "https://api.openai.com/v1/responses", Err(fail("no key"))).unwrap();
+        assert_eq!((r.url.as_str(), r.bearer.as_str(), r.hosted), ("https://api.openai.com/v1/responses", "sk-theirs", false));
+        crate::backend::set_own_openai_key(None);
+        crate::own_ai::test_mode(None);
     }
 
     /// The whole path, with stand-ins for the app: one slow, on a to-do,
@@ -2490,7 +3279,7 @@ exit 0
             std::thread::spawn(move || {
                 on(&bin);
                 let setup = task_setup().unwrap();
-                run_task(&setup, "s", "the to-do", Duration::from_secs(120), &|| stop.load(Ordering::SeqCst))
+                run_task(&setup, "s", "the to-do", "", Duration::from_secs(120), &|| stop.load(Ordering::SeqCst))
             })
         };
         // The run is going once its app has read what it was sent.
@@ -2548,7 +3337,7 @@ exit 0
         ]);
         let fake = Fake::new(Engine::Claude, &out).with_relay();
         let seen = std::cell::RefCell::new(Vec::<String>::new());
-        let got = answer("You can use draft_email and search_memory.", "Who did I meet?", "ask", true, Some(&|t| seen.borrow_mut().push(t.to_string())), &|| false).unwrap();
+        let got = answer("You can use draft_email and search_memory.", "Who did I meet?", "ask", true, None, Some(&|t: &str| seen.borrow_mut().push(t.to_string())), &|| false).unwrap();
         assert_eq!(got, "You met Asha.");
         assert_eq!(*seen.borrow(), vec!["Let me look.", "You met ", "You met Asha."], "each message starts over");
         let argv = fake.argv();
@@ -2571,7 +3360,7 @@ exit 0
         // With no relay beside the app it says there are no tools.
         drop(fake);
         let fake = Fake::new(Engine::Claude, READY);
-        answer("s", "p", "ask", true, None, &|| false).unwrap();
+        answer("s", "p", "ask", true, None, None, &|| false).unwrap();
         assert!(fake.got("system").contains("You have no tools here."));
         assert!(!fake.argv().iter().any(|a| a == "--mcp-config" || a == "--allowedTools"));
     }
@@ -2595,7 +3384,7 @@ exit 0
         let fake = Fake::new(Engine::Claude, READY);
         fake.set("sleep", "20");
         let started = Instant::now();
-        let e = answer("s", "p", "ask", false, None, &|| started.elapsed() > Duration::from_millis(300)).unwrap_err().0;
+        let e = answer("s", "p", "ask", false, None, None, &|| started.elapsed() > Duration::from_millis(300)).unwrap_err().0;
         assert_eq!(e, crate::openai::STOPPED_ERROR);
         assert!(started.elapsed() < Duration::from_secs(5), "it was ended, not waited for");
         // The time limit, on the runner itself.
@@ -3067,7 +3856,7 @@ exit 0
         let fake = Fake::new(Engine::Gemini, GEMINI_READY);
         assert_eq!(complete("Be brief.", "<<jelly:x>>Say ready.<</jelly>>", "ask", false).unwrap(), "ready");
         let argv = fake.argv();
-        assert_eq!(argv, ["--input-format", "stream-json", "--output-format", "stream-json", "--mode", "default", "--sandbox", "--disable-slash-commands"]);
+        assert_eq!(argv, ["--input-format", "stream-json", "--output-format", "stream-json", "--settings", r#"{"agentMode":""}"#, "--sandbox", "--disable-slash-commands"]);
         // Never the flag that approves everything, never a prompt flag.
         assert!(!argv.iter().any(|a| a.contains("skip-permissions") || a == "-p" || a.contains("Say ready") || a.contains("Be brief")), "{argv:?}");
         let sent: serde_json::Value = serde_json::from_str(fake.got("stdin").trim()).unwrap();
@@ -3083,7 +3872,7 @@ exit 0
         let out = stream_lines(&[gemini_step(2, "ACTIVE", "You met "), gemini_step(2, "ACTIVE", "Asha."), gemini_step(2, "DONE", "You met Asha."), gemini_result("SUCCESS", "You met Asha.", None)]);
         fake.set("out", &out);
         let seen = std::cell::RefCell::new(Vec::<String>::new());
-        assert_eq!(answer("s", "Who?", "ask", true, Some(&|t| seen.borrow_mut().push(t.to_string())), &|| false).unwrap(), "You met Asha.");
+        assert_eq!(answer("s", "Who?", "ask", true, None, Some(&|t: &str| seen.borrow_mut().push(t.to_string())), &|| false).unwrap(), "You met Asha.");
         assert_eq!(*seen.borrow(), ["You met ", "You met Asha.", "You met Asha."]);
         let sent: serde_json::Value = serde_json::from_str(fake.got("stdin").trim()).unwrap();
         assert!(sent["message"]["content"].as_str().unwrap().contains("You have no tools here."), "Jelly's tools are not given to it");
@@ -3113,7 +3902,7 @@ exit 0
         assert_eq!((after(&fake.argv(), "--effort"), after(&fake.argv(), "-m")), (Some("low"), None));
         // Its words as they come.
         let seen = std::cell::RefCell::new(Vec::<String>::new());
-        assert_eq!(answer("s", "p", "ask", false, Some(&|t| seen.borrow_mut().push(t.to_string())), &|| false).unwrap(), "ready");
+        assert_eq!(answer("s", "p", "ask", false, None, Some(&|t: &str| seen.borrow_mut().push(t.to_string())), &|| false).unwrap(), "ready");
         assert_eq!(*seen.borrow(), ["rea", "ready"]);
     }
 
@@ -3168,25 +3957,23 @@ exit 0
         crate::backend::set_session_token(None);
     }
 
-    /// An agent's chat and a to-do on these two: none of Jelly's tools
-    /// (their apps take a server only from settings Jelly does not
-    /// write), and none of their own that writes or runs anything.
+    /// An agent's chat and a to-do on these two with no relay here: none of
+    /// Jelly's tools, and none of their own that writes or runs anything.
     #[test]
     fn an_agent_on_gemini_or_grok_gets_nothing_that_writes() {
         for engine in [Engine::Gemini, Engine::Grok] {
             let out = if engine == Engine::Gemini { GEMINI_READY } else { GROK_READY };
-            let fake = Fake::new(engine, out).with_relay();
-            let setup = task_setup().unwrap();
-            assert!(!setup.has_relay(), "{engine:?} was given Jelly's tools");
+            let fake = Fake::new(engine, out);
             let chat = task_setup().unwrap().for_chat(true);
             assert!(!chat.has_relay() && chat.writes().is_empty());
-            let ran = run_task(&chat, "You are the Launch agent.", "What is next?", Duration::from_secs(30), &|| false);
+            let ran = run_task(&chat, "You are the Launch agent.", "What is next?", "", Duration::from_secs(30), &|| false);
             assert_eq!(ran.answer.as_deref(), Some("ready"));
             let argv = fake.argv();
             assert!(!argv.iter().any(|a| a.contains("smart-jelly") || a.contains("mcp") || a.contains("skip-permissions") || a == "--yolo" || a == "--always-approve"), "{argv:?}");
             match engine {
                 Engine::Gemini => {
-                    assert_eq!(after(&argv, "--mode"), Some("default"));
+                    assert_eq!(after(&argv, "--settings"), Some(r#"{"agentMode":""}"#), "Default mode, where nothing writes without an OK");
+                    assert!(!argv.iter().any(|a| a == "--mode"), "{argv:?}");
                     assert!(argv.iter().any(|a| a == "--sandbox"));
                     let sent: serde_json::Value = serde_json::from_str(fake.got("stdin").trim()).unwrap();
                     assert_eq!(sent["message"]["content"], "You are the Launch agent.\n\nWhat is next?");
@@ -3197,10 +3984,182 @@ exit 0
                     let denied: Vec<&str> = argv.windows(2).filter(|w| w[0] == "--deny").map(|w| w[1].as_str()).collect();
                     assert_eq!(denied, ["Bash", "Edit", "Write", "Read", "Grep", "MCPTool"]);
                     assert_eq!(fake.got("promptfile"), "You are the Launch agent.\n\nWhat is next?");
+                    assert!(fake.got("grokconfig").is_empty() && fake.got("trust").is_empty());
                 }
             }
             drop(fake);
         }
+    }
+
+    /// Grok Build with the relay: Jelly's tools in a config file of the
+    /// run's own folder, allowed by name, the browser's key with them, and
+    /// still nothing of its own that writes. The folder goes afterwards.
+    #[test]
+    fn grok_gets_jellys_tools_and_the_browser_from_its_runs_own_folder() {
+        let fake = Fake::new(Engine::Grok, GROK_READY).with_relay();
+        let relay = fake.dir.join("relay");
+        let mut setup = task_setup().unwrap();
+        assert!(setup.has_relay());
+        setup.set_browser("run-key".into());
+        let ran = run_task(&setup, "Do the to-do.", "THE TO-DO: post it", "", Duration::from_secs(30), &|| false);
+        assert_eq!(ran.answer.as_deref(), Some("ready"));
+        let argv = fake.argv();
+        let allowed: Vec<&str> = argv.windows(2).filter(|w| w[0] == "--allow").map(|w| w[1].as_str()).collect();
+        for t in ["search_memory", "start_task", "hand_in_result", "browser_open", "browser_ask_person", "plan", "jelly"] {
+            assert!(allowed.contains(&format!("MCPTool(smart-jelly__{t})").as_str()), "{t} not allowed: {allowed:?}");
+        }
+        assert!(!allowed.iter().any(|a| a.contains("tell_jelly")), "{allowed:?}");
+        let denied: Vec<&str> = argv.windows(2).filter(|w| w[0] == "--deny").map(|w| w[1].as_str()).collect();
+        assert_eq!(denied, ["Bash", "Edit", "Write", "Read", "Grep"], "every other MCP tool stays refused by dontAsk");
+        assert_eq!((after(&argv, "--permission-mode"), after(&argv, "--max-turns")), (Some("dontAsk"), Some("150")));
+        let config = fake.got("grokconfig");
+        assert!(config.contains("[mcp_servers.smart-jelly]") && config.contains(&format!("command = {}", serde_json::json!(relay.to_string_lossy()))) && config.contains(r#"args = ["--as", "Grok Build"]"#), "{config}");
+        assert!(config.contains("[mcp_servers.smart-jelly.env]\nJELLY_BROWSER = \"run-key\""), "{config}");
+        assert_eq!(fake.got("trust"), "0");
+        let cwd = fake.got("cwd");
+        assert!(cwd.trim().ends_with("-grok"), "{cwd}");
+        assert!(!Path::new(cwd.trim()).exists(), "the run's folder, with the key in it, is removed");
+        // An agent's chat with its memory on reads, and hands nothing in.
+        let chat = task_setup().unwrap().for_chat(true);
+        run_task(&chat, "s", "p", "", Duration::from_secs(30), &|| false);
+        let allowed: Vec<String> = fake.argv().windows(2).filter(|w| w[0] == "--allow").map(|w| w[1].clone()).collect();
+        assert!(allowed.iter().any(|a| a == "MCPTool(smart-jelly__search_memory)") && !allowed.iter().any(|a| a.contains("start_task") || a.contains("browser_")), "{allowed:?}");
+        assert!(!fake.got("grokconfig").contains("JELLY_BROWSER"));
+    }
+
+    /// Codex with the relay and the browser: the browser's key in the
+    /// server's own env, the same allow list as Claude's, and Edits beside.
+    #[test]
+    fn codex_gets_the_browser_and_edits_through_its_own_settings_for_one_run() {
+        let setup = TaskSetup { engine: Some(Engine::Codex), bin: PathBuf::from("codex"), relay: Some(PathBuf::from("/r/relay")), model: None, effort: None, hand_in: false, browser: Some("run-key".into()), edits: Some("http://127.0.0.1:9/mcp/k".into()) };
+        let argv = task_args(&setup, None, None);
+        let set: Vec<&str> = argv.windows(2).filter(|w| w[0] == "-c").map(|w| w[1].as_str()).collect();
+        assert!(set.contains(&r#"mcp_servers.smart-jelly.env.JELLY_BROWSER="run-key""#), "{set:?}");
+        assert!(set.contains(&"mcp_servers.smart-jelly.tool_timeout_sec=2100"), "{set:?}");
+        assert!(set.contains(&r#"mcp_servers.edits.url="http://127.0.0.1:9/mcp/k""#), "{set:?}");
+        let enabled = set.iter().find_map(|s| s.strip_prefix("mcp_servers.smart-jelly.enabled_tools=")).unwrap();
+        let enabled: Vec<String> = serde_json::from_str(enabled).unwrap();
+        for t in ["search_memory", "browser_open", "browser_ask_person", "save_spreadsheet", "plan", "connector"] {
+            assert!(enabled.iter().any(|e| e == t), "{t}: {enabled:?}");
+        }
+        assert!(!enabled.iter().any(|e| e == "start_task" || e == "tell_jelly"), "{enabled:?}");
+        assert_eq!(after(&argv, "-s"), Some("read-only"));
+        // No browser: no key and no long wait.
+        let plain = TaskSetup { browser: None, edits: None, ..setup };
+        let argv = task_args(&plain, None, None);
+        assert!(!argv.iter().any(|a| a.contains("JELLY_BROWSER") || a.contains("tool_timeout") || a.contains("browser_")), "{argv:?}");
+    }
+
+    /// Antigravity takes a server for one run only in an ACP session: it
+    /// is asked there before a tool, and only Jelly's tools this run may
+    /// use and web lookups are allowed, once. Played by a stand-in that
+    /// speaks the protocol as `agy acp` did live (2026-12-13).
+    const ACP_FAKE: &str = r#"#!/bin/sh
+me="$0"
+: > "$me.argv"
+for a in "$@"; do printf '%s\n' "$a" >> "$me.argv"; done
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$me.in"
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1}}\n' "$id";;
+    *'"session/new"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s1"}}\n' "$id";;
+    *'"session/set_config_option"'*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"no"}}\n' "$id";;
+    *'"session/prompt"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Let me look. "}}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"smart-jelly/search_memory","kind":"other"}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","id":100,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t1","title":"call_mcp_tool","kind":"other","rawInput":{"ServerName":"smart-jelly","ToolName":"search_memory"}},"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"},{"optionId":"always","name":"Always","kind":"allow_always"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}}'
+      IFS= read -r a; printf '%s\n' "$a" >> "$me.in"
+      printf '%s\n' '{"jsonrpc":"2.0","id":101,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t2","title":"run_command","kind":"execute","rawInput":{"CommandLine":"ls ~"}},"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Reject","kind":"reject_once"}]}}'
+      IFS= read -r a; printf '%s\n' "$a" >> "$me.in"
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Rohit owes "}}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"the post."}}}}'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id";;
+  esac
+done
+"#;
+
+    #[test]
+    fn antigravity_runs_with_jellys_tools_in_an_acp_session_and_allows_only_those() {
+        let fake = Fake::new(Engine::Gemini, "").with_relay();
+        std::fs::write(&fake.bin, ACP_FAKE).unwrap();
+        let mut setup = task_setup().unwrap().for_chat(true);
+        setup.set_browser("run-key".into());
+        let ran = run_task(&setup, "You are the Launch agent.", "THE MESSAGE: who owes the post?", "", Duration::from_secs(30), &|| false);
+        assert_eq!(ran.answer.as_deref(), Some("Rohit owes the post."), "{ran:?}");
+        assert_eq!(fake.argv(), ["acp", "--sandbox"]);
+        let sent: Vec<serde_json::Value> = fake.got("in").lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        let new = sent.iter().find(|v| v["method"] == "session/new").unwrap();
+        let server = &new["params"]["mcpServers"][0];
+        assert_eq!((server["name"].as_str(), server["args"].clone()), (Some("smart-jelly"), serde_json::json!(["--as", "Antigravity CLI"])));
+        assert_eq!(server["env"], serde_json::json!([{ "name": "JELLY_BROWSER", "value": "run-key" }]));
+        assert!(new["params"]["cwd"].as_str().unwrap().ends_with("own-ai-work"));
+        let prompt = sent.iter().find(|v| v["method"] == "session/prompt").unwrap();
+        assert_eq!(prompt["params"]["prompt"][0]["text"], "You are the Launch agent.\n\nTHE MESSAGE: who owes the post?");
+        let answer = |id: u64| sent.iter().find(|v| v["id"] == id && v.get("method").is_none()).map(|v| v["result"]["outcome"].clone()).unwrap();
+        assert_eq!(answer(100), serde_json::json!({ "outcome": "selected", "optionId": "yes" }), "its own tool, once");
+        assert_eq!(answer(101), serde_json::json!({ "outcome": "selected", "optionId": "no" }), "a command, refused");
+        assert!(!fake.got("in").contains("always"), "never allowed for good");
+    }
+
+    #[test]
+    fn an_acp_ask_is_allowed_only_for_this_runs_tools_and_the_web() {
+        let options = serde_json::json!([{ "optionId": "a", "kind": "allow_once" }, { "optionId": "A", "kind": "allow_always" }, { "optionId": "r", "kind": "reject_once" }]);
+        let ask = |call: serde_json::Value| acp_permission(&serde_json::json!({ "toolCall": call, "options": options }), &["search_memory".into(), "browser_open".into()], &["start_task".into(), "hand_in_result".into(), "tell_jelly".into()])["outcome"]["optionId"].as_str().unwrap_or("cancelled").to_string();
+        assert_eq!(ask(serde_json::json!({ "title": "mcp(smart-jelly/browser_open)", "kind": "other" })), "a");
+        assert_eq!(ask(serde_json::json!({ "title": "x", "rawInput": { "server": "smart-jelly", "tool": "search_memory" } })), "a");
+        // A write this run may not make, a tool of another server, a command, a file.
+        assert_eq!(ask(serde_json::json!({ "title": "smart-jelly__tell_jelly", "rawInput": { "server": "smart-jelly", "tool": "tell_jelly" } })), "r");
+        assert_eq!(ask(serde_json::json!({ "title": "github/browser_open", "kind": "other" })), "r");
+        assert_eq!(ask(serde_json::json!({ "title": "run_command", "kind": "execute" })), "r");
+        assert_eq!(ask(serde_json::json!({ "title": "view_file", "kind": "read" })), "r");
+        // The web, read.
+        assert_eq!(ask(serde_json::json!({ "title": "read_url_content", "kind": "fetch" })), "a");
+        // No option of the kind wanted: the ask is cancelled, never "always".
+        let only_always = acp_permission(&serde_json::json!({ "toolCall": { "title": "run_command", "kind": "execute" }, "options": [{ "optionId": "A", "kind": "allow_always" }] }), &[], &[]);
+        assert_eq!(only_always, serde_json::json!({ "outcome": { "outcome": "cancelled" } }));
+    }
+
+    /// Every way of thinking gets the agents' browser with no account:
+    /// any AI app with the relay, and their own key.
+    #[test]
+    fn the_browser_is_there_for_every_way_of_thinking_with_no_account() {
+        let _g = crate::backend::test_lock();
+        crate::own_ai::test_mode(Some(Some(ThinksWith::Grok)));
+        for engine in Engine::ALL {
+            let with = TaskSetup { engine: Some(engine), bin: PathBuf::from("x"), relay: Some(PathBuf::from("relay")), model: None, effort: None, hand_in: true, browser: None, edits: None };
+            assert!(crate::local_browser::available(&with), "{engine:?}");
+            let without = TaskSetup { relay: None, ..with };
+            assert!(!crate::local_browser::available(&without), "{engine:?} has no relay");
+        }
+        assert!(crate::local_browser::available(&test_key_setup(Some(PathBuf::from("relay")), None, true)));
+        // Not on their own AI: the server's browser, not this one.
+        crate::own_ai::test_mode(None);
+        assert!(!crate::local_browser::available(&test_key_setup(Some(PathBuf::from("relay")), None, true)));
+    }
+
+    /// With no AI app, their own key does the work; "Who does it" may name
+    /// an app that is not the one thinking.
+    #[test]
+    fn a_key_does_the_work_and_a_picked_app_need_not_be_the_one_thinking() {
+        crate::own_ai::test_mode(Some(Some(ThinksWith::Key)));
+        crate::openai::test_chat_at(Some(("http://127.0.0.1:9/v1/chat/completions".into(), "sk-test".into())));
+        let setup = task_setup().unwrap();
+        assert_eq!((setup.engine(), setup.name(), setup.says()), (None, KEY_NAME, KEY_NAME));
+        assert!(task_args(&setup, None, None).is_empty());
+        crate::openai::test_chat_at(None);
+        // Claude thinks, Codex is installed too: a to-do picked for Codex runs on Codex.
+        let dir = std::env::temp_dir().join(format!("jelly-pick-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        test_use_all(vec![(Engine::Claude, dir.join("claude")), (Engine::Codex, dir.join("codex"))]);
+        crate::own_ai::test_mode(Some(Some(ThinksWith::Claude)));
+        assert_eq!(task_setup().unwrap().engine(), Some(Engine::Claude));
+        let codex = task_setup_for(Engine::Codex).unwrap();
+        assert_eq!((codex.engine(), codex.name()), (Some(Engine::Codex), "Codex"));
+        assert_eq!(task_setup_for(Engine::Grok).err(), Some(not_here(Engine::Grok)), "an app that is not here says so");
+        test_clear();
+        crate::own_ai::test_mode(None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3276,5 +4235,18 @@ exit 0
         let usage = usage.expect("the app reported its limits");
         println!("{}", serde_json::to_string(&usage).unwrap());
         assert!(usage.windows.iter().any(|w| w.kind == "five_hour" && w.used_percent.is_some() && w.resets_at.is_some()));
+    }
+
+    #[test]
+    fn a_video_edit_run_is_allowed_edits_tools_and_no_other_run_is() {
+        let mut setup = TaskSetup { engine: Some(Engine::Claude), bin: PathBuf::from("claude"), relay: Some(PathBuf::from("relay")), model: None, effort: None, hand_in: false, browser: Some("k".into()), edits: None };
+        let allowed = |s: &TaskSetup| after(&task_args(s, Some("sys"), Some("cfg")), "--allowedTools").unwrap().to_string();
+        assert!(!allowed(&setup).contains("mcp__edits__"));
+        setup.set_edits("http://127.0.0.1:1/mcp/k".into());
+        let with = allowed(&setup);
+        for n in crate::local_edits::NAMES {
+            assert!(with.contains(&format!("mcp__edits__{n}")), "{with}");
+        }
+        assert!(with.contains("mcp__smart-jelly__browser_ask_person"), "{with}");
     }
 }

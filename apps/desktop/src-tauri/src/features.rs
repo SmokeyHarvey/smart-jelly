@@ -37,9 +37,10 @@ pub const DEFAULTS: &[(&str, bool)] = &[
     // Bring your own keys: the onboarding step and the
     // Settings card. Off hides them; a key already saved keeps working.
     ("byok", false),
-    // The paid start after onboarding: the plan step
-    // and the gate. Off asks nothing.
-    ("paywall", false),
+    // The paid start after onboarding: the plan step and the gate. Always
+    // on at the server since 2026-12-11 (owner: "make them subscribe or pay
+    // first"); on here too for a first launch that has not reached it.
+    ("paywall", true),
     // The relay decides where web searches go (web_search.ts); listed so
     // the two lists stay the same.
     ("context_search", false),
@@ -89,11 +90,33 @@ pub fn all(storage: &Storage) -> BTreeMap<String, bool> {
     // No account, by choice: no admin is asked, and agents live on this
     // computer and work on the person's own AI (`local_agents.rs`), so they
     // show. Owner, 2026-12-02: "the open app is not showing agents".
+    // The same for whatever runs whole on this computer: Google apps (the
+    // Mac talks to Google itself, `google_auth.rs`). Owner, 2026-12-11:
+    // "the open app should be exactly same as main app just no server over
+    // there". Studio is never in the open app, whatever a cache brought
+    // over says (owner, 2026-12-12: "remove studio from open smart jelly
+    // completely").
     if crate::own_ai::server_off() {
-        out.insert("agents".into(), true);
+        for key in OPEN_WITHOUT_SERVER {
+            out.insert((*key).into(), true);
+        }
+        for key in NEVER_WITHOUT_SERVER {
+            out.insert((*key).into(), false);
+        }
     }
     out
 }
+
+/// Switches that are on with no account, whatever the admin's default:
+/// each feature works with nothing from Smart Jelly's server. The phone
+/// works over the home Wi-Fi, with this computer as its relay
+/// (phone_lan.rs; owner, 2026-12-12). iMessage, the cloud link and the
+/// plans stay as they are: each needs the server.
+pub const OPEN_WITHOUT_SERVER: &[&str] = &["agents", "google_apps", "phone"];
+
+/// Switches that are always off with no account: Studio (its screen, the X
+/// reader, its tools) is the main app's only.
+pub const NEVER_WITHOUT_SERVER: &[&str] = &["screen_studio"];
 
 pub fn enabled(storage: &Storage, key: &str) -> bool {
     all(storage).get(key).copied().unwrap_or(true)
@@ -193,9 +216,32 @@ mod tests {
         crate::own_ai::test_mode(Some(Some(crate::own_ai::ThinksWith::Key)));
         assert!(crate::own_ai::server_off());
         assert!(enabled(&storage, "agents"), "the open build shows agents, whatever an old answer said");
-        assert!(!enabled(&storage, "phone"), "what needs the server stays as it was");
+        assert!(!enabled(&storage, "line"), "what needs the server stays as it was");
         crate::own_ai::test_mode(None);
         assert!(!enabled(&storage, "agents"));
+    }
+
+    /// Owner, 2026-12-11: "the open app should be exactly same as main app
+    /// just no server over there".
+    #[test]
+    fn with_no_account_what_runs_on_this_computer_is_on() {
+        let storage = Storage::in_memory_for_tests();
+        storage.set_string_setting(CACHE_KEY, r#"{"google_apps":false,"screen_studio":false}"#);
+        assert!(!enabled(&storage, "google_apps") && !enabled(&storage, "screen_studio"), "signed in, the admin decides");
+        crate::own_ai::test_mode(Some(Some(crate::own_ai::ThinksWith::Claude)));
+        for key in OPEN_WITHOUT_SERVER {
+            assert!(DEFAULTS.iter().any(|(k, _)| k == key), "{key} is a switch this app knows");
+            assert!(enabled(&storage, key), "{key} is on with no account");
+        }
+        for key in ["line", "cloud_link", "new_plans", "context_search", "ask_route", "onboarding_preview"] {
+            assert!(!enabled(&storage, key), "{key} needs the server or is a test, so it stays off");
+        }
+        // Studio never shows in the open app, even when a copied cache says on.
+        storage.set_string_setting(CACHE_KEY, r#"{"screen_studio":true}"#);
+        assert!(!enabled(&storage, "screen_studio"), "no Studio in the open app");
+        storage.set_string_setting(CACHE_KEY, r#"{"google_apps":false,"screen_studio":false}"#);
+        crate::own_ai::test_mode(None);
+        assert!(!enabled(&storage, "google_apps") && !enabled(&storage, "screen_studio"));
     }
 
     #[test]

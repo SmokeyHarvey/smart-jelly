@@ -445,9 +445,60 @@ pub fn split_point(p: &str) -> (String, String) {
 struct Picture {
     url: String,
     id: String,
+    /// Kept in the person's own Google Drive (no account), not the relay's.
+    drive: bool,
+    /// The one line to say: it needed generating and was drawn.
+    note: Option<&'static str>,
 }
 
-fn make_picture(prompt: &str, size: &str) -> Result<Picture, String> {
+/// Where Slides fetches a picture kept in the person's Drive, by its id.
+const DRIVE_FETCH: &str = "https://drive.google.com/uc?export=download&id=";
+const DRIVE_UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id";
+const MADE_NOT: &str = "they couldn't be made just now";
+const DRAWN_NOT: &str = "they couldn't be drawn just now, and an image key in Settings helps";
+const DRIVE_NOT: &str = "they couldn't be put in your Google Drive";
+
+/// With no account, a picture made on this computer (local_images.rs: the
+/// person's image key, or drawn by their own AI) and put in their own
+/// Google Drive, readable by link while Slides copies it into the deck;
+/// it is deleted once the deck is built (`discard`). Owner, 2026-12-13:
+/// "they should be able to do all the things they can do with main app."
+fn own_picture(storage: &Storage, prompt: &str, size: &str) -> Result<Picture, String> {
+    let (bytes, note) = crate::local_images::deck_picture(prompt, size).map_err(|e| {
+        println!("[deck] picture not made here: {e}");
+        if e == crate::local_images::PERSON_NEEDS_KEY { DRAWN_NOT.to_string() } else { MADE_NOT.to_string() }
+    })?;
+    let boundary = format!("jelly{}", uuid::Uuid::new_v4().simple());
+    let id = crate::google_sync::send_bytes(storage, DRIVE_UPLOAD, &format!("multipart/related; boundary={boundary}"), drive_body(&boundary, &bytes))
+        .ok()
+        .and_then(|v| v.get("id").and_then(|i| i.as_str()).map(str::to_string))
+        .ok_or_else(|| {
+            println!("[deck] picture not put in Drive");
+            DRIVE_NOT.to_string()
+        })?;
+    let picture = Picture { url: format!("{DRIVE_FETCH}{id}"), id, drive: true, note };
+    if let Err(e) = crate::google_sync::send_json(storage, "POST", &format!("https://www.googleapis.com/drive/v3/files/{}/permissions", picture.id), &json!({ "role": "reader", "type": "anyone" })) {
+        println!("[deck] picture not shared by link: {e}");
+        discard(storage, &[Some(picture)]);
+        return Err(DRIVE_NOT.into());
+    }
+    Ok(picture)
+}
+
+/// One Drive upload of a picture and its name (multipart/related).
+fn drive_body(boundary: &str, bytes: &[u8]) -> Vec<u8> {
+    let mime = if bytes.starts_with(&[0xFF, 0xD8]) { "image/jpeg" } else { "image/png" };
+    let meta = json!({ "name": format!("Smart Jelly deck picture.{}", if mime == "image/jpeg" { "jpg" } else { "png" }), "mimeType": mime });
+    let mut body = format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n").into_bytes();
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+fn make_picture(storage: &Storage, prompt: &str, size: &str) -> Result<Picture, String> {
+    if crate::backend::session_token().is_none() {
+        return own_picture(storage, prompt, size);
+    }
     let token = crate::backend::session_token().ok_or(crate::own_ai::or_account("pictures need you to be signed in to Smart Jelly"))?;
     let base = crate::backend::proxy_base_public();
     let body = json!({ "prompt": crate::scrub::for_model(prompt), "size": size });
@@ -469,17 +520,23 @@ fn make_picture(prompt: &str, size: &str) -> Result<Picture, String> {
         return Err(v.get("error").and_then(|e| e.as_str()).unwrap_or("the picture could not be made").to_string());
     }
     match (v.get("url").and_then(|u| u.as_str()), v.get("id").and_then(|u| u.as_str())) {
-        (Some(url), Some(id)) => Ok(Picture { url: url.to_string(), id: id.to_string() }),
+        (Some(url), Some(id)) => Ok(Picture { url: url.to_string(), id: id.to_string(), drive: false, note: None }),
         _ => Err("no picture came back".into()),
     }
 }
 
 /// Google has its copy; ours goes. Best effort -- the relay's cron removes
-/// anything left behind within the hour.
-fn discard(pictures: &[Option<Picture>]) {
+/// anything left behind within the hour. One kept in the person's Drive
+/// is deleted there.
+fn discard(storage: &Storage, pictures: &[Option<Picture>]) {
+    for p in pictures.iter().flatten().filter(|p| p.drive) {
+        if let Err(e) = crate::google_sync::send_json(storage, "DELETE", &format!("https://www.googleapis.com/drive/v3/files/{}", p.id), &json!({})) {
+            println!("[deck] a picture stays in Drive: {e}");
+        }
+    }
     let Some(token) = crate::backend::session_token() else { return };
     let base = crate::backend::proxy_base_public();
-    for p in pictures.iter().flatten() {
+    for p in pictures.iter().flatten().filter(|p| !p.drive) {
         let _ = crate::rt::block_on(async {
             reqwest::Client::new().delete(format!("{base}/v1/images/{}", p.id)).bearer_auth(&token).timeout(std::time::Duration::from_secs(15)).send().await
         });
@@ -509,13 +566,15 @@ pub fn build(storage: &Storage, payload: &Value, replace: Option<&str>) -> Resul
     let wanted: Vec<Option<(String, &'static str)>> =
         slides.iter().map(|s| s.image.as_ref().and_then(|i| picture_size(&s.layout).map(|size| (prompt_for(i, &style), size)))).collect();
     let made: Vec<Option<Result<Picture, String>>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = wanted.iter().map(|w| w.as_ref().map(|(p, size)| scope.spawn(move || make_picture(p, size)))).collect();
+        let handles: Vec<_> = wanted.iter().map(|w| w.as_ref().map(|(p, size)| scope.spawn(move || make_picture(storage, p, size)))).collect();
         handles.into_iter().map(|h| h.map(|h| h.join().unwrap_or_else(|_| Err("the picture could not be made".into())))).collect()
     });
     let picture_error = made.iter().flatten().find_map(|r| r.as_ref().err().cloned());
     let pictures: Vec<Option<Picture>> = made.into_iter().map(|r| r.and_then(|r| r.ok())).collect();
     let asked = wanted.iter().flatten().count();
     let got = pictures.iter().flatten().count();
+    // Drawn for want of an image key (no account): said once on the card.
+    let drawn_note = pictures.iter().flatten().find_map(|p| p.note);
 
     // The deck to draw into.
     let (id, old_slides) = match replace {
@@ -556,14 +615,14 @@ pub fn build(storage: &Storage, payload: &Value, replace: Option<&str>) -> Resul
     let mut pictures_failed: Option<String> = None;
     if let Err(e) = crate::google_sync::send_json(storage, "POST", &url, &json!({ "requests": paint(got > 0) })) {
         if got == 0 {
-            discard(&pictures);
+            discard(storage, &pictures);
             return Err(e);
         }
         println!("[deck] with pictures failed ({e}) -- building without them");
         pictures_failed = Some(e);
         crate::google_sync::send_json(storage, "POST", &url, &json!({ "requests": paint(false) }))?;
     }
-    discard(&pictures);
+    discard(storage, &pictures);
 
     // Speaker notes: each slide's notes box is only known once it exists.
     if slides.iter().any(|s| !s.notes.is_empty()) {
@@ -595,6 +654,10 @@ pub fn build(storage: &Storage, payload: &Value, replace: Option<&str>) -> Resul
         (a, g, None, _) if g == a => format!("{verb} with {g} picture{}.", if g == 1 { "" } else { "s" }),
         (a, g, None, Some(why)) => format!("{verb} with {g} of {a} pictures ({why})."),
         (a, g, None, None) => format!("{verb} with {g} of {a} pictures."),
+    };
+    let line = match drawn_note.filter(|_| pictures_failed.is_none()) {
+        Some(n) => format!("{line} {n}"),
+        None => line,
     };
     Ok((line, Some(format!("https://docs.google.com/presentation/d/{id}/edit"))))
 }
@@ -684,6 +747,25 @@ mod tests {
         assert!(p.requests.iter().all(|r| r.pointer("/createSlide/slideLayoutReference/predefinedLayout").map_or(true, |l| l == "BLANK")));
         assert_eq!(p.requests.iter().filter(|r| r.get("createImage").is_some()).count(), 1);
         assert!(p.requests.iter().all(|r| r.pointer("/insertText/text").map_or(true, |t| !t.as_str().unwrap_or("").is_empty())), "no empty text inserts");
+    }
+
+    /// With no account a picture goes to the person's Drive in one upload:
+    /// its name and kind, then its bytes (owner, 2026-12-13).
+    #[test]
+    fn a_picture_goes_to_their_drive_in_one_upload() {
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+        let body = drive_body("b0und", &jpeg);
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.starts_with("--b0und\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"));
+        assert!(text.contains("\"name\":\"Smart Jelly deck picture.jpg\"") && text.contains("\"mimeType\":\"image/jpeg\""));
+        assert!(text.contains("--b0und\r\nContent-Type: image/jpeg\r\n\r\n"));
+        assert!(body.windows(jpeg.len()).any(|w| w == jpeg));
+        assert!(text.ends_with("\r\n--b0und--\r\n"));
+        assert!(String::from_utf8_lossy(&drive_body("x", &[0x89, b'P', b'N', b'G'])).contains("image/png"));
+        assert!(DRIVE_FETCH.starts_with("https://drive.google.com/") && DRIVE_UPLOAD.contains("uploadType=multipart"));
+        for words in [MADE_NOT, DRAWN_NOT, DRIVE_NOT] {
+            assert!(!words.contains('\u{2014}') && !words.contains('\u{2013}') && !words.contains("Google said"));
+        }
     }
 
     #[test]

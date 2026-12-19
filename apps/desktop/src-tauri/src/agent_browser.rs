@@ -468,13 +468,23 @@ async fn wait_for_port(dir: &Path, pid: i32) -> Result<String, String> {
     }
 }
 
+/// One start of the agents' Chrome at a time.
+fn start_lock() -> &'static tauri::async_runtime::Mutex<()> {
+    static L: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
+    L.get_or_init(|| tauri::async_runtime::Mutex::new(()))
+}
+
 /// The headless Chrome on the shared profile, started if it is not running.
-async fn ensure_chrome() -> Result<String, String> {
+pub(crate) async fn ensure_chrome() -> Result<String, String> {
     // The Google sign-in window is a plain Chrome on this same profile, with
     // no way in for an agent: it waits until the person closes it.
     if google_signin_open() {
         return Err("The Google sign-in window is open. Agents carry on once it is closed.".into());
     }
+    // Two callers at once each started a Chrome, and the second one's
+    // clean-up killed the first while it opened the profile (live
+    // 2026-12-09, just after a Google sign-in, which then did not stick).
+    let _one = start_lock().lock().await;
     {
         let mut c = chrome().lock().unwrap();
         if let Some(cur) = c.as_ref() {
@@ -532,7 +542,7 @@ async fn browser_call(ws: &str, method: &str, params: serde_json::Value) -> Resu
 }
 
 /// The agent's tab, kept while it lives; a new one when it has none.
-async fn tab_for(ws: &str, agent_id: &str) -> Result<(String, u64), String> {
+pub(crate) async fn tab_for(ws: &str, agent_id: &str) -> Result<(String, u64), String> {
     let open: Vec<String> = browser_call(ws, "Target.getTargets", serde_json::json!({})).await?
         .get("targetInfos").and_then(|t| t.as_array()).map(|ts| ts.iter().filter_map(|t| t.get("targetId").and_then(|x| x.as_str()).map(str::to_string)).collect()).unwrap_or_default();
     {
@@ -553,6 +563,30 @@ async fn tab_for(ws: &str, agent_id: &str) -> Result<(String, u64), String> {
     tabs().lock().unwrap().insert(agent_id.to_string(), Tab { target: target.clone(), gen: 1 });
     tell_slots();
     Ok((target, 1))
+}
+
+/// The agent's tab, while it has one: for the live view with no account
+/// (`local_browser.rs`).
+pub(crate) fn tab_target(agent_id: &str) -> Option<String> {
+    let alive_now = chrome().lock().unwrap().as_ref().is_some_and(|c| alive(c.pid));
+    if !alive_now {
+        return None;
+    }
+    tabs().lock().unwrap().get(agent_id).map(|t| t.target.clone())
+}
+
+/// A run with no account ended (`local_browser.rs`): its tab stays a
+/// while, for a yes that comes later, and closes unless used again.
+pub(crate) fn close_later(agent_id: &str) {
+    let Some(gen) = tabs().lock().unwrap().get(agent_id).map(|t| t.gen) else { return };
+    let id = agent_id.to_string();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(ORPHAN_MS)).await;
+        let stale = tabs().lock().unwrap().get(&id).is_some_and(|t| t.gen == gen);
+        if stale {
+            close_tab(&id).await;
+        }
+    });
 }
 
 /// `browser_open`: the agent's tab, and the pipe to its object.
@@ -929,6 +963,17 @@ async fn connect_in_agents_profile(app: AppHandle, url: String, chrome_bundle: P
             };
             if !closing && done {
                 closing = true;
+                // Google: the account page shows before Chrome has written
+                // the login to disk, which it does about every 30 seconds,
+                // and a closed window loses what it has not written (live
+                // 2026-12-09: twice signed in, the login cookie never on
+                // disk). The window stays until it is there, a minute at most.
+                if let (true, Some(names)) = (host == "google.com", cookies) {
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                    while alive(pid) && std::time::Instant::now() < until && !login_cookie_since(&dir, &host, names, opened) {
+                        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    }
+                }
                 // A breath for the site to finish landing.
                 tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
                 println!("[agent-browser] sign-in to {host} finished in the agents' profile; closing the window");
@@ -941,7 +986,14 @@ async fn connect_in_agents_profile(app: AppHandle, url: String, chrome_bundle: P
             *g = None;
         }
         drop(g);
-        println!("[agent-browser] sign-in window closed ({host})");
+        // Whether the sign-in reached the disk, by the cookie's name only.
+        let kept = cookies.map(|names| login_cookie_since(&dir, &host, names, opened));
+        println!("[agent-browser] sign-in window closed ({host}); login cookie on disk: {}", kept.map_or("not checked".to_string(), |k| k.to_string()));
+        // A site signed in to by its address: "Logins it keeps" lists it
+        // while the agents' browser holds its cookies.
+        if cookies.is_none() {
+            note_signin_host(&host);
+        }
         let _ = app2.emit("agent-logins-changed", ());
     });
     Ok(())
@@ -1093,7 +1145,10 @@ pub async fn agent_disconnect_site(app: AppHandle, id: String) -> Result<String,
         None => clear_site_on_disk(&signin_profile_dir(), &hosts)?,
     };
     let mut cloud = 0;
-    if let Ok(agents) = crate::agents::agents_list(app.clone()).await {
+    // No account: there is no cloud copy, and this browser is already clear.
+    if crate::own_ai::server_off() {
+        forget_signin_hosts(&hosts);
+    } else if let Ok(agents) = crate::agents::agents_list(app.clone()).await {
         for a in agents {
             if crate::agents::agent_sign_out(a.id.clone(), host.to_string()).await.is_ok() {
                 cloud += 1;
@@ -1103,6 +1158,120 @@ pub async fn agent_disconnect_site(app: AppHandle, id: String) -> Result<String,
     println!("[agent-browser] disconnected {host}: {here} cookie(s) here, {there} in the sign-in profile, {cloud} agent(s) in the cloud");
     let _ = app.emit("agent-logins-changed", ());
     Ok(format!("{name} is disconnected."))
+}
+
+// ---- Logins it keeps, with no account ---------------------------------------------------
+
+/// Sites signed in to by their address in the sign-in window, with when:
+/// a site in `SITES` is known by its login cookie instead.
+const SIGNIN_HOSTS_KEY: &str = "agents_browser_signin_hosts";
+
+fn signin_hosts(storage: &crate::storage::Storage) -> Vec<(String, String)> {
+    serde_json::from_str(&storage.get_string_setting(SIGNIN_HOSTS_KEY, "[]")).unwrap_or_default()
+}
+
+fn note_signin_host(host: &str) {
+    let Some(app) = crate::agents::app() else { return };
+    use tauri::Manager;
+    let storage = app.state::<crate::storage::Storage>();
+    let mut all = signin_hosts(&storage);
+    all.retain(|(h, _)| h != host);
+    all.push((host.to_string(), chrono::Utc::now().to_rfc3339()));
+    let over = all.len().saturating_sub(100);
+    all.drain(..over);
+    storage.set_string_setting(SIGNIN_HOSTS_KEY, &serde_json::to_string(&all).unwrap_or_else(|_| "[]".into()));
+}
+
+fn forget_signin_hosts(hosts: &[String]) {
+    let Some(app) = crate::agents::app() else { return };
+    use tauri::Manager;
+    let storage = app.state::<crate::storage::Storage>();
+    let mut all = signin_hosts(&storage);
+    all.retain(|(h, _)| !hosts.contains(h));
+    storage.set_string_setting(SIGNIN_HOSTS_KEY, &serde_json::to_string(&all).unwrap_or_else(|_| "[]".into()));
+}
+
+/// A Chrome cookie time (microseconds since 1601) as RFC 3339.
+fn chrome_time_iso(t: i64) -> Option<String> {
+    let ms = t / 1000 - 11_644_473_600_000;
+    (t > 0).then(|| chrono::DateTime::from_timestamp_millis(ms).map(|d| d.to_rfc3339())).flatten()
+}
+
+/// The sites the agents' browser on this computer is signed in to, for an
+/// agent's "Logins it keeps" with no account: each site in `SITES` whose
+/// login cookie it holds, and each site signed in to by its address whose
+/// cookies it still holds. Read from a copy of its cookie file; names and
+/// times only, never a value.
+pub(crate) fn profile_logins(storage: &crate::storage::Storage) -> Vec<crate::line::Login> {
+    // Tests never read the person's own browser.
+    if cfg!(test) {
+        return Vec::new();
+    }
+    logins_in(&profile_dir(), &signin_hosts(storage))
+}
+
+fn logins_in(dir: &Path, by_address: &[(String, String)]) -> Vec<crate::line::Login> {
+    let copy = std::env::temp_dir().join(format!("jelly-logins-cookies-{}-{}.db", std::process::id(), uuid::Uuid::new_v4().simple()));
+    let mut out: Vec<crate::line::Login> = Vec::new();
+    for file in [dir.join("Default/Network/Cookies"), dir.join("Default/Cookies")].iter().filter(|f| f.is_file()) {
+        if std::fs::copy(file, &copy).is_err() {
+            continue;
+        }
+        let Ok(db) = rusqlite::Connection::open_with_flags(&copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { continue };
+        // (first made, last used, how many) of a site's cookies, of these names or of any.
+        let times = |host: &str, names: Option<&[&str]>| -> Option<(i64, i64)> {
+            let mut first = i64::MAX;
+            let mut last = 0i64;
+            let mut stmt = db.prepare("SELECT name, creation_utc, last_access_utc FROM cookies WHERE ltrim(host_key, '.') = ?1 OR host_key LIKE ?2").ok()?;
+            let rows = stmt.query_map(rusqlite::params![host, format!("%.{host}")], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))).ok()?;
+            for (name, made, used) in rows.flatten() {
+                if names.is_some_and(|n| !n.contains(&name.as_str())) {
+                    continue;
+                }
+                first = first.min(made);
+                last = last.max(used);
+            }
+            (first != i64::MAX).then_some((first, last))
+        };
+        for (_, _, host, _, names) in SITES {
+            if out.iter().any(|l| l.site == *host) {
+                continue;
+            }
+            if let Some((made, used)) = times(host, Some(*names)) {
+                out.push(crate::line::Login { site: host.to_string(), signed_in_at: chrome_time_iso(made).unwrap_or_default(), last_used_at: chrome_time_iso(used) });
+            }
+        }
+        for (host, at) in by_address {
+            if out.iter().any(|l| &l.site == host) || SITES.iter().any(|s| s.2 == host.as_str()) {
+                continue;
+            }
+            if let Some((_, used)) = times(host, None) {
+                out.push(crate::line::Login { site: host.clone(), signed_in_at: at.clone(), last_used_at: chrome_time_iso(used) });
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&copy);
+    out
+}
+
+/// One site's cookies and stored data out of the agents' browser (started
+/// if need be) and out of the sign-in window's profile, else the next
+/// sign-in would copy them back. `origins` are the site's addresses whose
+/// stored data goes too. The number of cookies removed.
+pub(crate) async fn clear_site_here(hosts: &[String], origins: &[String]) -> Result<usize, String> {
+    let ws = ensure_chrome().await?;
+    let here = clear_site_live(&ws, hosts).await?;
+    for o in origins {
+        let _ = browser_call(&ws, "Storage.clearDataForOrigin", serde_json::json!({ "origin": o, "storageTypes": "all" })).await;
+    }
+    let signin_ws = signin().lock().unwrap().as_ref().filter(|c| alive(c.pid)).map(|c| c.ws.clone());
+    let there = match signin_ws {
+        Some(ws) => clear_site_live(&ws, hosts).await?,
+        None => clear_site_on_disk(&signin_profile_dir(), hosts)?,
+    };
+    forget_signin_hosts(hosts);
+    println!("[agent-browser] signed out of {}: {here} cookie(s) here, {there} in the sign-in profile", hosts.join(", "));
+    Ok(here + there)
 }
 
 /// The Google accounts the agents' browser is signed in to, in Google's
@@ -1214,7 +1383,7 @@ async fn page_text_once(ws: &str, url: &str, secs: u64) -> Result<String, String
 // Saved logins typed in by this Mac.
 
 /// The element a page snapshot numbered (the Worker's `find`, line_browser.ts).
-fn find_js(id: i64) -> String {
+pub(crate) fn find_js(id: i64) -> String {
     format!("((window.__jellyEls && window.__jellyEls[{id}] && window.__jellyEls[{id}].isConnected) ? window.__jellyEls[{id}] : document.querySelector('[data-jelly-id=\"{id}\"]'))")
 }
 
@@ -1258,18 +1427,18 @@ fn fields_site(probe: &serde_json::Value, user: Option<i64>, pass: Option<i64>) 
 
 /// One CDP connection of this Mac's own to the agents' Chrome, beside the
 /// Worker's: what it types never goes down the pipe.
-struct OwnCdp {
+pub(crate) struct OwnCdp {
     sock: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
     next: u64,
 }
 
 impl OwnCdp {
-    async fn open(ws: &str) -> Result<Self, String> {
+    pub(crate) async fn open(ws: &str) -> Result<Self, String> {
         let (sock, _) = tokio_tungstenite::connect_async(ws).await.map_err(|e| e.to_string())?;
         Ok(OwnCdp { sock, next: 0 })
     }
 
-    async fn call(&mut self, method: &str, params: serde_json::Value, session: Option<&str>) -> Result<serde_json::Value, String> {
+    pub(crate) async fn call(&mut self, method: &str, params: serde_json::Value, session: Option<&str>) -> Result<serde_json::Value, String> {
         self.next += 1;
         let id = self.next;
         let mut v = serde_json::json!({ "id": id, "method": method, "params": params });
@@ -1321,7 +1490,7 @@ impl OwnCdp {
 /// types it in, and answers {"jelly":"login_filled","state":...} with
 /// filled, none, ask (a password manager's login not yet allowed here),
 /// mismatch or failed. The login itself never leaves this function.
-async fn fill_login(app: AppHandle, ws: &str, tab: &str, ask: &serde_json::Value) -> serde_json::Value {
+pub(crate) async fn fill_login(app: AppHandle, ws: &str, tab: &str, ask: &serde_json::Value) -> serde_json::Value {
     let req = ask.get("req").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let answer = |state: &str, from: Option<&str>| {
         let mut v = serde_json::json!({ "jelly": "login_filled", "req": req, "state": state });
@@ -1388,7 +1557,7 @@ async fn fill_login(app: AppHandle, ws: &str, tab: &str, ask: &serde_json::Value
 
 /// The page to show: the newest popup the agent's tab opened (a Google or
 /// Apple sign-in opens a window of its own), else the tab itself.
-fn preferred_page(targets: &[serde_json::Value], scope: &str) -> Option<String> {
+pub(crate) fn preferred_page(targets: &[serde_json::Value], scope: &str) -> Option<String> {
     let pages: Vec<&serde_json::Value> = targets.iter().filter(|t| t.get("type").and_then(|x| x.as_str()) == Some("page")).collect();
     let id_of = |t: &serde_json::Value| t.get("targetId").and_then(|x| x.as_str()).unwrap_or("").to_string();
     let mut mine = vec![scope.to_string()];
@@ -1469,6 +1638,11 @@ pub async fn agent_screen_start(app: AppHandle, id: String) -> Result<bool, Stri
                             Some("attach") => {
                                 session = v.pointer("/result/sessionId").and_then(|s| s.as_str()).map(str::to_string);
                                 let Some(s) = session.as_deref() else { break };
+                                // A tab that is not in front paints no frames
+                                // (checked 2026-12-09: 0 frames until brought
+                                // to the front), so the view waited forever.
+                                next += 1;
+                                let _ = w.send(send(next, "Page.bringToFront", serde_json::json!({}), Some(s))).await;
                                 next += 1;
                                 pending.insert(next, "start");
                                 let _ = w.send(send(next, "Page.startScreencast", serde_json::json!({ "format": "jpeg", "quality": 70, "maxWidth": 1440, "maxHeight": 900 }), Some(s))).await;
@@ -1588,6 +1762,31 @@ mod cookie_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Logins it keeps" with no account, from a cookie file made here (never
+    /// the agents' own profile).
+    #[test]
+    fn logins_it_keeps_are_the_sites_whose_login_cookies_the_browser_holds() {
+        let dir = std::env::temp_dir().join(format!("jelly-logins-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(dir.join("Default/Network")).unwrap();
+        let db = rusqlite::Connection::open(dir.join("Default/Network/Cookies")).unwrap();
+        db.execute_batch("CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, creation_utc INTEGER, last_access_utc INTEGER);").unwrap();
+        // 2026-12-01 and 2026-12-10 as Chrome keeps times.
+        let t = |unix_ms: i64| (unix_ms + 11_644_473_600_000) * 1000;
+        let (made, used) = (t(1_796_083_200_000), t(1_796_860_800_000));
+        for (host, name) in [(".linkedin.com", "li_at"), (".linkedin.com", "bcookie"), (".x.com", "guest_id"), ("shop.example", "session"), (".news.example", "pref")] {
+            db.execute("INSERT INTO cookies VALUES (?1, ?2, 'secret', ?3, ?4)", rusqlite::params![host, name, made, used]).unwrap();
+        }
+        drop(db);
+        let got = logins_in(&dir, &[("shop.example".into(), "2026-12-02T10:00:00+00:00".into()), ("gone.example".into(), "2026-12-02T10:00:00+00:00".into())]);
+        let sites: Vec<&str> = got.iter().map(|l| l.site.as_str()).collect();
+        assert_eq!(sites, vec!["linkedin.com", "shop.example"], "X has no login cookie; a site only visited is not a login; a site with no cookies left is gone");
+        assert!(got[0].signed_in_at.starts_with("2026-12-01"), "{}", got[0].signed_in_at);
+        assert!(got[0].last_used_at.as_deref().is_some_and(|u| u.starts_with("2026-12-10")));
+        assert_eq!(got[1].signed_in_at, "2026-12-02T10:00:00+00:00");
+        assert!(logins_in(&dir.join("none"), &[]).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Chrome's version folder gives the major version; its other folders
     /// ("SetupMetrics") and odd names give none.

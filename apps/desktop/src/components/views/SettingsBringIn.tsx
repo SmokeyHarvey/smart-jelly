@@ -5,6 +5,7 @@ import type { BringInView } from "../../types";
 import { Toggle } from "./SettingsRows";
 import { agentAppIcon } from "./SettingsAgents";
 import { openMemorySkills } from "./Skills";
+import { useNoAccount } from "../../lib/accountMode";
 
 /// A card on Connected apps. From your AI apps brings the
 /// person's own skills (to Memory › Skills, for every agent) and their
@@ -52,6 +53,7 @@ function FromAiApps({ v, onChange }: { v: BringInView; onChange: (v: BringInView
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
+  const local = useNoAccount();
   const done = v.done && !more && (v.done.skills > 0 || v.done.tools > 0) ? v.done : null;
   if (!done && v.skills === 0 && v.tools === 0) return null;
   const any = sk || tl;
@@ -75,7 +77,8 @@ function FromAiApps({ v, onChange }: { v: BringInView; onChange: (v: BringInView
                 <span className="bi-tile">{STAR}</span>
                 <div className="set-row-text">
                   <strong>{plural(done.skills, "skill")} brought in</strong>
-                  <p>{done.shared ? "Your agents can use them now. See them in Memory › Skills." : "Saved on this computer. Your agents get them once Smart Jelly can reach its server. See them in Memory › Skills."}</p>
+                  {/* With no account, agents on this computer read them from here (owner, 2026-12-13). */}
+                  <p>{done.shared ? "Your agents can use them now. See them in Memory › Skills." : local ? "Saved on this computer, and your agents use them. See them in Memory › Skills." : "Saved on this computer. Your agents get them once Smart Jelly can reach its server. See them in Memory › Skills."}</p>
                 </div>
                 <div className="set-row-control">
                   <button type="button" className="set-row-button" onClick={() => { openMemorySkills(); void emit("navigate", "world"); }}>Open Skills</button>

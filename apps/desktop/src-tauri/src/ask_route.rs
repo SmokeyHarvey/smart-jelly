@@ -13,20 +13,21 @@
 pub const LABELS: &[&str] = &["answer", "tools", "email", "event", "deck", "deck_revise", "doc", "sheet"];
 
 /// Labels a question by what has to happen next (shadow only).
-pub const ROUTE_INSTRUCTIONS: &str = crate::named_prompt!("ask_route.route_instructions", r#"Label one question put to Smart Jelly, a personal memory assistant, by what must happen next. You get what Jelly already has (profile, people, open loops, conversation, CONTEXT) and the QUESTION. Do not answer it.
-
-- answer: what is given already answers it.
-- tools: something must be looked up first, and nothing made.
-- email: write an email.
-- event: add a calendar event or invite.
-- deck: make a new slide deck.
-- deck_revise: change a deck Jelly made.
-- doc: write a new Google Doc.
-- sheet: make a new Google Sheet.
-
-If several apply, pick the first step.
-
-Respond with a single JSON object and nothing else: {"label": "<one label>", "confidence": <0 to 1>}"#);
+pub const ROUTE_INSTRUCTIONS: &str = crate::named_prompt!("ask_route.route_instructions", "You sort one question someone asked Smart Jelly, their personal memory assistant, by what has to happen next to answer it. You are given what Jelly already knows for this question (their profile, people, open loops, the conversation so far, CONTEXT from memory) and the QUESTION. You do not answer it.\n\
+\n\
+Pick exactly one label:\n\
+- answer: what you are given already answers it; nothing to look up, nothing to make.\n\
+- tools: it needs a memory search, a person looked up, their calendar, contacts, mail, documents or recent activity read first, and nothing is to be made.\n\
+- email: they want an email written to someone (to send or keep as a draft).\n\
+- event: they want a meeting or event put on their calendar, or an invite sent.\n\
+- deck: they want a new slide deck or presentation made.\n\
+- deck_revise: they want a deck Jelly already made changed (pictures, theme, slides added or removed).\n\
+- doc: they want a new document written as a Google Doc.\n\
+- sheet: they want a new spreadsheet or table made as a Google Sheet.\n\
+\n\
+Judge what they want done, not the words used. A question about an email they received is tools, not email. \"Reply to Maya that Monday works\" is email. \"Book 30 minutes with Leo on Friday\" is event. When several fit, pick the one that has to happen first.\n\
+\n\
+Respond with a single JSON object and nothing else: {\"label\": \"<one of the labels>\", \"confidence\": <0 to 1, how sure you are>}");
 
 /// Labels this question in the background, if this build and the admin's
 /// switch allow it. Returns at once; the answer is captured by the call

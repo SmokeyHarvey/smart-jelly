@@ -8,7 +8,8 @@ import { sourceLabel } from "./TaskThread";
 import type { AnswerSource, ChatAttachment, NavView, RoutedAnswer, SessionTurn, Task, PendingAction, ReadyItem, ReadyQuote, Offer, OfferChoice } from "../../types";
 import { TodayBoard } from "./TodayBoard";
 import { FirstChat, type SetupPlace } from "./FirstChat";
-import { JellySwim } from "../JellySwim";
+import { AgentJelly } from "../AgentJelly";
+import { YesCard, isYesCard } from "../YesCard";
 import { WorkChip, WorkPanel } from "../WorkPanel";
 import { AnswerText, answerPlainText } from "./AnswerText";
 import { OfferCard, choiceActs } from "../OfferCard";
@@ -374,7 +375,7 @@ function Working({ steps }: { steps: string[] }) {
   if (steps.length === 0) {
     return (
       <span className="cg-thinking" aria-live="polite">
-        <JellySwim size={30} box={30} drift={0} speed={1.3} className="cg-thinking-jelly" />
+        <span className="cg-thinking-jelly"><AgentJelly mark={null} logo size={26} state="working" glow={false} /></span>
         Thinking
       </span>
     );
@@ -383,7 +384,7 @@ function Working({ steps }: { steps: string[] }) {
   return (
     <div className="cg-working" aria-live="polite">
       <span className="cg-working-now">
-        <JellySwim size={30} box={30} drift={0} speed={1.3} className="cg-thinking-jelly" />
+        <span className="cg-thinking-jelly"><AgentJelly mark={null} logo size={26} state="working" glow={false} /></span>
         <span className="cg-shimmer">{current}</span>
       </span>
       {steps.length > 1 && (
@@ -444,6 +445,8 @@ function AnswerActions({ text, sources, sourcesOpen, onSources, rating, onRate, 
 
 type AnswerProps = {
   turn: Turn;
+  /// A yes card changed (pressed, put away): everywhere it shows.
+  onWork: (a: PendingAction) => void;
   onOpenLoops: () => void;
   panelId: string | null;
   onOpenWork: (id: string) => void;
@@ -454,9 +457,13 @@ type AnswerProps = {
   onRetry?: () => void;
 };
 
-function Answer({ turn, onOpenLoops, panelId, onOpenWork, onOffer, sourcesOpen, onSources, onRate, onRetry }: AnswerProps) {
+function Answer({ turn, onWork, onOpenLoops, panelId, onOpenWork, onOffer, sourcesOpen, onSources, onRate, onRetry }: AnswerProps) {
   const offer = turn.offer && onOffer ? <OfferCard offer={turn.offer.offer} onChoose={onOffer} /> : null;
-  const work = (turn.actions ?? []).map((act) => <WorkChip key={act.id} action={act} selected={panelId === act.id} onOpen={() => onOpenWork(act.id)} />);
+  // What Jelly proposed: the yes card under the answer (board "Ask Jelly
+  // yes card", option A); a deck or sheet keeps its line and side panel.
+  const work = (turn.actions ?? []).map((act) =>
+    isYesCard(act) ? <YesCard key={act.id} action={act} onChange={onWork} /> : <WorkChip key={act.id} action={act} selected={panelId === act.id} onOpen={() => onOpenWork(act.id)} />,
+  );
   if (turn.error) return <div className="cg-jelly"><p className="cg-error">{turn.error}</p></div>;
   if (turn.saved !== undefined) {
     return (
@@ -646,14 +653,16 @@ export function Home({
       // Kept in its own chat; never shown under another chat's question.
       if (askingIn.current !== id) return;
       setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 ? { ...t, answer, actions } : t)));
-      // Opens by itself: the work is the answer.
-      if (actions.length > 0) {
+      // Opens by itself: the work is the answer. A yes card needs no
+      // panel: it is in the answer.
+      const paneled = actions.filter((a) => !isYesCard(a));
+      if (paneled.length > 0) {
         setSourcesTurn(null);
-        setPanelId(actions[actions.length - 1].id);
+        setPanelId(paneled[paneled.length - 1].id);
       }
       // One step ahead: an offer under the answer, when Jelly
       // sees one. Worked out after the answer, so it never slows it.
-      else void api.answerOffer(id, true).then((o) => o && onScreen.current === id && setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 ? { ...t, offer: { turn: o[0], offer: o[1] } } : t)))).catch(() => {});
+      if (actions.length === 0) void api.answerOffer(id, true).then((o) => o && onScreen.current === id && setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 ? { ...t, offer: { turn: o[0], offer: o[1] } } : t)))).catch(() => {});
     } catch (e) {
       if (askingIn.current !== id) return;
       setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 ? { ...t, error: `That didn't go through: ${String(e)}` } : t)));
@@ -765,6 +774,7 @@ export function Home({
                 )}
                 <Answer
                   turn={t}
+                  onWork={updateWork}
                   onOpenLoops={() => onNavigate("tasks")}
                   panelId={panelAction?.id ?? null}
                   onOpenWork={(id) => {

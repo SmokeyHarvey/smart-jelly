@@ -76,6 +76,12 @@ pub async fn fetch(id: &str) -> Option<Follows> {
 
 /// Every agent's follows, fetched again when older than `REFRESH_MS`.
 pub fn refresh(app: &AppHandle) {
+    // No account: the follows are kept on this computer, so read at once
+    // (local_routines.rs).
+    if crate::own_ai::server_off() {
+        *FOLLOWS.lock().unwrap() = crate::local_routines::all_follows(&app.state::<Storage>());
+        return;
+    }
     let now = crate::jobs::now_ms();
     {
         let mut at = FETCHED_AT.lock().unwrap();
@@ -156,6 +162,11 @@ fn clock(ms: i64) -> String {
 }
 
 fn post(id: String, event: serde_json::Value) {
+    // No account: the agent reads the news in its chat on this computer.
+    if crate::own_ai::server_off() {
+        crate::local_routines::on_event(id, event);
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         let Some(token) = crate::backend::session_token() else { return };
         match client().post(format!("{}/{id}/event", base())).bearer_auth(token).json(&serde_json::json!({ "event": event })).send().await {
@@ -171,6 +182,13 @@ fn post(id: String, event: serde_json::Value) {
 /// An event whose answer matters to the sender (new clips: said, or to
 /// be brought again later). None when the Worker could not be reached.
 pub async fn post_heard(id: &str, event: serde_json::Value) -> Option<serde_json::Value> {
+    // No account: the agent on this computer hears it (local_routines.rs),
+    // and the answer says the same: said, or bring it again later.
+    if crate::own_ai::server_off() {
+        let app = crate::agents::app()?.clone();
+        let heard = crate::local_routines::clips_heard(&app, id, &event);
+        return Some(serde_json::json!({ "posted": heard.posted, "later": heard.later }));
+    }
     let token = crate::backend::session_token()?;
     let res = client().post(format!("{}/{id}/event", base())).bearer_auth(token).json(&serde_json::json!({ "event": event })).send().await.ok()?;
     if !res.status().is_success() {
@@ -254,9 +272,11 @@ fn when_label(at: i64, now: i64) -> String {
 /// The Watching sheet: what one agent follows, and its switches.
 #[tauri::command]
 pub async fn agent_follows(app: AppHandle, id: String) -> Result<Follows, String> {
-    // No account: following people for an agent is the server's work.
+    // No account: the people its jobs here reached, kept on this computer.
     if crate::own_ai::server_off() {
-        return Err(crate::own_ai::NEEDS_ACCOUNT.into());
+        let mut f = crate::local_routines::follows(&app.state::<Storage>(), &id);
+        f.clips_here = crate::clips_watch::here(&app, &id).await;
+        return Ok(f);
     }
     let mut f = fetch(&id).await.ok_or_else(|| "Smart Jelly couldn't reach its server just now. Try again in a moment.".to_string())?;
     f.clips_here = crate::clips_watch::here(&app, &id).await;
@@ -265,6 +285,12 @@ pub async fn agent_follows(app: AppHandle, id: String) -> Result<Follows, String
 
 #[tauri::command]
 pub async fn agent_set_follows(app: AppHandle, id: String, reply: Option<bool>, meeting: Option<bool>, routine: Option<bool>, clips: Option<bool>) -> Result<Follows, String> {
+    if crate::own_ai::server_off() {
+        let mut f = crate::local_routines::set_follows(&app.state::<Storage>(), &id, reply, meeting, routine, clips);
+        refresh(&app);
+        f.clips_here = crate::clips_watch::here(&app, &id).await;
+        return Ok(f);
+    }
     let token = crate::backend::session_token().ok_or(crate::own_ai::or_account("Sign in first."))?;
     let res = client()
         .put(format!("{}/{id}/follows", base()))

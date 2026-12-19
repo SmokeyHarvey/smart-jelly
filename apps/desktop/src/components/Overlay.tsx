@@ -6,21 +6,10 @@ import { gripProps } from "../lib/windowDrag";
 import { api } from "../lib/tauri";
 import { greeting } from "../lib/greeting";
 import { Icon } from "./Icon";
-
-/// `<jelly-anim>` is a custom element registered by `public/jelly-anim.js`
-/// and loaded by `overlay.html`. React 19 keeps intrinsic elements on
-/// `React.JSX`, so the declaration is merged into the react module rather
-/// than a global namespace.
-declare module "react" {
-  namespace JSX {
-    interface IntrinsicElements {
-      "jelly-anim": React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement>, HTMLElement> & {
-        paused?: string;
-        src?: string;
-      };
-    }
-  }
-}
+import { useOwnAi } from "../lib/accountMode";
+import { AgentJelly } from "./AgentJelly";
+import { YesCard } from "./YesCard";
+import type { PendingAction } from "../types";
 import type { NotchLayout, Offer, OvernightRow, Task, TaskSummaryResponse, VoiceErrorEvent, VoiceTranscriptEvent } from "../types";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { StatIcon } from "./WatchCard";
@@ -219,6 +208,7 @@ function BriefingBody({ parts, offer, overnight, slept }: { parts: BriefingParts
 // scrolls inside it, so it never becomes the tall cluttered thing the
 // original note was worried about.
 export function Overlay() {
+  const noAccount = useOwnAi();
   const [available, setAvailable] = useState<boolean | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
@@ -276,6 +266,9 @@ export function Overlay() {
   const [attached, setAttached] = useState(false);
   const [opening, setOpening] = useState(false);
   const [userName, setUserName] = useState("");
+  /// The yes cards of this conversation (board "Ask Jelly yes card", option
+  /// A): the same card as Ask Jelly's, pressed here or said yes to.
+  const [cards, setCards] = useState<PendingAction[]>([]);
   useEffect(() => {
     void api.getUserName().then(setUserName).catch(() => {});
   }, []);
@@ -319,6 +312,7 @@ export function Overlay() {
   useEffect(() => {
     const unConv = listen("live-conversation", () => {
       endedWithError.current = false;
+      setCards([]);
       setLiveActive(true);
       setLiveError(null);
       setLiveLevel(0);
@@ -346,7 +340,13 @@ export function Overlay() {
       // The conversation's over -- dismiss the surface.
       void api.hideOverlay().catch(() => {});
     });
+    // A card Talk proposed, and every change to one (pressed, a spoken
+    // yes, Not now, the conversation ending).
+    const unCard = listen<PendingAction>("talk-card", (e) => setCards((prev) => [...prev.filter((c) => c.id !== e.payload.id), e.payload]));
+    const unChanged = listen<PendingAction>("action-changed", (e) => setCards((prev) => prev.map((c) => (c.id === e.payload.id ? e.payload : c))));
     return () => {
+      void unCard.then((f) => f()).catch(() => {});
+      void unChanged.then((f) => f()).catch(() => {});
       void unConv.then((f) => f()).catch(() => {});
       void unLevel.then((f) => f()).catch(() => {});
       void unError.then((f) => f()).catch(() => {});
@@ -871,9 +871,14 @@ export function Overlay() {
   // speak, or "Thinking…". Each of these *replaces* whatever was on
   // screen before, rather than appending to
   // a list.
+  // With no account nothing of the computer's own listens: a voice key
+  // turns Talk on (owner, 2026-12-12).
+  const needsVoiceKey = noAccount && available === false;
   const status = !available
     ? available === false
-      ? `Voice input isn't supported on this ${OS.computer}. It needs on-device speech recognition to stay local.`
+      ? needsVoiceKey
+        ? "Talking to Jelly needs a voice AI key. Add yours in Settings › How Jelly thinks."
+        : `Voice input isn't supported on this ${OS.computer}. It needs on-device speech recognition to stay local.`
       : "Checking voice availability…"
     : error
       ? error
@@ -932,6 +937,9 @@ export function Overlay() {
   // replacing it -- in a chat the previous answer is often what the next
   // question is about, and blanking it mid-sentence loses the thread.
   const hasConversation = turns.length > 0 && available;
+  // A spoken yes counts only while exactly one card waits (actions.rs).
+  const waiting = cards.filter((c) => c.state === "proposed" && c.card);
+  const waitingCard = waiting.length === 1 ? waiting[0] : null;
 
   return (
     <div className={`voice-overlay${attached ? " is-attached" : ""}${opening ? " is-opening" : ""}`} ref={panelRef}>
@@ -1069,14 +1077,12 @@ export function Overlay() {
         </div>
       ) : (
         <div className="voice-row">
-          {/* The real Jelly, the same element the notch uses -- a
-              conic-gradient circle stood in for it before the artwork
-              existed. Paused when idle: this is a WebGL loop, and the
-              panel can sit open with nothing happening. */}
-          <jelly-anim
-            className={`voice-orb voice-orb-${phase}`}
-            {...(phase === "idle" ? { paused: "" } : {})}
-          />
+          {/* Jelly's logo, as the notch shows it: its working motion while
+              Jelly listens, thinks or speaks, still when idle (owner,
+              2026-12-12: the old jellyfish replaced everywhere). */}
+          <span className={`voice-orb voice-orb-${phase}`}>
+            <AgentJelly mark={null} logo size={30} state={phase === "listening" || phase === "transcribing" || phase === "thinking" || phase === "speaking" ? "working" : "idle"} glow={false} />
+          </span>
           <div className="voice-content voice-chat" ref={chatRef}>
             {/* The unified state pill: one always-visible chip that names
                 what Jelly is doing (Voicebox pattern). Hidden only when
@@ -1149,6 +1155,10 @@ export function Overlay() {
               </div>
             ))}
 
+            {cards.map((c) => (
+              <YesCard key={c.id} action={c} talk onChange={(a) => setCards((prev) => prev.map((x) => (x.id === a.id ? a : x)))} />
+            ))}
+
             {/* Dictation, live. The words appear as they are recognised,
                 below the conversation so far rather than instead of it --
                 seeing what Jelly heard while still speaking is what makes
@@ -1160,6 +1170,19 @@ export function Overlay() {
             )}
 
             {!hasConversation && !partial && <span className="voice-status">{status}</span>}
+            {!hasConversation && needsVoiceKey && (
+              <button
+                type="button"
+                className="briefing-offer-link"
+                onClick={() => {
+                  void api.hideOverlay().catch(() => {});
+                  void api.openMainView("settings:thinks").catch(() => {});
+                }}
+              >
+                Open Settings
+                <Icon name="chevron-right" size={12} />
+              </button>
+            )}
             {hasConversation && error && <div className="voice-status voice-error">{error}</div>}
             {/* The microphone being live again must be visible, or the
                 conversation is over without anyone deciding it was --
@@ -1171,7 +1194,7 @@ export function Overlay() {
             {hasConversation && phase === "listening" && !partial && (
               <div className="voice-hint">
                 <span className="voice-hint-dot" />
-                Listening. Just ask
+                {waitingCard ? `Listening. Say yes to ${waitingCard.card!.verb.charAt(0).toLowerCase()}${waitingCard.card!.verb.slice(1)}.` : "Listening. Just ask"}
               </div>
             )}
             {hasConversation && phase === "idle" && !error && (

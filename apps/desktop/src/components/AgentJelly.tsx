@@ -1,4 +1,3 @@
-import { JellySwim } from "./JellySwim";
 
 /// Every agent is the logo's white jellyfish on a tile in its own colour,
 /// in every look. It swims while working, bobs with an amber ring while it
@@ -77,14 +76,16 @@ export function AgentJelly({ mark, size = 30, state = "idle", glow = true, logo 
   );
 }
 
-/// The chat's swimming jelly (the real rig), in the agent's tint, with a
-/// shimmering word beside it: "Thinking", "Doing things".
-export function JellyBusy({ mark, word, drift = false }: { mark: string | null | undefined; word: string; drift?: boolean }) {
-  const t = tintOf(mark);
+/// The chat's working jelly: the agent's own avatar, in its tint, with a
+/// shimmering word beside it: "Thinking", "Doing things". Every agent, not
+/// only the default one, swims as its avatar does; the old artwork is gone
+/// (owner, 2026-12-09: "why this old logo motion?"; 2026-12-11: "the open
+/// app still shows the old logo motion for the agent doing things").
+export function JellyBusy({ mark, word, drift = false, logo = false }: { mark: string | null | undefined; word: string; drift?: boolean; logo?: boolean }) {
   return (
     <div className="ag-busy" aria-live="polite">
-      <span className={`ag-busy-jelly${drift ? " is-drift" : ""}`} style={{ filter: `hue-rotate(${t.hue}deg) saturate(1.25)` }}>
-        <JellySwim size={30} box={30} drift={0} speed={1.3} />
+      <span className={`ag-busy-jelly${drift ? " is-drift" : ""}`}>
+        <AgentJelly mark={mark} logo={logo} size={30} state="working" glow={false} />
       </span>
       <span className="ag-shimmer">{word}</span>
     </div>

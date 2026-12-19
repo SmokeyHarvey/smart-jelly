@@ -8,6 +8,7 @@ import { greeting } from "../lib/greeting";
 import { useFeatures } from "../lib/features";
 import { onPlan, planNow, refreshPlan } from "../lib/plan";
 import { Icon } from "./Icon";
+import { AgentJelly } from "./AgentJelly";
 import type { GuardState, GuardStateEvent, NotchLayout } from "../types";
 
 // The notch surface -- mounted from `notch-main.tsx` into `notch.html`,
@@ -35,19 +36,6 @@ import type { GuardState, GuardStateEvent, NotchLayout } from "../types";
 /// Which panel window came up or went down. The label matters: several
 /// windows are presented through the same backend call.
 type OverlayVisible = { window: string; visible: boolean };
-
-/// `<jelly-anim>` is a custom element registered by `public/jelly-anim.js`
-/// (see `notch.html`), so TSX needs telling it exists and what it takes.
-declare module "react" {
-  namespace JSX {
-    interface IntrinsicElements {
-      "jelly-anim": React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement>, HTMLElement> & {
-        paused?: string;
-        src?: string;
-      };
-    }
-  }
-}
 
 type Shape = "cap" | "compact" | "stem";
 /// `connecting` is the window between pressing and being heard. The socket
@@ -554,14 +542,12 @@ export function Notch() {
                 // heard yet, and a red pulse here would say otherwise.
                 <span className="notch-ask" aria-label={`Meeting detected in ${offer.service}`} />
               ) : live ? (
-                // The real Jelly, not a conic-gradient standing in for
-                // one. Paused unless something is actually happening: this
-                // window is on screen all day and a WebGL loop behind it
-                // would cost battery for a picture nobody is looking at.
-                <jelly-anim
-                  className={`notch-orb notch-orb-${voice}`}
-                  {...(voice === "idle" ? { paused: "" } : {})}
-                />
+                // Jelly's logo, small: a glyph, never a sentence. It moves
+                // only while something is happening (owner, 2026-12-12:
+                // the old jellyfish replaced everywhere).
+                <span className={`notch-orb notch-orb-${voice}`}>
+                  <AgentJelly mark={null} logo size={18} state={voice === "idle" ? "idle" : "working"} glow={false} />
+                </span>
               ) : counting && !hovered ? (
                 <img className="notch-logo" src="/jelly-icon.png" alt="" width={18} height={18} />
               ) : (

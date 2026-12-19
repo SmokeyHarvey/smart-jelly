@@ -2,6 +2,7 @@ import { createPortal } from "react-dom";
 import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api } from "../lib/tauri";
+import { OS } from "../lib/os";
 import type { AgentLibraryItem, ImageCardData, LibraryAbout } from "../types";
 import { Icon } from "./Icon";
 
@@ -16,6 +17,8 @@ const SOURCE: Record<string, { label: string; d: string }> = {
   ai: { label: "Made with AI", d: "M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6" },
   ai_polished: { label: "Made with AI", d: "M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6" },
   download: { label: "Downloaded in a job", d: "M12 4v11M7 10l5 5 5-5M5 20h14" },
+  // No account: pictures a coding job made on this computer (local_coding.rs).
+  code: { label: "From a coding job", d: "M3 4h18v16H3zM3 9h18M9 9v11" },
 };
 
 function Mark({ d, size = 13 }: { d: string; size?: number }) {
@@ -106,7 +109,9 @@ export function ImageCard({ agentId, card, onAsk }: { agentId: string; card: Ima
 }
 
 /// An image in the Library, with where it came from.
-export function LibraryImage({ agentId, item, onRemove }: { agentId: string; item: AgentLibraryItem; onRemove: () => void }) {
+/// `local`: no account, so the picture is a file on this computer: Open and
+/// Show in Finder instead of Download.
+export function LibraryImage({ agentId, item, onRemove, local = false }: { agentId: string; item: AgentLibraryItem; onRemove: () => void; local?: boolean }) {
   const src = useImage(agentId, item.id);
   // The picture at its full size: click it, Esc or a click
   // outside closes.
@@ -133,7 +138,14 @@ export function LibraryImage({ agentId, item, onRemove }: { agentId: string; ite
       <span className="ag-muted">{s ? s.label : "Added by you"}{about?.purpose ? ` · for ${about.purpose}` : ""}</span>
       {about && <Where about={about} />}
       <div className="ag-lib-img-actions">
-        <button type="button" className="set-row-action" onClick={() => void api.agentLibrarySave(agentId, item.id, item.name).catch(() => {})}>Download</button>
+        {local ? (
+          <>
+            <button type="button" className="set-row-action" onClick={() => void api.agentLibraryOpen(agentId, item.id, false).catch(() => {})}>Open</button>
+            <button type="button" className="set-row-action" onClick={() => void api.agentLibraryOpen(agentId, item.id, true).catch(() => {})}>Show in {OS.files}</button>
+          </>
+        ) : (
+          <button type="button" className="set-row-action" onClick={() => void api.agentLibrarySave(agentId, item.id, item.name).catch(() => {})}>Download</button>
+        )}
         <button type="button" className="set-row-action" onClick={onRemove}>Remove</button>
       </div>
     </div>
