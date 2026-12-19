@@ -125,6 +125,7 @@ mod offers;
 mod next_step;
 mod agent_watch;
 mod clips_watch;
+mod recordings;
 pub(crate) mod rt;
 mod person_dossier;
 mod prep_research;

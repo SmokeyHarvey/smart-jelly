@@ -74,7 +74,7 @@ const VIDEO: [&str; 5] = ["mov", "mp4", "m4v", "mkv", "webm"];
 /// to keep their clips.
 const CLIPS_DEPTH: usize = 4;
 
-fn is_video(p: &Path) -> bool {
+pub(crate) fn is_video(p: &Path) -> bool {
     p.extension().and_then(|x| x.to_str()).is_some_and(|x| VIDEO.contains(&x.to_lowercase().as_str()))
 }
 
@@ -120,7 +120,7 @@ fn clip_files_in(root: &Path) -> Vec<(String, i64)> {
 /// movie's own header (mov, mp4, m4v). The file's date on disk is when it
 /// reached this Mac: four clips sent over together carried the same second
 /// (2026-11-12), so it cannot say which was recorded first.
-fn movie_facts(path: &Path) -> (Option<i64>, Option<f64>) {
+pub(crate) fn movie_facts(path: &Path) -> (Option<i64>, Option<f64>) {
     use std::fs::File;
     use std::io::{Read, Seek, SeekFrom};
     // One box's header at `pos`: (kind, where its body starts, where it ends).

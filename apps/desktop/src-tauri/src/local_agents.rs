@@ -141,7 +141,8 @@ pub(crate) fn is_running(id: &str) -> bool {
     running(id)
 }
 
-/// One job at a time per agent: a second is refused, not queued.
+/// One job at a time per agent. A second message typed meanwhile is not
+/// refused: it waits in the queue and runs when this one ends (`send`).
 fn claim(id: &str, task_id: Option<&str>) -> Option<Arc<AtomicBool>> {
     live(|l| {
         if l.iter().any(|r| r.agent_id == id) {
@@ -545,6 +546,18 @@ pub fn send(app: &AppHandle, id: &str, text: &str, loop_id: Option<String>) -> R
         let _ = app.emit("agents-changed", ());
         return Ok(turns);
     }
+    // Typed while a run is on: the words stay in the chat and go to the
+    // agent the moment the run ends, as the main app's agents take a
+    // follow-up (live 2026-12-19: "is still working on your last message"
+    // sat in red under a finished cut, and the words never reached it).
+    if loop_id.is_none() && clips.is_none() && !text.trim().is_empty() && is_running(id) {
+        find(&storage, id)?;
+        let turns = crate::agents::merge_turns(&storage, id, vec![turn("user", text.trim())]);
+        note_last(&storage, id, text.trim());
+        enqueue(&storage, id, text.trim());
+        let _ = app.emit("agent-turns-changed", id);
+        return Ok(turns);
+    }
     let (agent, stop, mut turns) = begin(&storage, id, text)?;
     let mut work_text = text.trim().to_string();
     if let Some((choice, cut)) = clips {
@@ -556,31 +569,94 @@ pub fn send(app: &AppHandle, id: &str, text: &str, loop_id: Option<String>) -> R
     let _ = app.emit("agent-turns-changed", id);
     let _ = app.emit("agents-changed", ());
     let (app2, text) = (app.clone(), work_text);
-    let spawned = std::thread::Builder::new().name("local-agent".into()).spawn(move || {
-        let storage = app2.state::<Storage>();
-        let (target, stop) = match (loop_id.is_none() && default_id(&storage).as_deref() == Some(agent.id.as_str())).then(|| give_on(&storage, &agent, &text)).flatten() {
-            Some((to, to_stop)) => {
-                release(&agent.id);
-                let _ = app2.emit("agent-turns-changed", &agent.id);
-                let _ = app2.emit("agent-turns-changed", &to.id);
-                (to, to_stop)
-            }
-            None => (agent, stop),
-        };
-        let replies = work(&storage, Some(&app2), &target, &text, loop_id.as_deref(), &stop);
-        release(&target.id);
-        if let Some(last) = replies.last() {
-            crate::agents::notice_local(&app2, &target.id, &target.name, last);
-        }
-        let _ = app2.emit("agent-turns-changed", &target.id);
-        let _ = app2.emit("agents-changed", ());
-    });
+    let spawned = std::thread::Builder::new().name("local-agent".into()).spawn(move || run_now(app2, agent, stop, text, loop_id));
     if spawned.is_err() {
         release(id);
         crate::agents::merge_turns(&storage, id, vec![turn("agent", &not_started_words("Your AI"))]);
         let _ = app.emit("agent-turns-changed", id);
     }
     Ok(turns)
+}
+
+/// The run itself, on its own thread: the default agent may give the
+/// message on, the work is done, the screens are told, and what was typed
+/// meanwhile runs next.
+fn run_now(app: AppHandle, agent: Agent, stop: Arc<AtomicBool>, text: String, loop_id: Option<String>) {
+    let storage = app.state::<Storage>();
+    let from = agent.id.clone();
+    let (target, stop) = match (loop_id.is_none() && default_id(&storage).as_deref() == Some(agent.id.as_str())).then(|| give_on(&storage, &agent, &text)).flatten() {
+        Some((to, to_stop)) => {
+            release(&agent.id);
+            let _ = app.emit("agent-turns-changed", &agent.id);
+            let _ = app.emit("agent-turns-changed", &to.id);
+            (to, to_stop)
+        }
+        None => (agent, stop),
+    };
+    let replies = work(&storage, Some(&app), &target, &text, loop_id.as_deref(), &stop);
+    release(&target.id);
+    if let Some(last) = replies.last() {
+        crate::agents::notice_local(&app, &target.id, &target.name, last);
+    }
+    let _ = app.emit("agent-turns-changed", &target.id);
+    let _ = app.emit("agents-changed", ());
+    drain(&app, &target.id);
+    if from != target.id {
+        drain(&app, &from);
+    }
+}
+
+// ---- words typed during a run ---------------------------------------------------------------
+
+fn queue_key(id: &str) -> String {
+    format!("local_agent_queue_{id}")
+}
+
+/// What was typed to this agent while it was busy, oldest first.
+fn queued(storage: &Storage, id: &str) -> Vec<String> {
+    serde_json::from_str(&storage.get_string_setting(&queue_key(id), "[]")).unwrap_or_default()
+}
+
+fn enqueue(storage: &Storage, id: &str, text: &str) {
+    let mut all = queued(storage, id);
+    all.push(text.to_string());
+    storage.set_string_setting(&queue_key(id), &serde_json::to_string(&all).unwrap_or_else(|_| "[]".into()));
+}
+
+/// Takes everything queued, leaving the queue empty.
+fn take_queued(storage: &Storage, id: &str) -> Vec<String> {
+    let all = queued(storage, id);
+    if !all.is_empty() {
+        storage.set_string_setting(&queue_key(id), "[]");
+    }
+    all
+}
+
+/// A run ended: what was typed meanwhile goes to the agent now, as one
+/// message in the order it was typed. Its turns are in the chat already.
+fn drain(app: &AppHandle, id: &str) {
+    let storage = app.state::<Storage>();
+    let waiting = take_queued(&storage, id);
+    if waiting.is_empty() {
+        return;
+    }
+    let Ok(agent) = find(&storage, id) else { return };
+    let Some(stop) = claim(id, None) else {
+        // Another run took the agent first: the words wait for it.
+        for w in &waiting {
+            enqueue(&storage, id, w);
+        }
+        return;
+    };
+    if !can_think() {
+        release(id);
+        return;
+    }
+    let _ = app.emit("agents-changed", ());
+    let (app2, text) = (app.clone(), waiting.join("\n\n"));
+    if std::thread::Builder::new().name("local-agent".into()).spawn(move || run_now(app2, agent, stop, text, None)).is_err() {
+        release(id);
+    }
 }
 
 /// The default agent's first step: a job another agent is made for goes
@@ -871,6 +947,7 @@ pub(crate) fn run_unasked(app: &AppHandle, id: &str, shown: &str, work_text: &st
     let _ = app.emit("agents-changed", ());
     let (replies, how) = work_ran(&storage, Some(app), &agent, shown, work_text, None, &stop);
     release(id);
+    drain(app, id);
     let reply = replies.into_iter().last().unwrap_or_else(|| turn("agent", DONE_LINE));
     let is_quiet = how == "done" && reply.card.is_none() && quiet(&reply.text);
     if is_quiet {
@@ -926,6 +1003,7 @@ fn todo_state(words: &str) -> &'static str {
 /// The to-do's run ended (`local_runner.rs`): the agent's chat says how.
 pub(crate) fn task_ended(app: &AppHandle, agent_id: &str, name: &str, words: &str) {
     release(agent_id);
+    drain(app, agent_id);
     let storage = app.state::<Storage>();
     let todo = TODO_RUNS.lock().unwrap_or_else(|e| e.into_inner()).remove(agent_id);
     if let Some((began, title)) = todo {
@@ -951,6 +1029,22 @@ mod tests {
 
     fn plain(words: &str) {
         assert!(!words.contains('\u{2014}') && !words.contains('\u{2013}') && !words.contains("http") && !words.contains("server") && words.ends_with('.'), "{words}");
+    }
+
+    #[test]
+    fn words_typed_during_a_run_wait_in_order_and_are_taken_once() {
+        let s = Storage::in_memory_for_tests();
+        let a = create(&s, "Research", "#9b7bff", "Looks things up.", true);
+        assert!(queued(&s, &a.id).is_empty());
+        enqueue(&s, &a.id, "And hotels");
+        enqueue(&s, &a.id, "Under 200 a night");
+        assert_eq!(queued(&s, &a.id), vec!["And hotels".to_string(), "Under 200 a night".to_string()]);
+        assert_eq!(take_queued(&s, &a.id), vec!["And hotels".to_string(), "Under 200 a night".to_string()]);
+        assert!(take_queued(&s, &a.id).is_empty(), "taken once");
+        // Another agent's queue is its own.
+        let b = create(&s, "Writer", "#9b7bff", "Writes.", true);
+        enqueue(&s, &b.id, "Draft it");
+        assert!(queued(&s, &a.id).is_empty() && queued(&s, &b.id) == vec!["Draft it".to_string()]);
     }
 
     #[test]

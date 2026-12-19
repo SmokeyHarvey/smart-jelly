@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test": "node src/lib/inbox.test.ts && node src/lib/githubEntry.test.ts && node src/lib/devices.test.ts && node src/lib/finalStep.test.ts && node src/lib/fileName.test.ts && node src-tauri/src/phone_page/shim.test.mjs",
+    "test": "node src/lib/inbox.test.ts && node src/lib/githubEntry.test.ts && node src/lib/devices.test.ts && node src/lib/finalStep.test.ts && node src/lib/fileName.test.ts && node src/lib/shownError.test.ts && node src-tauri/src/phone_page/shim.test.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:staging": "JELLY_ENV=staging tauri dev --config src-tauri/tauri.staging.conf.json",

@@ -209,12 +209,17 @@ fn tick(app: &AppHandle, watch: &mut Watch) {
         return;
     }
     let storage = app.state::<Storage>();
-    let files = crate::edits::clip_sizes();
     let Some(k) = known(&storage) else {
         // The first look: what is already here is not news.
-        storage.set_string_setting(KNOWN, &serde_json::to_string(&everything(&files)).unwrap_or_default());
+        storage.set_string_setting(KNOWN, &serde_json::to_string(&everything(&crate::edits::clip_sizes())).unwrap_or_default());
         return;
     };
+    // Recordings that landed elsewhere come into Clips by themselves
+    // (recordings.rs), after the first look so they count as news; the
+    // look below then sees them as new clips (live 2026-12-19: brought in
+    // on the first look, a shoot was marked known and never offered).
+    crate::recordings::bring_new(&storage);
+    let files = crate::edits::clip_sizes();
     let now = crate::jobs::now_ms();
     let ready = still(watch, &new_sets(&files, &k), now);
     if ready.is_empty() {

@@ -147,7 +147,7 @@ const PAGES: Page[] = [
   { key: "phone", label: "Your devices", title: "Your devices", blurb: DEVICES_BLURB, icon: "display", parts: ["phone"] },
   // A catalogue of
   // apps that connect by their own connector or Jelly's own connection.
-  { key: "apps", label: "Connected apps", title: "Connected apps", blurb: "Connect an app once. Then choose which agents may use it.", icon: "memory", parts: ["apps", "line", "google", "calendly", "supermemory", "applenotes", "otherapps"] },
+  { key: "apps", label: "Connected apps", title: "Connected apps", blurb: "Connect an app once. Then choose which agents may use it.", icon: "memory", parts: ["apps", "line", "google", "calendly", "supermemory", "edits", "applenotes", "otherapps"] },
   // Import memory is its own page in every mode, so every link that
   // means it lands on the import rows and nothing else.
   { key: "import", label: "Import memory", title: "Import memory", blurb: "Add what your AI apps, files and other apps already know about you.", icon: "arrow-down", parts: ["import"] },
@@ -161,7 +161,10 @@ const PAGES: Page[] = [
 /// The rows under the catalogue on Connected apps: connections that are not
 /// an app's own connector (Google, Calendly and Supermemory are in the
 /// catalogue now).
-const APP_PARTS: SettingsSection[] = ["line", "applenotes", "otherapps"];
+// Edits is an app on this computer with a token of its own, so it sits
+// here with the other connections (owner, 2026-12-19: looked for it under
+// Connected apps and could not find it).
+const APP_PARTS: SettingsSection[] = ["line", "edits", "applenotes", "otherapps"];
 
 const pageOf = (section: SettingsSection): Page => PAGES.find((p) => p.parts.includes(section)) ?? PAGES[0];
 

@@ -10,6 +10,7 @@
 //!   {"op":"say","agent":"Reels Editor","text":"..."}   as if typed in its chat
 //!   {"op":"turns","agent":"Reels Editor","last":12}    its chat, newest last
 //!   {"op":"status","agent":"Reels Editor"}
+//!   {"op":"recordings"}                               recordings found outside Clips
 //!   {"op":"stop","agent":"Reels Editor"}
 //!   {"op":"shot","agent":"Reels Editor","task":"...","step":7}
 //!   {"op":"edits","tool":"captureFrame","args":{...}}  one call to Edits
@@ -68,6 +69,8 @@ fn handle(app: &AppHandle, req: &serde_json::Value, out: &Path, stem: &str) -> s
     match op.as_str() {
         "say" => serde_json::json!({ "text": crate::agents::tool_message_agent(&storage, &s("agent"), &s("text"), true, &format!("User: {}", s("text"))) }),
         "status" => serde_json::json!({ "text": crate::agents::tool_agent_status(&s("agent")) }),
+        // The recordings Jelly would bring into Clips, as the Dream judge reads them.
+        "recordings" => serde_json::json!({ "text": crate::recordings::line(&storage) }),
         "stop" => serde_json::json!({ "text": crate::agents::tool_stop_agent(&s("agent")) }),
         "turns" => {
             let id = match crate::agents::dev_agent_id(&s("agent")) {

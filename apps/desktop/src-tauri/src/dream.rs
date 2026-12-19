@@ -568,7 +568,9 @@ pub fn tick(app: &AppHandle) {
     // so does a new loop that asks for a video while uncut clips wait.
     hold_awake(wants_awake(&s, last, now, RUNNING.load(Ordering::SeqCst)));
     // "Only when I press Run" means new clips wait for Run too.
-    let clips = s.enabled && s.when != "manual" && s.kinds.video && (clips_changed(&storage) || video_loop_added(&storage, last));
+    // A recording landing in Downloads or on the Desktop is news as clips
+    // in Clips are (recordings.rs).
+    let clips = s.enabled && s.when != "manual" && s.kinds.video && (clips_changed(&storage) || video_loop_added(&storage, last) || crate::recordings::changed(&storage));
     let usual = due(&s, last, now, crate::capture::seconds_since_input(), hour);
     if !clips && !usual {
         return;
@@ -889,8 +891,11 @@ fn clips_in_folder() -> Vec<(String, i64)> {
 /// The folder as the judge reads it.
 fn clips_line(storage: &Storage) -> String {
     let clips = clips_in_folder();
+    // Recordings elsewhere on this computer count too: Jelly brings the
+    // right ones into Clips itself (recordings.rs).
+    let found = crate::recordings::line(storage);
     if clips.is_empty() {
-        return format!("empty ({}): no video can be cut until clips are dropped there", crate::edits::clips_dir().display());
+        return if found.is_empty() { format!("empty ({}): no video can be cut until clips are dropped there", crate::edits::clips_dir().display()) } else { format!("empty ({}). {found}", crate::edits::clips_dir().display()) };
     }
     let used: i64 = storage.get_string_setting(CLIPS_USED_KEY, "0").parse().unwrap_or(0);
     // By folder: a folder's name says what its clips are for.
@@ -910,7 +915,7 @@ fn clips_line(storage: &Storage) -> String {
             format!("{}{} clip(s), newest {}{}: {}{}", if folder.is_empty() { String::new() } else { format!("folder \"{folder}\": ") }, v.len(), crate::episodes::clock_date(newest), if used > 0 && newest <= used { format!(", Jelly cut a video from them on {}", crate::episodes::clock_date(used)) } else { ", not cut by Jelly yet".to_string() }, names.join(", "), if v.len() > 6 { ", …" } else { "" })
         })
         .collect();
-    format!("{} clip(s) in {}: {}", clips.len(), crate::edits::clips_dir().display(), lines.join("; "))
+    format!("{} clip(s) in {}: {}{}", clips.len(), crate::edits::clips_dir().display(), lines.join("; "), if found.is_empty() { String::new() } else { format!(". {found}") })
 }
 
 const CLIPS_SEEN_KEY: &str = "dream_clips_seen";
@@ -937,7 +942,7 @@ fn video_loop_added(storage: &Storage, last_pass: i64) -> bool {
         .max();
     let Some(_at) = newest_loop else { return false };
     let used: i64 = storage.get_string_setting(CLIPS_USED_KEY, "0").parse().unwrap_or(0);
-    clips_in_folder().iter().any(|c| c.1 > used)
+    clips_in_folder().iter().any(|c| c.1 > used) || crate::recordings::any_new(storage)
 }
 
 /// A pass has run: the clips and the video loops it could see are seen.
@@ -946,6 +951,7 @@ fn mark_triggers_seen(storage: &Storage, now: i64) {
         storage.set_string_setting(CLIPS_SEEN_KEY, &c.1.to_string());
     }
     storage.set_string_setting(VIDEO_LOOP_SEEN_KEY, &now.to_string());
+    crate::recordings::mark_seen(storage);
 }
 const CLIPS_USED_KEY: &str = "dream_clips_used";
 
@@ -1094,7 +1100,17 @@ fn hand_to_agent(app: &AppHandle, task: &crate::storage::Task, v: &Verdict, agen
     // count as used so a later pass does not cut them again. Clips that
     // turn out to be about something else are left uncut.
     let video = if kind == "video" {
-        " Edit it in Edits from the clips in my Clips folder. Read the clips first: if they are not about this, cut nothing and tell me in one line that you found no clips for it. Make one cut per platform named, each in that platform's shape and length (reframe with autoReframe or setAspectRatio and setCrop where the clip's shape differs), show me the frames of every cut with a reply and a picture, then ask once with the choices: Yes, export all; one Change per platform. Export nothing before my yes.".to_string()
+        // No uncut clips in Clips: the loop's recordings are found on this
+        // computer and copied in first (owner, 2026-12-19: Jelly finds the
+        // relevant recordings itself; nobody tells it where they are).
+        let used: i64 = storage.get_string_setting(CLIPS_USED_KEY, "0").parse().unwrap_or(0);
+        let uncut = clips_in_folder().iter().any(|c| c.1 > used);
+        let brought = if uncut { None } else { crate::recordings::for_loop(&storage, &format!("{} {}", task.description, v.instruction.as_deref().unwrap_or("")), task.created_at) };
+        let from = match brought {
+            Some(b) => format!(" I found its recordings on this computer and copied them into my Clips folder, in the folder \"{}\" ({} file(s)). Edit it in Edits from that folder.", b.folder, b.files),
+            None => " Edit it in Edits from the clips in my Clips folder.".to_string(),
+        };
+        format!("{from} Read the clips first: if they are not about this, cut nothing and tell me in one line that you found no clips for it. Make one cut per platform named, each in that platform's shape and length (reframe with autoReframe or setAspectRatio and setCrop where the clip's shape differs), show me the frames of every cut with a reply and a picture, then ask once with the choices: Yes, export all; one Change per platform. Export nothing before my yes.")
     } else {
         String::new()
     };

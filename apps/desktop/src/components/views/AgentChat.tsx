@@ -14,6 +14,7 @@ import { ImageCard } from "../AgentImages";
 import { ConnectorCard } from "../ConnectorsTab";
 import { inline } from "./ReportText";
 import { takeAgentJump } from "../../lib/chatJump";
+import { shownError } from "../../lib/shownError";
 import { EventCard, WatchingSheet } from "./AgentWatching";
 import { StepMark, listCount, shownMark } from "../../lib/agentList";
 import { givenLine, isPicture, isVideo, parseGiven } from "../../lib/pictures";
@@ -423,7 +424,7 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
 
   const loadTask = () => void api.agentCurrentTask(agentId).then(setTask).catch(() => {});
   const loadTurns = () => {
-    void api.agentTurns(agentId).then((t) => { setTurns(t); setLoaded("server"); }).catch((e) => { setErr(String(e)); setLoaded("server"); });
+    void api.agentTurns(agentId).then((t) => { setTurns(t); setLoaded("server"); }).catch((e) => { setErr(shownError(e)); setLoaded("server"); });
   };
 
   useEffect(() => {
@@ -587,7 +588,7 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
         setBusy(false);
       }
     }, 2500);
-    void api.agentHello(agentId).then((t) => { if (t.length) setTurns(t); }).catch((e) => { setErr(String(e)); stopHelloPoll(); setBusy(false); });
+    void api.agentHello(agentId).then((t) => { if (t.length) setTurns(t); }).catch((e) => { setErr(shownError(e)); stopHelloPoll(); setBusy(false); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agent, agentId, turns.length, loaded]);
   useEffect(() => {
@@ -724,7 +725,7 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
     }
     if (v === CHOOSE_CLIPS) {
       // The Mac's own file window; what is picked comes in as a drop does.
-      void api.editsChooseClips().then(bringIn).catch((e) => setErr(String(e)));
+      void api.editsChooseClips().then(bringIn).catch((e) => setErr(shownError(e)));
       return;
     }
     setBusy(true);
@@ -738,7 +739,7 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
         setTurns(t);
         if (!answered(t)) setWaitingSince(Date.now());
       })
-      .catch((e) => setErr(String(e)))
+      .catch((e) => setErr(shownError(e)))
       .finally(() => setBusy(false));
   };
 
@@ -764,7 +765,7 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
     setBringing({ clips: null });
     void Promise.all(add())
       .then((items) => { if (latest.current.agentId === agentId) setPics((cur) => [...cur, ...items.map((i) => i.name)].slice(0, 4)); })
-      .catch((e) => setErr(String(e)))
+      .catch((e) => setErr(shownError(e)))
       .finally(() => setBringing(null));
   };
   // Files picked with the paperclip or pasted: kept in the Library, then
@@ -797,7 +798,7 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
         if (s.text.trim() || s.busy || sending.current) setHeld(got);
         else send(clipsLine(got));
       })
-      .catch((e) => setErr(String(e)))
+      .catch((e) => setErr(shownError(e)))
       .finally(() => setBringing(null));
   };
   const latest = useRef({ text, busy, agentId, bringIn });
