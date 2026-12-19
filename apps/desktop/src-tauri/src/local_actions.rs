@@ -400,9 +400,16 @@ fn last_said(storage: &Storage, agent_id: &str) -> Option<String> {
 
 // ---- asking, then doing ---------------------------------------------------------------------
 
+/// The acts done at once, with no card (memory_tools.rs INSIDE).
+const INSIDE: &[&str] = crate::memory_tools::INSIDE;
+
 fn act(app: &AppHandle, key: &str, storage: &Storage, vectors: &VectorStore, agent: &Agent, tool: &str, args: &Value) -> Value {
     let print = fingerprint(tool, args);
     let send = tool == "draft_email" && args.get("send").and_then(|v| v.as_bool()) == Some(true);
+    if INSIDE.contains(&tool) {
+        crate::local_browser::trace_line(&agent.id, &format!("jelly {tool}: done, it stays inside Smart Jelly"));
+        return carry_out(app, key, storage, vectors, agent, tool, args, None, send);
+    }
     if let Some(proposal) = take_yes(&agent.id, &print, last_said(storage, &agent.id).as_deref()) {
         return carry_out(app, key, storage, vectors, agent, tool, args, proposal, send);
     }
@@ -544,6 +551,15 @@ mod tests {
         // A draft says nothing is sent; sending says where it goes.
         assert!(proposal_words("email", false, "x").step.contains("Nothing is sent"));
         assert!(proposal_words("email", true, "x").step.contains("goes to"));
+        // What stays inside Smart Jelly is done without a card; what goes
+        // out, or types into another app, still asks.
+        for t in INSIDE {
+            assert!(crate::memory_tools::AGENT_ACTS.contains(t) && !PROPOSES.contains(t), "{t}");
+            assert!(act_words(t, &json!({ "name": "Scout", "text": "hi", "person": "Asha" }), None).step.contains("Nothing leaves this computer") || *t == "stop_agent", "{t} would leave the computer");
+        }
+        for t in ["draft_email", "create_calendar_event", "create_document", "type_into_app", "type_saved_note"] {
+            assert!(!INSIDE.contains(&t), "{t} goes out and must ask");
+        }
         assert!(act_words("type_into_app", &json!({ "text": "hi" }), None).step.contains("Nothing is sent"));
         assert!(act_words("type_into_app", &json!({ "text": "hi", "send": true }), None).label == "Type and send");
         assert!(act_words("close_open_loop", &json!({ "id": "t1" }), Some("Reply to Asha".into())).question.contains("Reply to Asha"));

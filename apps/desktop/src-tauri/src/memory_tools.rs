@@ -807,6 +807,16 @@ pub const AGENT_READS: &[&str] = &[
 /// on a card in the agent's chat, once, or always after "Always allow"
 /// ("nothing is sent, posted, pushed, merged or paid without the person's
 /// explicit OK").
+/// Acts that stay inside Smart Jelly on this computer: a message to one
+/// of the person's other agents, a new agent, a task, a note, a memory
+/// correction. Nothing leaves, and each can be undone in the app, so they
+/// are done at once, on the main app's path and the open app's alike
+/// (local_actions.rs). The yes card is for what goes out: mail, calendar,
+/// documents, typing into another app (owner, 2026-12-19, after "give it
+/// to the other agent to post" stopped at a card: "I should do it
+/// explicitly without any cross questioning").
+pub const INSIDE: &[&str] = &["message_agent", "make_agent", "stop_agent", "add_open_loop", "close_open_loop", "write_note", "correct_memory"];
+
 pub const AGENT_ACTS: &[&str] = &[
     "draft_email", "create_calendar_event", "change_calendar_event", "create_document", "create_spreadsheet", "create_presentation", "revise_presentation", "correct_memory",
     // Smart Jelly's own features (app_tools.rs).
@@ -850,7 +860,7 @@ pub fn for_agent(storage: &Storage, vectors: &VectorStore, tool: &str, args: &se
     if !act {
         return handle(storage, vectors, tool, args, now_ms);
     }
-    let yes = approved || always_allowed(storage, tool);
+    let yes = approved || INSIDE.contains(&tool) || always_allowed(storage, tool);
     // A memory correction has no card of its own in Ask Jelly: it is the
     // call itself that waits.
     let types = tool == "type_into_app" || tool == "type_saved_note";
