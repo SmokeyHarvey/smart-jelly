@@ -219,11 +219,14 @@ export function Notch() {
   /// (2026-11-24). Agents working right now, and a Dream pass
   /// while it runs; nothing when nothing is live. A click opens the list.
   const [liveWork, setLiveWork] = useState(0);
+  // The agents at work, so a click lands on one of them (owner, 2026-12-19:
+  // "I can't click on it to see what it is": the tray list opened far away).
+  const [workingIds, setWorkingIds] = useState<string[]>([]);
   useEffect(() => {
     let agents = 0;
     let dreaming = 0;
     const show = () => setLiveWork(agents + dreaming);
-    const readAgents = () => void api.agentsList().then((as) => { agents = as.filter((a) => a.state === "working").length; show(); }).catch(() => {});
+    const readAgents = () => void api.agentsList().then((as) => { const w = as.filter((a) => a.state === "working"); agents = w.length; setWorkingIds(w.map((a) => a.id)); show(); }).catch(() => {});
     const readDream = () => void api.dreamReport().then((r) => { dreaming = r.running ? 1 : 0; show(); }).catch(() => {});
     readAgents();
     readDream();
@@ -582,7 +585,7 @@ export function Notch() {
                   className="notch-count"
                   aria-label={`Jelly is working on ${liveWork}`}
                   title={`Working on ${liveWork}`}
-                  onClick={() => void api.showPopover().catch(() => {})}
+                  onClick={() => void (workingIds[0] ? api.openAgentInMain(workingIds[0]) : api.openMainView("dream")).catch(() => {})}
                 >
                   <span className="notch-count-dot" />
                   {liveWork}
