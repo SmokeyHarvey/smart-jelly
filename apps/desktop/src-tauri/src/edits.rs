@@ -231,6 +231,24 @@ fn count_label(n: usize) -> String {
     format!("{n} clip{}", if n == 1 { "" } else { "s" })
 }
 
+/// Edits' own export folder: what the person exports from Edits themselves
+/// lands here, never in Smart Jelly's Exports (live 2026-12-19: an agent
+/// posted Jelly's cut when the person meant the one they had exported).
+pub fn own_exports_dir() -> PathBuf {
+    movies().join("Edits").join("Exports")
+}
+
+/// One line every browser run is told, so "my export" is looked for in
+/// the right folder.
+pub fn video_folders_line() -> String {
+    format!(
+        "VIDEO FILES ON THIS COMPUTER. The person's clips: {}. Jelly's own cuts are exported to {}. What the person exports from Edits themselves lands in Edits' own folder, {}: \"my export\", \"the one I exported\", \"my final file\" means the newest file there, never Jelly's cut. A folder's path given to browser_upload takes its newest file.",
+        clips_dir().display(),
+        exports_dir().display(),
+        own_exports_dir().display()
+    )
+}
+
 pub fn exports_dir() -> PathBuf {
     movies().join("Smart Jelly").join("Exports")
 }

@@ -33,8 +33,11 @@ const BROUGHT_KEY: &str = "recordings_brought";
 const BROUGHT_MAX: usize = 400;
 /// The newest recording a Dream pass has seen (the trigger).
 const SEEN_KEY: &str = "recordings_seen";
-/// Folders nobody records into. "Smart Jelly" is Clips and Exports.
-const SKIP: &[&str] = &["node_modules", "target", "Library", "Smart Jelly", "Applications"];
+/// Folders nobody records into: "Smart Jelly" is Clips and Exports, and
+/// the editing apps' own folders hold cuts and exports, never a shoot
+/// (live 2026-12-19: Edits' export of Jelly's own reel came back in as
+/// "new clips" from Movies/Edits/Exports).
+const SKIP: &[&str] = &["node_modules", "target", "Library", "Smart Jelly", "Applications", "Edits", "Exports", "Export", "Cardboard", "DaVinci Resolve", "Final Cut Pro", "iMovie Library.imovielibrary", "Premiere Pro", "CapCut", "Descript"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Recording {
@@ -615,6 +618,12 @@ mod tests {
         std::fs::write(from.join("a.mp4"), b"aaaa").unwrap();
         std::fs::write(from.join("b.MOV"), b"bbbbbb").unwrap();
         std::fs::write(from.join("notes.txt"), b"not a clip").unwrap();
+        // An editing app's own folders are not a shoot.
+        std::fs::create_dir_all(tmp.join("Movies").join("Edits").join("Exports")).unwrap();
+        std::fs::write(tmp.join("Movies").join("Edits").join("Exports").join("Reel.mp4"), b"rrrr").unwrap();
+        std::fs::create_dir_all(from.join("Exports")).unwrap();
+        std::fs::write(from.join("Exports").join("cut.mp4"), b"cccc").unwrap();
+        assert!(recent_in(&[tmp.join("Movies")], &tmp, 0).is_empty(), "Edits' exports are not recordings");
         // Found, with the folder as the person knows it.
         let found = recent_in(&[from.clone()], &tmp, 0);
         assert_eq!(found.iter().map(|r| r.name.as_str()).collect::<std::collections::BTreeSet<_>>(), ["a.mp4", "b.MOV"].into_iter().collect());

@@ -899,7 +899,7 @@ export function AgentChat({ agentId, onForgotten }: { agentId: string; onForgott
                         {showText && t.text && <p>{inline(t.text)}</p>}
                         {t.image && <ShotImage agentId={agentId} image={t.image} onOpen={() => setPanel("computer")} />}
                         {card?.kind === "computer" && <ComputerCard card={card} live={t.id === lastCardId ? task : "ended"} onOpen={() => setPanel("computer")} site={t.id === lastCardId ? task?.site ?? null : null} />}
-                        {card?.kind === "question" && <QuestionCard card={card} chips={chips} answered={answerClips ? clipsAnswer(answerClips) : answer?.text ?? card.answered ?? null} answeredAt={answer ? clock(answer.at) : null} answeredBy={!answer && card.answered_by === "page" ? "the page" : "you"} disabled={thinking} onAnswer={send} />}
+                        {card?.kind === "question" && <QuestionCard card={card} chips={chips} answered={answerClips ? clipsAnswer(answerClips) : answer?.text ?? card.answered ?? null} answeredAt={answer ? clock(answer.at) : null} answeredBy={answer ? "you" : card.answered_by === "page" ? "the page" : card.answered_by === "ended" ? "the run ended" : "you"} disabled={thinking} onAnswer={send} />}
                         {card?.kind === "secure_form" && <FormCard agentId={agentId} card={card} />}
                         {card?.kind === "identity" && <IdentityCard card={card} />}
                         {card?.kind === "result" && <ResultCard card={card} summary={t.text} />}

@@ -74,9 +74,17 @@ pub(crate) const TOOLS: &[&str] = &[
     "browser_fill_login",
     "browser_ask_person",
     "browser_learn",
+    UPLOAD,
     SECURE_FORM,
     SAVE_SPREADSHEET,
 ];
+
+/// A file from this computer into the page's file box, through the
+/// browser itself, so the Mac's own file window never opens (live
+/// 2026-12-19: an agent clicked Instagram's "Select From Computer", a
+/// window it could not see opened, and it asked the person to drag the
+/// reel in). The main app's agents have upload {id, item} on the server.
+pub(crate) const UPLOAD: &str = "browser_upload";
 
 /// A private detail typed by the person into a secure form in the chat and
 /// filled straight into the page, as the main app's secure form is
@@ -104,6 +112,8 @@ Check every step that should change the page before the next one: after a click 
 Pick the source before you look. What Smart Jelly holds (memory, people, their connected mail and calendar) comes from the smart-jelly reading tools; the browser is for what lives on a website and for doing things there. Never open Gmail, Google Calendar or Google Contacts in the browser to read them. Use a web address only when the person, the to-do, memory or a page you read gives it; copy it exactly and never guess one.
 
 Signing in. When a site asks for a password, call browser_fill_login with the ids of the username box and the password box: their saved login is typed for you and you never see it. Never type a password yourself and never ask for one in words. When there is no saved login, or the site wants a Google, Apple or Facebook sign-in, ask the person with browser_ask_person to sign in themselves with Sign in beside the site under Signed in in your Computer tab (a site not listed: its address in the box there). That opens a real Chrome window where the site's own checks pass, and the login reaches your browser by itself; then open the page again. Never ask them to sign in inside your tab with Take control: X and other sites block sign-ins there as unusual. A site that signs in with an email or a phone number and a one-time code you do yourself: type the email or number (from the chat or memory), press the button that sends the code, then ask for the code with browser_ask_person (the question says code) and type it; for a code split across separate digit boxes, click the first box and use browser_keys. When a site says the login is limited, locked or shows unusual activity, stop on that site at once and tell the person what it said. A page that wants to know a person is there (verify you are human, I'm not a robot, a puzzle): ask the person the same way, to sign in to that site with Sign in in your Computer tab, since the check passes in that window and your browser then carries it; then open the page again.
+
+FILES INTO A PAGE. To attach a photo, a video or a document (a post's media, an application's attachment), never click the page's Choose file, Select from computer or Upload button: it opens a window outside your browser that you cannot see. Call browser_upload with the file's full path on this computer (a folder's path takes its newest file), and with the id of that button or of the file box when the page has several; the page takes the file as if the person chose it. A file named in the chat, in your Library or in a folder you were told about is yours to attach: never ask the person to drag it in.
 
 THE LAST STEP. When everything is prepared and one final step is left that submits, sends, posts, publishes, books or cannot be undone (the last Submit, Send, Post or Publish button), and the person has not already said yes to exactly that, do not press it: call browser_ask_person with question and next, and wait for the answer. question is one or two short sentences on what you did and that you stopped before the last button. next is {label, step, check, doing}: label is the button they tap, two to four words that start with the verb (Submit the listing), never a bare yes; step is one line on exactly what you will press and where, then whether it pays, posts in public, sends to someone or is free; check is what the page must show afterwards for it to have worked; doing is the step while it runs. choices holds one or two other things they may want, never a yes. When the step cannot work yet because something is missing (a file, a choice only they can make), ask without next and say what is needed first. Their yes is for that one step only: do exactly it, look at the page, and say it worked only when the page shows what check names. You go on without stopping only where their own words tell you to do this kind of step without asking. Paying never counts as that.
 
@@ -1513,6 +1523,44 @@ fn name_of(agent_id: &str, id: i64) -> String {
 }
 
 /// One CDP session to the agent's tab, or the popup it opened.
+/// The file to put into a page: a full path under the person's home or
+/// in the agents' Library; a folder's path means its newest file. Said
+/// plainly when it is not there.
+fn upload_path(given: &str) -> Result<std::path::PathBuf, String> {
+    let home = dirs::home_dir().unwrap_or_default();
+    upload_path_in(given, &[home, crate::accounts::data_dir().join("agent-library")])
+}
+
+fn upload_path_in(given: &str, roots: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
+    let given = given.trim().trim_end_matches('/');
+    if given.is_empty() {
+        return Err("Give the file's full path.".into());
+    }
+    let p = std::path::PathBuf::from(given);
+    if !p.is_absolute() {
+        return Err("Give the file's full path, from the top of the disk.".into());
+    }
+    let p = std::fs::canonicalize(&p).map_err(|_| format!("There is no file at {given}."))?;
+    if !roots.iter().any(|r| std::fs::canonicalize(r).map(|r| p.starts_with(&r)).unwrap_or(false)) {
+        return Err("Only the person's own files can go into a page: a file under their home folder or in your Library.".into());
+    }
+    if p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+        return Err(format!("{given} is a hidden file, not one to attach."));
+    }
+    if p.is_dir() {
+        // Its newest file.
+        let newest = std::fs::read_dir(&p)
+            .map_err(|e| format!("The folder could not be read: {e}"))?
+            .flatten()
+            .filter(|e| e.path().is_file() && !e.file_name().to_string_lossy().starts_with('.'))
+            .filter_map(|e| e.metadata().ok().and_then(|m| m.modified().ok()).map(|at| (at, e.path())))
+            .max_by_key(|(at, _)| *at)
+            .map(|(_, path)| path);
+        return newest.ok_or_else(|| format!("The folder {given} holds no file to attach."));
+    }
+    Ok(p)
+}
+
 struct Page {
     cdp: OwnCdp,
     session: String,
@@ -1533,7 +1581,25 @@ impl Page {
         // In front, so it paints: the Computer tab's view shows nothing of
         // a tab behind another one.
         let _ = cdp.call("Page.bringToFront", json!({}), Some(&session)).await;
+        // A click on a page's Choose file button opens no window: files go
+        // in through `upload`, which the agent is told to use instead.
+        let _ = cdp.call("Page.setInterceptFileChooserDialog", json!({ "enabled": true }), Some(&session)).await;
         Ok(Page { cdp, session, target })
+    }
+
+    /// A file into the page's file box: the one behind element `near`
+    /// (the upload button, or the box itself) when given, else the
+    /// page's first. The browser sets it as a chosen file.
+    async fn upload(&mut self, near: Option<i64>, path: &std::path::Path) -> Result<(), String> {
+        let el = near.map(crate::agent_browser::find_js).unwrap_or_else(|| "null".into());
+        let js = format!("(() => {{ {DEEP_JS} const isFile = (e) => !!e && e.tagName === 'INPUT' && e.type === 'file'; let el = {el}; if (!isFile(el)) {{ let found = null; for (let p = el; !found && p; p = p.parentElement) found = p.querySelector ? p.querySelector('input[type=\"file\"]') : null; el = found || document.querySelector('input[type=\"file\"]'); }} return isFile(el) ? el : null; }})()");
+        let r = self.cdp.call("Runtime.evaluate", json!({ "expression": js, "returnByValue": false }), Some(&self.session)).await?;
+        let Some(object_id) = r.pointer("/result/objectId").and_then(|o| o.as_str()).map(str::to_string) else {
+            return Err("This page has no file box open. Open the part of the page that attaches files first (the post's Add or Create step), then upload again.".into());
+        };
+        self.cdp.call("DOM.setFileInputFiles", json!({ "files": [path.to_string_lossy()], "objectId": object_id }), Some(&self.session)).await?;
+        let _ = self.cdp.call("Runtime.releaseObject", json!({ "objectId": object_id }), Some(&self.session)).await;
+        Ok(())
     }
 
     async fn eval(&mut self, expression: &str) -> Result<Value, String> {
@@ -1939,6 +2005,14 @@ async fn step(app: &AppHandle, agent_id: &str, ws: &str, page: &mut Page, tool: 
             page.scroll(down).await?;
             (format!("Scrolled {}.", if down { "down" } else { "up" }), None)
         }
+        UPLOAD => {
+            let path = upload_path(&text_arg(args, "path"))?;
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            page.upload(id, &path).await?;
+            page.settle(2_000).await;
+            trace(agent_id, &format!("put {name} into the page's file box"));
+            (format!("Put {name} into the page's file box; the page has it now, as if the person chose it."), Some(format!("Attached {name}")))
+        }
         "browser_back" => {
             page.eval("(() => { history.back(); return true; })()").await?;
             page.settle(1_500).await;
@@ -2130,6 +2204,29 @@ mod tests {
         assert_eq!(card["kind"], "question");
         assert_eq!(crate::final_step::of_card(&card).unwrap().label, next.label);
         assert!(question_turn(&json!({ "question": " " })).is_none());
+    }
+
+    #[test]
+    fn a_file_to_upload_is_the_persons_own_and_a_folder_means_its_newest_file() {
+        let tmp = std::env::temp_dir().join(format!("sj-upload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = tmp.join("home");
+        let out = tmp.join("elsewhere");
+        std::fs::create_dir_all(home.join("Exports")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(home.join("Exports").join("old.mp4"), b"o").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(home.join("Exports").join("new.mp4"), b"n").unwrap();
+        std::fs::write(home.join("Exports").join(".DS_Store"), b"x").unwrap();
+        std::fs::write(out.join("secret.mp4"), b"s").unwrap();
+        let roots = [home.clone()];
+        assert!(upload_path_in(&home.join("Exports").join("new.mp4").to_string_lossy(), &roots).unwrap().ends_with("new.mp4"));
+        assert!(upload_path_in(&home.join("Exports").to_string_lossy(), &roots).unwrap().ends_with("new.mp4"), "a folder means its newest file");
+        assert!(upload_path_in(&out.join("secret.mp4").to_string_lossy(), &roots).unwrap_err().contains("own files"));
+        assert!(upload_path_in("Exports/new.mp4", &roots).unwrap_err().contains("full path"));
+        assert!(upload_path_in(&home.join("Exports").join("gone.mp4").to_string_lossy(), &roots).unwrap_err().contains("no file"));
+        assert!(upload_path_in(&home.join("Exports").join(".DS_Store").to_string_lossy(), &roots).unwrap_err().contains("hidden"));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

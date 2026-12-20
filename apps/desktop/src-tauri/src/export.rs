@@ -249,6 +249,11 @@ fn looks_like_a_date(groups: &[usize]) -> bool {
     let dm = |g: usize| g == 1 || g == 2;
     match groups {
         [4, a, b] | [a, b, 4] => dm(*a) && dm(*b),
+        // A date with the time after it, as recorders and editors name
+        // their files: "2026-12-19 20-48", "2026-12-19 20.48.08" (live
+        // 2026-12-19: an export's name reached the agent as "[phone
+        // ending 48]" and it could not find the file).
+        [4, a, b, rest @ ..] if dm(*a) && dm(*b) && (2..=3).contains(&rest.len()) && rest.iter().all(|g| dm(*g)) => true,
         _ => false,
     }
 }
@@ -492,6 +497,8 @@ mod tests {
             "the window closes 2026-09-14",
             "settlement TaeIBE390BVkOz on 14/09/2026",
             "meeting at 5:00 PM on 11.09.2026",
+            "the file Open Smart Jelly Reel 2026-12-19 20-48.mp4",
+            "Screen Recording 2026-12-19 at 6.44.08 PM.mov",
         ] {
             let out = redact(raw, ExportPolicy::Standard);
             assert!(

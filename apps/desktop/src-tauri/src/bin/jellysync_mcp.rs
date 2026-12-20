@@ -150,6 +150,10 @@ fn browser_tools() -> Vec<serde_json::Value> {
         tool("browser_keys", "Into whatever has the keyboard: text typed key by key (a code split across separate boxes), and or one key pressed: Enter, Tab, Escape, Backspace or an arrow.", obj(serde_json::json!({ "text": { "type": "string" }, "key": { "type": "string" } }), &[])),
         tool("browser_scroll", "Scroll what the content is in: a preview, a dialog, a thread, else the page.", obj(serde_json::json!({ "dir": { "type": "string", "enum": ["down", "up"] } }), &["dir"])),
         tool("browser_back", "Go back one page.", obj(serde_json::json!({}), &[])),
+        tool("browser_upload", "Put a file from this computer into the page's file box, as if the person chose it: a post's photo or video, an application's attachment. Never click the page's Choose file or Select from computer button; it opens a window you cannot see. path is the file's full path, or a folder's path for its newest file; id is the upload button or the file box when the page has several.", obj(serde_json::json!({
+            "path": { "type": "string", "description": "The file's full path on this computer, or a folder's path for its newest file." },
+            "id": { "type": "number", "description": "The upload button or file box from the latest page, when there are several." }
+        }), &["path"])),
         tool("browser_read_all", "The page's whole text at once: an article, a draft, a thread or a list, instead of scrolling through it.", obj(serde_json::json!({}), &[])),
         tool("browser_click_at", "Click a point of the latest picture (browser_screenshot), for a button the element list does not have.", obj(serde_json::json!({ "x": { "type": "number" }, "y": { "type": "number" } }), &["x", "y"])),
         tool("browser_type_at", "Click a point of the latest picture, then type into the box that took the keyboard. Says which box and what it holds now.", obj(serde_json::json!({ "x": { "type": "number" }, "y": { "type": "number" }, "text": { "type": "string" } }), &["x", "y", "text"])),
@@ -658,7 +662,7 @@ mod tests {
             assert_eq!(call_tool(SAVE_SPREADSHEET, &serde_json::json!({ "title": "x", "columns": ["a"], "rows": [["1"]] }))["isError"], true);
         }
         let names: Vec<String> = browser_tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-        assert_eq!(names.len(), 17 + AGENT_TOOLS.len());
+        assert_eq!(names.len(), 18 + AGENT_TOOLS.len());
         assert!(names.iter().all(|n| n.starts_with("browser_") || n == SAVE_SPREADSHEET || AGENT_TOOLS.contains(&n.as_str())));
         assert!(AGENT_TOOLS.iter().all(|t| names.iter().any(|n| n == t)), "each agent tool is listed");
         let v = browser_result(&serde_json::json!({ "ok": true, "text": "page", "image": "abc", "mime": "image/jpeg" }));

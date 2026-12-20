@@ -425,8 +425,8 @@ struct GateState {
     people: usize,
     /// Background requests, answering now.
     background: usize,
-    /// A to-do's long run is going (`run_task`).
-    running: bool,
+    /// To-do and agent runs going (`run_task`), up to `RUNS_AT_ONCE`.
+    running: usize,
     waiting_people: usize,
     /// When background work last started or ended.
     last_background: Option<Instant>,
@@ -438,6 +438,14 @@ struct GateState {
 /// The plan is spent the same either way: only when, not how much. A
 /// to-do's run already answered beside them this way.
 const PEOPLE_AT_ONCE: usize = 3;
+
+/// Agent and to-do runs side by side, up to this many: each agent is
+/// its own worker with its own tab, and one agent's long cut must not
+/// keep another from starting (live 2026-12-19: Instagram poster waited
+/// ten minutes behind Reels Editor's cut and gave up, "Claude was busy
+/// with other work for too long"). The person's own AI app runs them as
+/// separate sessions.
+const RUNS_AT_ONCE: usize = 3;
 
 /// A waited-for request never waits for background work. Background
 /// requests start only while nobody's request is answering or waiting,
@@ -464,7 +472,7 @@ struct RunPass<'a> {
 
 impl Gate {
     const fn new(gap: Duration) -> Self {
-        Gate { state: Mutex::new(GateState { people: 0, background: 0, running: false, waiting_people: 0, last_background: None }), changed: Condvar::new(), gap }
+        Gate { state: Mutex::new(GateState { people: 0, background: 0, running: 0, waiting_people: 0, last_background: None }), changed: Condvar::new(), gap }
     }
 
     /// The turn for a to-do's run: taken as background work is, then held
@@ -475,8 +483,8 @@ impl Gate {
         let started = Instant::now();
         loop {
             let rest = s.last_background.map(|at| self.gap.saturating_sub(at.elapsed())).unwrap_or_default();
-            if s.people == 0 && s.background == 0 && !s.running && s.waiting_people == 0 && rest.is_zero() {
-                s.running = true;
+            if s.people == 0 && s.background == 0 && s.running < RUNS_AT_ONCE && s.waiting_people == 0 && rest.is_zero() {
+                s.running += 1;
                 return Some(RunPass { gate: self });
             }
             if started.elapsed() >= patience {
@@ -509,7 +517,7 @@ impl Gate {
         let started = Instant::now();
         loop {
             let rest = s.last_background.map(|at| self.gap.saturating_sub(at.elapsed())).unwrap_or_default();
-            if s.people == 0 && s.waiting_people == 0 && !s.running && s.background < lanes.max(1) && rest.is_zero() {
+            if s.people == 0 && s.waiting_people == 0 && s.running == 0 && s.background < lanes.max(1) && rest.is_zero() {
                 s.background += 1;
                 s.last_background = Some(Instant::now());
                 return Some(Pass { gate: self, background: true });
@@ -540,7 +548,7 @@ impl Drop for Pass<'_> {
 impl Drop for RunPass<'_> {
     fn drop(&mut self) {
         let mut s = self.gate.state.lock().unwrap();
-        s.running = false;
+        s.running = s.running.saturating_sub(1);
         s.last_background = Some(Instant::now());
         drop(s);
         self.gate.changed.notify_all();
@@ -3173,13 +3181,16 @@ exit 0
             assert!(gate.enter(false, Duration::from_millis(50)).is_none(), "it gives up, it does not hang");
             assert!(gate.enter_run(Duration::from_millis(50)).is_none(), "a run waits its turn too");
         }
-        // A to-do's run keeps background work and another run out, and
-        // never a person.
+        // A to-do's run keeps background work out and never a person;
+        // other runs go beside it, up to the cap (each agent is its own
+        // worker), and the one past the cap waits.
         let gate = Gate::new(Duration::from_millis(1));
         let run = gate.enter_run(PATIENCE).unwrap();
         drop(gate.enter(true, PATIENCE).unwrap());
         assert!(gate.enter(false, Duration::from_millis(50)).is_none());
-        assert!(gate.enter_run(Duration::from_millis(50)).is_none());
+        let more: Vec<RunPass<'_>> = (1..RUNS_AT_ONCE).map(|_| gate.enter_run(PATIENCE).expect("a run beside the first")).collect();
+        assert!(gate.enter_run(Duration::from_millis(50)).is_none(), "past the cap, a run waits");
+        drop(more);
         drop(run);
         drop(gate.enter(false, PATIENCE).unwrap());
         drop(gate.enter_run(PATIENCE).unwrap());

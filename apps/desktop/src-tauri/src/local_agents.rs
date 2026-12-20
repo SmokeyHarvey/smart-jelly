@@ -487,8 +487,36 @@ pub fn recover(storage: &Storage) -> usize {
             crate::agents::merge_turns(storage, &a.id, vec![turn("agent", CUT_SHORT)]);
             n += 1;
         }
+        // Words queued behind a run the close ended are in the chat already
+        // and CUT_SHORT says to ask again: they do not fire later, after
+        // some other run, as a surprise.
+        take_queued(storage, &a.id);
+        // A question the run was still waiting on folds: nobody is waiting
+        // for the answer now (live 2026-12-19: a yes card from a run the
+        // relaunch ended sat open in the chat, "still seeing this").
+        if let Some(t) = fold_open_question(&turns) {
+            crate::agents::merge_turns(storage, &a.id, vec![t]);
+            n += 1;
+        }
     }
     n
+}
+
+/// The chat's last agent turn, when it is a question nobody answered,
+/// folded as ended. None when the chat ends another way.
+fn fold_open_question(turns: &[AgentTurn]) -> Option<AgentTurn> {
+    let last = turns.iter().rposition(|t| t.role == "agent" && t.ack != Some(true) && t.step != Some(true))?;
+    if turns[last + 1..].iter().any(|t| t.role == "user") {
+        return None;
+    }
+    let mut t = turns[last].clone();
+    let card = t.card.as_mut()?;
+    if card.get("kind").and_then(|k| k.as_str()) != Some("question") || card.get("answered").is_some() {
+        return None;
+    }
+    card["answered"] = serde_json::json!("Not answered");
+    card["answered_by"] = serde_json::json!("ended");
+    Some(t)
 }
 
 // ---- a message, done here ----------------------------------------------------------------
@@ -713,7 +741,7 @@ fn system_for(agent: &Agent, tools: bool, browser: bool) -> String {
     let brief = if agent.brief.trim().is_empty() { "None yet." } else { agent.brief.trim() };
     let who = crate::prompts::named("local_agents.who", &[("name", &agent.name), ("brief", brief)], &WHO.replace("{name}", &agent.name).replace("{brief}", brief));
     if browser {
-        return format!("{RUN_SYSTEM_BROWSER}\n\n{who}\n\n{TOOLS}\n\n{}\n\n{}\n\n{}", crate::local_browser::RULES, crate::agent_tools::RULES, crate::deliberation::NO_DASHES);
+        return format!("{RUN_SYSTEM_BROWSER}\n\n{who}\n\n{TOOLS}\n\n{}\n\n{}\n\n{}\n\n{}", crate::local_browser::RULES, crate::agent_tools::RULES, crate::edits::video_folders_line(), crate::deliberation::NO_DASHES);
     }
     format!("{RUN_SYSTEM}\n\n{who}\n\n{}\n\n{}", if tools { TOOLS } else { NO_TOOLS }, crate::deliberation::NO_DASHES)
 }
@@ -1029,6 +1057,30 @@ mod tests {
 
     fn plain(words: &str) {
         assert!(!words.contains('\u{2014}') && !words.contains('\u{2013}') && !words.contains("http") && !words.contains("server") && words.ends_with('.'), "{words}");
+    }
+
+    #[test]
+    fn a_question_left_open_by_a_run_that_ended_folds_and_an_answered_one_stays() {
+        let q = |answered: bool| {
+            let mut t = turn("agent", "Give Scout this message?");
+            t.card = Some(if answered { serde_json::json!({ "kind": "question", "title": "Give Scout this message?", "answered": "Yes" }) } else { serde_json::json!({ "kind": "question", "title": "Give Scout this message?" }) });
+            t
+        };
+        let folded = fold_open_question(&[turn("user", "hand it over"), q(false)]).unwrap();
+        assert_eq!((folded.card.as_ref().unwrap()["answered"].as_str(), folded.card.as_ref().unwrap()["answered_by"].as_str()), (Some("Not answered"), Some("ended")));
+        assert!(fold_open_question(&[turn("user", "hand it over"), q(true)]).is_none(), "already answered");
+        assert!(fold_open_question(&[q(false), turn("user", "A")]).is_none(), "the person answered after it");
+        assert!(fold_open_question(&[turn("user", "hi"), turn("agent", "Done.")]).is_none(), "not a question");
+        // On a relaunch, the chat folds it.
+        let s = Storage::in_memory_for_tests();
+        let a = create(&s, "Reels", "#9b7bff", "Cuts.", true);
+        crate::agents::merge_turns(&s, &a.id, vec![turn("user", "hand it over"), q(false)]);
+        enqueue(&s, &a.id, "and this too");
+        assert_eq!(recover(&s), 1);
+        let kept = crate::agents::kept_turns(&s, &a.id);
+        assert_eq!(kept.last().unwrap().card.as_ref().unwrap()["answered_by"].as_str(), Some("ended"));
+        assert!(queued(&s, &a.id).is_empty(), "words queued behind the ended run do not fire later");
+        assert_eq!(recover(&s), 0, "folded once");
     }
 
     #[test]

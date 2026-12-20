@@ -47,7 +47,7 @@ const CAPS_LOST_READS: usize = 8;
 
 // ---- what the run is told ------------------------------------------------------------------
 
-const IS_VIDEO_JOB: &str = crate::named_prompt!("local_edits.is_video_job", "Say whether THE MESSAGE, read with the chat before it, asks for a video to be edited in a video editor: cut, trimmed, put together from clips, captioned, reframed or exported, or a change to a cut being made. Talking about videos, writing a script to film, or planning a post is not an edit. Respond with JSON only: {\"video_edit\": true or false}");
+const IS_VIDEO_JOB: &str = crate::named_prompt!("local_edits.is_video_job", "Say whether THE MESSAGE, read with the chat before it, asks for a video to be edited in a video editor: cut, trimmed, put together from clips, captioned, reframed or exported, or a change to a cut being made. Talking about videos, writing a script to film, or planning a post is not an edit. Handing a finished video to another agent, or asking for it to be posted, shared or sent, is not an edit either, even when the chat before it was about a cut (live 2026-12-19: \"give the reel to the other agent to post it\" opened the editor and cut the export again). Respond with JSON only: {\"video_edit\": true or false}");
 
 /// The editor's way of working, ported from the server's rules for Edits
 /// jobs (owner, 2026-11-12: "the issue is with your plan of action & thought
